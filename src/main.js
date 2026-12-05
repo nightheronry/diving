@@ -519,6 +519,8 @@ const postUniforms = {
   uRaysTex: { value: null },
   uBloomTex: { value: null },
   uRaysTexel: { value: new THREE.Vector2() },
+  uBloomEnabled: { value: 1.0 },
+  uRaysEnabled: { value: 1.0 },
 };
 
 const postMat = new THREE.ShaderMaterial({
@@ -533,6 +535,8 @@ const postMat = new THREE.ShaderMaterial({
     uniform sampler2D uRaysTex;
     uniform sampler2D uBloomTex;
     uniform vec2 uRaysTexel;
+    uniform float uBloomEnabled;
+    uniform float uRaysEnabled;
 
     ${MEDIUM_GLSL}
 
@@ -567,8 +571,8 @@ const postMat = new THREE.ShaderMaterial({
       float sceneDepth = texture(uSceneDepth, vUv).r;
       float farWeight = smoothstep(0.988, 0.9995, sceneDepth);
 
-      vec3 rays = sampleRaysBilateral(vUv);
-      vec3 bloom = texture(uBloomTex, vUv).rgb;
+      vec3 rays = uRaysEnabled > 0.5 ? sampleRaysBilateral(vUv) : vec3(0.0);
+      vec3 bloom = uBloomEnabled > 0.5 ? texture(uBloomTex, vUv).rgb : vec3(0.0);
 
       // Apply volumetric god rays & bloom across open ocean AND dark cave interiors while preserving dynamic range
       float zNdc = sceneDepth * 2.0 - 1.0;
@@ -602,15 +606,89 @@ for (const k of Object.keys(sharedUniforms)) {
 }
 
 // ============================================================================
-// Resize Handling
+// CyberCreekDive-Parity Quality & Framerate Controller + Resize Handling
 // ============================================================================
+const PERF_STORAGE_KEY = 'abyssal_perf_settings_v1';
+const QUALITY_META = {
+  auto: { label: '自動', desc: '動態解析度 (對標 CyberCreekDive)' },
+  max:  { label: '極致', desc: '滿載 4.5M px · 全粒子全特效' },
+  mid:  { label: '均衡', desc: '0.78× 渲染 · 60fps 黃金平衡' },
+  low:  { label: '省電', desc: '0.55× 渲染 · 輕量粒子低功耗' },
+  tv:   { label: '輕量', desc: '0.42× 極速模式 · 關閉泛光' },
+};
+
+function loadSavedPerf() {
+  try {
+    const raw = localStorage.getItem(PERF_STORAGE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      return {
+        quality: QUALITY_META[p.quality] ? p.quality : 'auto',
+        targetFps: [0, 30, 60, 120].includes(Number(p.targetFps)) ? Number(p.targetFps) : 0,
+        manualScale: p.manualScale && Number(p.manualScale) >= 0.5 && Number(p.manualScale) <= 1.5 ? Number(p.manualScale) : 0,
+      };
+    }
+  } catch (_) {}
+  return { quality: 'auto', targetFps: 0, manualScale: 0 };
+}
+
+const perfState = loadSavedPerf();
+let autoOceanScale = 1.0;
+let autoOceanCap = 1.35;
+let autoOceanGoodTicks = 0;
+let autoOceanCooldown = 2;
+let autoOcean30Snap = null;
 let mobileRenderScale = 1.0;
+let currentRenderScale = 1.0;
+let measuredFps = 60.0;
+let measuredFrameMs = 16.7;
+let cachedGpuName = '';
+
+function savePerfState() {
+  try {
+    localStorage.setItem(PERF_STORAGE_KEY, JSON.stringify(perfState));
+  } catch (_) {}
+}
+
+function getOceanGpuName() {
+  if (cachedGpuName) return cachedGpuName;
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl?.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      cachedGpuName = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || 'WebGL2 GPU');
+      return cachedGpuName;
+    }
+  } catch (_) {}
+  return 'WebGL2 GPU';
+}
+
+function computeOceanScale(w, h, baseDpr) {
+  if (perfState.manualScale > 0) return perfState.manualScale;
+  const fullPx = Math.max(1, w * h * baseDpr * baseDpr);
+  const autoCap = Math.min(1.0, Math.sqrt(18e5 / fullPx));
+  switch (perfState.quality) {
+    case 'max':
+      return THREE.MathUtils.clamp(Math.sqrt(45e5 / fullPx), 1.0, baseDpr < 1.5 ? 1.25 : 1.0);
+    case 'mid':
+      return Math.min(0.78, autoCap);
+    case 'low':
+      return 0.55;
+    case 'tv':
+      return Math.min(0.45, Math.sqrt(42e4 / fullPx));
+    case 'auto':
+    default:
+      return THREE.MathUtils.clamp(autoOceanScale * mobileRenderScale, 0.45, 1.0);
+  }
+}
 
 function handleResize() {
   const w = Math.max(1, window.innerWidth);
   const h = Math.max(1, window.innerHeight);
-  const baseDpr = Math.min(window.devicePixelRatio || 1, isMobileDevice ? 1.25 : 2.0);
-  const dpr = isMobileDevice ? Math.max(0.65, baseDpr * mobileRenderScale) : baseDpr;
+  const baseDpr = Math.min(window.devicePixelRatio || 1, isMobileDevice ? 1.35 : 2.0);
+  const scale = computeOceanScale(w, h, baseDpr);
+  currentRenderScale = scale;
+  const dpr = THREE.MathUtils.clamp(baseDpr * scale, 0.4, 2.25);
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, true);
   camera.aspect = w / h;
@@ -621,6 +699,7 @@ function handleResize() {
   raysMat.uniforms.uAspect.value = camera.aspect;
   raysMat.uniforms.uTanHalfFov.value = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
   createTargets(Math.max(2, Math.floor(w * dpr)), Math.max(2, Math.floor(h * dpr)));
+  if (cyberCreek) cyberCreek.resize();
 }
 window.addEventListener('resize', handleResize);
 handleResize();
@@ -654,9 +733,10 @@ function initViewpoints() {
     { name: 'Blue Hole God Rays', ...buildLookPose(47.8, -39.2, 71.2, 62.5, -24.5, 62.0, true) },
     { name: 'WWII Fighter Wreck', ...buildLookPose(61.5, fighterWreckY + 4.8, -32.2, 71.0, fighterWreckY + 0.1, -25.0, true) },
     { name: 'Giant Sea Fan Drop-Off', ...buildLookPose(-18.6, -21.8, 12.0, -22.2, -18.0, 19.2, true) },
-    { name: 'Island Bay & River Mouth', ...buildLookPose(1.5, -1.7, -117.5, 0.2, -1.5, -152.0, true) },
+    { name: 'CyberCreek River Mouth', pos: [0.0, -0.95, -129.2], yaw: 0.0, pitch: -0.02 },
     { name: 'CyberCreek Waterfall Plunge Pool', pos: [-0.2, -1.9, -153.53], yaw: 0.0, pitch: 0.115 },
-    { name: 'Coastal Island & Waterfall Panorama', ...buildLookPose(6.5, 8.4, -108.0, 0.3, 3.2, -161.0, true) },
+    { name: 'CyberCreek Mid-Stream', pos: [0.5, -1.1, -147.5], yaw: -3.1, pitch: 0.0 },
+    { name: 'Island & Waterfall Panorama', ...buildLookPose(11.5, 7.8, -104.0, 0.0, 6.8, -162.0, true) },
   ];
 }
 
@@ -694,6 +774,7 @@ const galleryRowDots = new Map();
 
 function setGalleryOpen(open) {
   galleryOpen = !!open;
+  if (galleryOpen && perfPanelOpen) setPerfPanelOpen(false);
   if (galleryDrawerEl) {
     galleryDrawerEl.classList.toggle('open', galleryOpen);
     galleryDrawerEl.setAttribute('aria-hidden', galleryOpen ? 'false' : 'true');
@@ -707,6 +788,139 @@ function setGalleryOpen(open) {
     } catch (_) {}
   }
 }
+
+// ---- CyberCreekDive-Parity Quality & Framerate Panel Controller ----
+const perfBtnEl = document.getElementById('perf-btn');
+const perfHudValEl = document.getElementById('perf-hud-val');
+const perfPanelEl = document.getElementById('perf-panel');
+const perfCloseEl = document.getElementById('perf-close');
+const perfQDescEl = document.getElementById('perf-q-desc');
+const perfFpsDescEl = document.getElementById('perf-fps-desc');
+const perfScaleValEl = document.getElementById('perf-scale-val');
+const perfScaleRangeEl = document.getElementById('perf-scale-range');
+const perfScaleAutoEl = document.getElementById('perf-scale-auto');
+const perfStatFpsEl = document.getElementById('perf-stat-fps');
+const perfStatMsEl = document.getElementById('perf-stat-ms');
+const perfStatResEl = document.getElementById('perf-stat-res');
+const perfStatEngEl = document.getElementById('perf-stat-eng');
+const perfStatGpuEl = document.getElementById('perf-stat-gpu');
+const perfQualityChips = Array.from(document.querySelectorAll('#perf-quality-group .perf-chip'));
+const perfFpsChips = Array.from(document.querySelectorAll('#perf-fps-group .perf-chip'));
+
+let perfPanelOpen = false;
+
+function setPerfPanelOpen(open) {
+  perfPanelOpen = !!open;
+  if (perfPanelOpen && galleryOpen) setGalleryOpen(false);
+  if (perfPanelEl) {
+    perfPanelEl.classList.toggle('open', perfPanelOpen);
+    perfPanelEl.setAttribute('aria-hidden', perfPanelOpen ? 'false' : 'true');
+  }
+  if (perfBtnEl) {
+    perfBtnEl.classList.toggle('active', perfPanelOpen);
+  }
+  if (perfPanelOpen && document.pointerLockElement === renderer.domElement && document.exitPointerLock) {
+    try {
+      document.exitPointerLock();
+    } catch (_) {}
+  }
+}
+
+function updatePerfUI() {
+  const qMeta = QUALITY_META[perfState.quality] || QUALITY_META.auto;
+  perfQualityChips.forEach((btn) => btn.classList.toggle('active', btn.dataset.q === perfState.quality));
+  perfFpsChips.forEach((btn) => btn.classList.toggle('active', Number(btn.dataset.fps) === perfState.targetFps));
+  if (perfQDescEl) perfQDescEl.textContent = qMeta.desc;
+  if (perfFpsDescEl) {
+    perfFpsDescEl.textContent = perfState.targetFps > 0 ? `鎖定 ${perfState.targetFps} FPS` : '不限 (螢幕原生)';
+  }
+  const isManual = perfState.manualScale > 0;
+  if (perfScaleRangeEl) {
+    perfScaleRangeEl.value = String(Math.round((isManual ? perfState.manualScale : currentRenderScale) * 100));
+  }
+  if (perfScaleValEl) {
+    perfScaleValEl.textContent = isManual
+      ? `${Math.round(perfState.manualScale * 100)}% (手動)`
+      : `跟隨畫質 (${Math.round(currentRenderScale * 100)}%)`;
+  }
+  if (perfScaleAutoEl) perfScaleAutoEl.classList.toggle('active', !isManual);
+  const ccdQSel = document.getElementById('ccd-quality');
+  if (ccdQSel && ccdQSel.value !== perfState.quality) ccdQSel.value = perfState.quality;
+  if (perfHudValEl) {
+    const fpsStr = measuredFps > 0 ? `${Math.round(measuredFps)} FPS` : '-- FPS';
+    const capStr = perfState.targetFps > 0 ? `/${perfState.targetFps}` : '';
+    perfHudValEl.textContent = `⚙️ ${qMeta.label} · ${fpsStr}${capStr}`;
+  }
+}
+
+function applyPerfSettings() {
+  autoOceanScale = 1.0;
+  autoOceanCap = 1.35;
+  autoOceanGoodTicks = 0;
+  autoOceanCooldown = 2;
+  autoOcean30Snap = null;
+
+  const isTv = perfState.quality === 'tv';
+  postMat.uniforms.uBloomEnabled.value = isTv ? 0.0 : 1.0;
+  postMat.uniforms.uRaysEnabled.value = isTv ? 0.0 : 1.0;
+
+  if (okinawaCreek?.setQuality) okinawaCreek.setQuality(perfState.quality);
+  if (cyberCreek) {
+    cyberCreek.setQuality(perfState.quality);
+    cyberCreek.setScaleOverride(perfState.manualScale > 0 ? perfState.manualScale : null);
+  }
+  handleResize();
+  savePerfState();
+  updatePerfUI();
+}
+
+perfBtnEl?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setPerfPanelOpen(!perfPanelOpen);
+});
+perfCloseEl?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setPerfPanelOpen(false);
+});
+if (perfPanelEl) {
+  for (const ev of ['mousedown', 'pointerdown', 'touchstart', 'wheel', 'click']) {
+    perfPanelEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev !== 'click' });
+  }
+}
+
+perfQualityChips.forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const q = btn.dataset.q;
+    if (QUALITY_META[q]) {
+      perfState.quality = q;
+      applyPerfSettings();
+    }
+  });
+});
+
+perfFpsChips.forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    perfState.targetFps = Number(btn.dataset.fps) || 0;
+    applyPerfSettings();
+  });
+});
+
+perfScaleRangeEl?.addEventListener('input', () => {
+  perfState.manualScale = THREE.MathUtils.clamp(Number(perfScaleRangeEl.value) / 100, 0.5, 1.5);
+  applyPerfSettings();
+});
+
+perfScaleAutoEl?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  perfState.manualScale = 0;
+  applyPerfSettings();
+});
+
+postMat.uniforms.uBloomEnabled.value = perfState.quality === 'tv' ? 0.0 : 1.0;
+postMat.uniforms.uRaysEnabled.value = perfState.quality === 'tv' ? 0.0 : 1.0;
+updatePerfUI();
 
 if (galleryBtnEl) {
   galleryBtnEl.addEventListener('click', (e) => {
@@ -905,9 +1119,10 @@ function setViewpoint(index, instant = false) {
   if (instant) {
     camera.position.set(vp.pos[0], vp.pos[1], vp.pos[2]);
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
-    if (okinawaCreek && camera.position.z > -126.0) okinawaCreek.resolveCollision(camera.position, 1.1);
-    if (cyberCreek && camera.position.z <= -126.0 && camera.position.y < -0.15) {
+    if (cyberCreek && camera.position.z <= -116.5 && Math.abs(camera.position.x) < 11.5 && camera.position.y < -0.15) {
       cyberCreek.resolveCreekCollision(camera.position);
+    } else if (okinawaCreek) {
+      okinawaCreek.resolveCollision(camera.position, 1.1);
     }
     yaw = vp.yaw;
     pitch = vp.pitch;
@@ -1344,6 +1559,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyG') {
     setGalleryOpen(!galleryOpen);
   }
+  if (e.code === 'KeyP') {
+    setPerfPanelOpen(!perfPanelOpen);
+  }
   if (e.code === 'KeyH') {
     document.getElementById('ui-container').classList.toggle('hud-hidden');
   }
@@ -1390,7 +1608,7 @@ function updateCameraAndUniforms(dt, elapsed) {
     const s = flyBlend.t * flyBlend.t * (3.0 - 2.0 * flyBlend.t);
     camera.position.lerpVectors(flyBlend.startPos, flyBlend.endPos, s);
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
-    if (cyberCreek && camera.position.z <= -125.0 && camera.position.y < -0.15) {
+    if (cyberCreek && camera.position.z <= -116.5 && Math.abs(camera.position.x) < 11.5 && camera.position.y < -0.15) {
       cyberCreek.resolveCreekCollision(camera.position);
     } else if (okinawaCreek) {
       okinawaCreek.resolveCollision(camera.position, 1.05);
@@ -1462,7 +1680,7 @@ function updateCameraAndUniforms(dt, elapsed) {
     _velocity.lerp(_moveDir.multiplyScalar(swimSpeed), damp);
     camera.position.addScaledVector(_velocity, dt);
     terrain.resolveCollision(camera.position, 1.45);
-    if (cyberCreek && camera.position.z <= -125.0 && camera.position.y < -0.15) {
+    if (cyberCreek && camera.position.z <= -116.5 && Math.abs(camera.position.x) < 11.5 && camera.position.y < -0.15) {
       cyberCreek.resolveCreekCollision(camera.position);
     } else if (okinawaCreek) {
       okinawaCreek.resolveCollision(camera.position, 1.15);
@@ -1592,9 +1810,10 @@ function updateCameraAndUniforms(dt, elapsed) {
     }
     if (zoneValEl) {
       let zName = 'Open Coral Reef';
-      if (p.z < -150 && Math.abs(p.x) < 20) zName = p.y >= 0 ? '海島瀑布全景' : '賽博趴溪 · 瀑布深潭';
-      else if (p.z < -126 && Math.abs(p.x) < 32) zName = p.y >= 0 ? '山林溪畔' : '賽博趴溪 · 翡翠溪流';
-      else if (p.z < -104 && Math.abs(p.x) < 62) zName = p.y >= 0 ? '海島白砂海岸' : '海島白砂入溪口';
+      if (p.z < -150 && Math.abs(p.x) < 20) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 瀑布深潭';
+      else if (p.z < -134 && Math.abs(p.x) < 32) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 翡翠溪流';
+      else if (p.z < -115 && Math.abs(p.x) < 42) zName = p.y >= 0 ? '海島白砂海岸' : '賽博趴溪 · 海島入溪口';
+      else if (p.z < -100 && Math.abs(p.x) < 62) zName = p.y >= 0 ? '海島白砂海岸' : '白砂淺灣';
       else if (p.y >= 0) zName = 'Ocean Surface';
       else if (Math.hypot(p.x - 61.5, p.z - 64.5) < 28) zName = 'Blue Hole 藍洞';
       else if (Math.hypot(p.x - 71.0, p.z + 25.0) < 24) zName = 'Fighter Wreck 戰機殘骸';
@@ -1619,34 +1838,123 @@ function renderPass(material, target) {
 }
 
 // ============================================================================
-// Main Frame Loop
+// Main Frame Loop (CyberCreekDive-Parity FPS Limiter + Dynamic Auto-Scale)
 // ============================================================================
-let mobileFrameSum = 0;
-let mobileFrameSamples = 0;
-let mobileScaleSteps = 0;
+let lastPacedNow = 0;
+let fpsWindowFrames = 0;
+let fpsWindowStart = performance.now();
+let lastCausticStepTime = -1;
 
-function animate() {
+function adaptOceanQuality(fps) {
+  if (document.hidden || perfState.quality !== 'auto' || perfState.manualScale > 0) return;
+  const targetGoal = perfState.targetFps > 0 ? Math.min(perfState.targetFps, 60) : 60;
+  const lowThresh = targetGoal * 0.83;
+  const highThresh = targetGoal * 0.95;
+  const is30Locked = (v) => v > 28.0 && v < 31.6;
+  const minScale = 0.52;
+
+  if (autoOceanCooldown > 0) {
+    autoOceanCooldown--;
+    return;
+  }
+  if (
+    perfState.targetFps === 0 &&
+    autoOcean30Snap &&
+    !autoOcean30Snap.keep &&
+    autoOceanScale <= minScale + 0.01 &&
+    is30Locked(autoOcean30Snap.fps) &&
+    is30Locked(fps)
+  ) {
+    // 30fps display lock detected (exact CyberCreekDive Ce() heuristic) — restore crisp resolution!
+    autoOceanScale = autoOcean30Snap.scale;
+    autoOceanCap = 1.35;
+    autoOceanCooldown = 2;
+    autoOcean30Snap.keep = true;
+    handleResize();
+    return;
+  }
+  if (fps < lowThresh && autoOceanScale > minScale + 0.01 && !(autoOcean30Snap?.keep && is30Locked(fps))) {
+    if (!autoOcean30Snap || !is30Locked(fps)) autoOcean30Snap = { fps, scale: autoOceanScale };
+    autoOceanCap = autoOceanScale * 0.96;
+    autoOceanScale = Math.max(minScale, autoOceanScale * THREE.MathUtils.clamp(Math.sqrt(fps / targetGoal) * 0.96, 0.72, 0.92));
+    autoOceanGoodTicks = 0;
+    autoOceanCooldown = 2;
+    handleResize();
+  } else if (fps >= highThresh && ++autoOceanGoodTicks >= 5) {
+    const ceiling = Math.min(autoOceanCap, 1.0);
+    if (autoOceanScale < ceiling - 0.015) {
+      autoOceanScale = Math.min(ceiling, autoOceanScale * 1.08);
+      autoOceanCooldown = 2;
+      handleResize();
+    }
+    autoOceanGoodTicks = 0;
+  }
+}
+
+function updatePerfTelemetry(now) {
+  fpsWindowFrames++;
+  const span = now - fpsWindowStart;
+  if (span < 500) return;
+  const fps = (fpsWindowFrames * 1000) / span;
+  measuredFps = measuredFps * 0.35 + fps * 0.65;
+  measuredFrameMs = 1000 / Math.max(measuredFps, 1);
+  fpsWindowFrames = 0;
+  fpsWindowStart = now;
+
+  // Feed CyberCreekDive's native FPS governor (or Ocean's mirror governor) every 0.5s
+  const feedFps = perfState.targetFps > 0 && perfState.targetFps < 55
+    ? Math.max(fps, 60 * (fps / perfState.targetFps))
+    : fps;
+  if (ccdBlend > 0.5 && cyberCreek) {
+    if (perfState.manualScale === 0) cyberCreek.adaptFps(feedFps);
+  } else {
+    adaptOceanQuality(fps);
+  }
+
+  const qMeta = QUALITY_META[perfState.quality] || QUALITY_META.auto;
+  if (perfHudValEl) {
+    const capStr = perfState.targetFps > 0 ? `/${perfState.targetFps}` : '';
+    perfHudValEl.textContent = `⚙️ ${qMeta.label} · ${Math.round(measuredFps)} FPS${capStr}`;
+  }
+  if (perfStatFpsEl) perfStatFpsEl.textContent = `${measuredFps.toFixed(1)} FPS`;
+  if (perfStatMsEl) perfStatMsEl.textContent = `${measuredFrameMs.toFixed(1)} ms`;
+  if (perfStatEngEl) perfStatEngEl.textContent = ccdBlend > 0.5 ? 'CyberCreekDive' : 'Ocean + Island';
+  if (perfStatResEl) {
+    if (ccdBlend > 0.5 && cyberCreek) {
+      const st = cyberCreek.getStats();
+      if (st.res) perfStatResEl.textContent = `${st.res[0]} × ${st.res[1]}`;
+    } else {
+      perfStatResEl.textContent = `${renderW} × ${renderH}`;
+    }
+  }
+  if (perfStatGpuEl && (!cachedGpuName || perfStatGpuEl.textContent === '檢測中...')) {
+    const g = (cyberCreek?.getGpu && cyberCreek.getGpu()) || getOceanGpuName();
+    cachedGpuName = g;
+    perfStatGpuEl.textContent = g.replace(/^ANGLE \((?:Apple|Google|Metal|[^,]+),\s*/i, '').replace(/\)$/, '');
+  }
+  if (perfScaleValEl && perfState.manualScale === 0) {
+    perfScaleValEl.textContent = `跟隨畫質 (${Math.round(currentRenderScale * 100)}%)`;
+  }
+}
+
+function animate(now = performance.now()) {
   requestAnimationFrame(animate);
+
+  // Target FPS Frame Pacer (0 = uncapped native display refresh)
+  if (perfState.targetFps > 0) {
+    const minInterval = 1000 / perfState.targetFps;
+    if (now - lastPacedNow < minInterval - 1.2) return;
+    lastPacedNow = now;
+  } else {
+    lastPacedNow = now;
+  }
+
+  updatePerfTelemetry(now);
 
   const rawDt = _clock.getDelta();
   const dt = Math.min(rawDt, 0.08);
   const elapsed = _clock.elapsedTime;
   frameCount++;
-
-  if (isMobileDevice && frameCount > 20 && mobileScaleSteps < 2) {
-    mobileFrameSum += rawDt;
-    mobileFrameSamples++;
-    if (mobileFrameSamples >= 45) {
-      const avgDt = mobileFrameSum / mobileFrameSamples;
-      mobileFrameSum = 0;
-      mobileFrameSamples = 0;
-      if (avgDt > 0.038) {
-        mobileScaleSteps++;
-        mobileRenderScale = mobileScaleSteps === 1 ? 0.8 : 0.65;
-        handleResize();
-      }
-    }
-  }
 
   // 1. Step wave spectra, interactive 2D wave heightfield, differential-area chromatic caustics, shark & whale pod
   oceanSystem.update(elapsed, dt);
@@ -1657,12 +1965,16 @@ function animate() {
   if (aquariumManager) aquariumManager.update(dt, camera.position);
   waterHeightfield.update(dt, camera.position, whalePod);
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
-  differentialCaustics.update(oceanSystem, SUN_DIR);
+  const causticInterval = perfState.quality === 'tv' ? 1 / 15 : perfState.quality === 'low' ? 1 / 30 : 0;
+  if (causticInterval === 0 || elapsed - lastCausticStepTime >= causticInterval) {
+    differentialCaustics.update(oceanSystem, SUN_DIR);
+    lastCausticStepTime = elapsed;
+  }
   updateCameraAndUniforms(dt, elapsed);
 
-  // Step CyberCreekDive seamless ocean <-> creek blend factor
+  // Step CyberCreekDive seamless ocean <-> creek blend factor (pure CyberCreekDive right from river mouth z <= -122!)
   if (cyberCreek) {
-    const zEnter = THREE.MathUtils.smoothstep(-camera.position.z, 122.0, 129.0);
+    const zEnter = THREE.MathUtils.smoothstep(-camera.position.z, 114.5, 122.5);
     const xChannel = 1.0 - THREE.MathUtils.smoothstep(Math.abs(camera.position.x), 8.5, 16.0);
     const uwMask = 1.0 - THREE.MathUtils.smoothstep(camera.position.y, -0.28, -0.05);
     ccdBlend = cyberCreek.isFollowing() ? 1.0 : zEnter * xChannel * uwMask;
@@ -1726,37 +2038,40 @@ function animate() {
   renderPass(refractCopyMat, sceneTarget);
   renderer.render(oceanScene, camera);
 
-  // 4. Half-Res Volumetric God Rays + Depth-Aware Bilateral Blur
-  raysMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
-  renderPass(raysMat, tRaysRaw);
+  // 4. Half-Res Volumetric God Rays + Depth-Aware Bilateral Blur (skipped in ultra-light TV tier)
+  if (perfState.quality !== 'tv') {
+    raysMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
+    renderPass(raysMat, tRaysRaw);
 
-  raysBlurMat.uniforms.uRaysTex.value = tRaysRaw.texture;
-  raysBlurMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
-  raysBlurMat.uniforms.uTexel.value.set(1.0 / tRaysRaw.width, 1.0 / tRaysRaw.height);
-  renderPass(raysBlurMat, tRaysBlur);
+    raysBlurMat.uniforms.uRaysTex.value = tRaysRaw.texture;
+    raysBlurMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
+    raysBlurMat.uniforms.uTexel.value.set(1.0 / tRaysRaw.width, 1.0 / tRaysRaw.height);
+    renderPass(raysBlurMat, tRaysBlur);
 
-  // 5. 4-Mip Karis HDR Bloom Downsample -> Tent Upsample
-  let srcTex = sceneTarget.texture;
-  let srcW = renderW;
-  let srcH = renderH;
-  for (let i = 0; i < bloomDown.length; i++) {
-    bloomDownMat.uniforms.uSrcTex.value = srcTex;
-    bloomDownMat.uniforms.uTexel.value.set(1.0 / srcW, 1.0 / srcH);
-    bloomDownMat.uniforms.uIsFirst.value = i === 0 ? 1.0 : 0.0;
-    renderPass(bloomDownMat, bloomDown[i]);
-    srcTex = bloomDown[i].texture;
-    srcW = bloomDown[i].width;
-    srcH = bloomDown[i].height;
-  }
+    // 5. Karis HDR Bloom Downsample -> Tent Upsample
+    const bloomLevels = perfState.quality === 'low' ? 2 : bloomDown.length;
+    let srcTex = sceneTarget.texture;
+    let srcW = renderW;
+    let srcH = renderH;
+    for (let i = 0; i < bloomLevels; i++) {
+      bloomDownMat.uniforms.uSrcTex.value = srcTex;
+      bloomDownMat.uniforms.uTexel.value.set(1.0 / srcW, 1.0 / srcH);
+      bloomDownMat.uniforms.uIsFirst.value = i === 0 ? 1.0 : 0.0;
+      renderPass(bloomDownMat, bloomDown[i]);
+      srcTex = bloomDown[i].texture;
+      srcW = bloomDown[i].width;
+      srcH = bloomDown[i].height;
+    }
 
-  let lowTex = bloomDown[bloomDown.length - 1].texture;
-  for (let i = bloomUp.length - 1; i >= 0; i--) {
-    const baseTarget = bloomDown[i];
-    bloomUpMat.uniforms.uLowTex.value = lowTex;
-    bloomUpMat.uniforms.uBaseTex.value = baseTarget.texture;
-    bloomUpMat.uniforms.uTexel.value.set(1.0 / baseTarget.width, 1.0 / baseTarget.height);
-    renderPass(bloomUpMat, bloomUp[i]);
-    lowTex = bloomUp[i].texture;
+    let lowTex = bloomDown[bloomLevels - 1].texture;
+    for (let i = bloomLevels - 2; i >= 0; i--) {
+      const baseTarget = bloomDown[i];
+      bloomUpMat.uniforms.uLowTex.value = lowTex;
+      bloomUpMat.uniforms.uBaseTex.value = baseTarget.texture;
+      bloomUpMat.uniforms.uTexel.value.set(1.0 / baseTarget.width, 1.0 / baseTarget.height);
+      renderPass(bloomUpMat, bloomUp[i]);
+      lowTex = bloomUp[i].texture;
+    }
   }
 
   // 6. Final ACES + Gamma + IGN Dithering Composite to Screen
@@ -1835,6 +2150,7 @@ async function boot() {
 
     const { compileOkinawaCreek } = creekMod;
     okinawaCreek = compileOkinawaCreek(sharedUniforms);
+    okinawaCreek.setQuality?.(perfState.quality);
     scene.add(okinawaCreek.group);
 
     initViewpoints();
@@ -2016,12 +2332,24 @@ async function boot() {
             },
           });
 
-          // Update Viewpoint 10 AFTER createCyberCreekEngine() populates riverbed heightfield Zf!
+          // Update Viewpoints 9, 10, 11 AFTER createCyberCreekEngine() populates riverbed heightfield Zf!
+          const pMouth = mod.getCyberCreekRiverMouthWorldPose();
+          if (VIEWPOINTS[9]) {
+            VIEWPOINTS[9].pos = pMouth.pos;
+            VIEWPOINTS[9].yaw = pMouth.yaw;
+            VIEWPOINTS[9].pitch = pMouth.pitch;
+          }
           const p0 = mod.getCyberCreekPresetWorldPose(0);
           if (VIEWPOINTS[10]) {
             VIEWPOINTS[10].pos = p0.pos;
             VIEWPOINTS[10].yaw = p0.yaw;
             VIEWPOINTS[10].pitch = p0.pitch;
+          }
+          const p2 = mod.getCyberCreekPresetWorldPose(2);
+          if (VIEWPOINTS[11]) {
+            VIEWPOINTS[11].pos = p2.pos;
+            VIEWPOINTS[11].yaw = p2.yaw;
+            VIEWPOINTS[11].pitch = p2.pitch;
           }
 
           // Wire CyberCreekDive UI controls (5 presets, 9-species sliders, follow, quality, swim-back-to-ocean)
@@ -2108,7 +2436,19 @@ async function boot() {
             e.stopPropagation();
             cyberCreek.stopFollow();
             setCcdEcoOpen(false);
-            setViewpoint(9, false);
+            // Smoothly glide right out of the river mouth into the sunlit coral bay facing the open ocean!
+            let dyaw = Math.PI - yaw;
+            while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+            while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+            flyBlend = {
+              startPos: camera.position.clone(),
+              endPos: new THREE.Vector3(0.0, -3.4, -101.0),
+              startYaw: yaw,
+              endYaw: yaw + dyaw,
+              startPitch: pitch,
+              endPitch: 0.0,
+              t: 0,
+            };
           });
 
           ccdEcoBtnEl?.addEventListener('click', (e) => {
@@ -2120,8 +2460,15 @@ async function boot() {
             setCcdEcoOpen(false);
           });
           ccdQualityEl?.addEventListener('change', () => {
-            cyberCreek.setQuality(ccdQualityEl.value);
+            if (QUALITY_META[ccdQualityEl.value]) {
+              perfState.quality = ccdQualityEl.value;
+              applyPerfSettings();
+            }
           });
+          // Sync initial saved quality & resolution scale into CyberCreekDive immediately on ready!
+          cyberCreek.setQuality(perfState.quality);
+          if (perfState.manualScale > 0) cyberCreek.setScaleOverride(perfState.manualScale);
+          updatePerfUI();
 
           // Populate all 9 CyberCreekDive species sliders + male/female ratios
           const refreshTotals = () => {

@@ -250,9 +250,7 @@ function buildPlacementSpecs(terrain, okinawaCreek = null) {
     sword_photo: { cx: 8.8, cz: -1.2, scale: 3.4, bury: 0.0, rotY: 2.2, radius: 1.7, zone: 'Coral Canyon' },
     sword_upright_photo: { cx: -7.2, cz: -1.5, scale: 3.4, bury: 0.0, rotY: 3.0, radius: 1.7, zone: 'Coral Canyon' },
     coral_sand: { cx: 6.5, cz: 8.2, scale: 1.0, bury: 0.0, rotY: 0.4, radius: 2.2, zone: 'Coral Canyon' },
-    river_sand: okinawaCreek
-      ? { cx: -3.2, cz: -116.5, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: '白砂入溪口', inCreek: true }
-      : { cx: -44.0, cz: 4.0, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: 'Sponge Canyon' },
+    river_sand: { cx: -44.0, cz: 4.0, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: 'Sponge Canyon' },
   };
 
   // Curated anchors for the 4 invertebrates (squid & shrimp)
@@ -261,7 +259,7 @@ function buildPlacementSpecs(terrain, okinawaCreek = null) {
     kouika: { cx: 6.0, cz: 46.0, yOff: 2.1, radius: 1.5, zone: 'Purple Grotto Approach' },
     redbee: { cx: 6.2, cz: 8.4, scale: 6.0, radius: 0.75, zone: 'Coral Canyon Sand' },
     tenaga: okinawaCreek
-      ? { cx: 3.6, cz: -115.5, scale: 3.4, radius: 0.85, zone: '白砂入溪口', inCreek: true }
+      ? { cx: 5.6, cz: -108.5, scale: 3.4, radius: 0.85, zone: '白砂淺灣', inCreek: true }
       : { cx: -6.4, cz: 5.8, scale: 3.4, radius: 0.85, zone: 'Coral Canyon Shelf' },
   };
 
@@ -379,18 +377,19 @@ function buildPlacementSpecs(terrain, okinawaCreek = null) {
         speed = 0.7 + rand() * 0.95;
       } else if (item.cat === 'fresh') {
         if (okinawaCreek) {
-          // Place CC0 freshwater stream fish right around the sunlit island river mouth estuary (z = -108 .. -123)
-          // so clicking them in the 195-model gallery keeps them cleanly visible in the estuary while CyberCreekDive owns z < -126!
-          const z = -108.0 - rand() * 14.5;
-          const x = (rand() - 0.5) * 20.0;
-          const floorY = okinawaCreek.getHeight(x, z);
+          // Place CC0 freshwater stream fish in the sunlit white-sand estuary bay (z = -103.5 .. -110.5)
+          // right outside the CyberCreekDive river mouth (z <= -114.5) so clicking them in the 195-model
+          // gallery always shows them cleanly with ccdBlend === 0 while CyberCreekDive owns the river mouth!
+          const z = -103.5 - rand() * 7.0;
+          const x = (rand() - 0.5) * 18.0;
+          const floorY = Math.max(terrain.gy(x, z), okinawaCreek.getHeight(x, z));
           const y = benthic
-            ? Math.min(-0.85, floorY + 0.45 + rand() * 0.45)
-            : THREE.MathUtils.clamp(floorY + 1.0 + rand() * 3.0, floorY + 0.6, -0.75);
+            ? Math.min(-1.2, floorY + 0.55 + rand() * 0.55)
+            : THREE.MathUtils.clamp(floorY + 1.4 + rand() * 3.4, floorY + 0.8, -1.2);
           anchor = { x, y, z, floorY };
-          zone = '白砂入溪口';
-          orbitRx = benthic ? 1.4 + rand() * 1.2 : 2.2 + rand() * 2.4;
-          orbitRz = benthic ? 1.4 + rand() * 1.2 : 2.0 + rand() * 2.2;
+          zone = '白砂淺灣';
+          orbitRx = benthic ? 1.4 + rand() * 1.2 : 2.0 + rand() * 2.0;
+          orbitRz = benthic ? 1.2 + rand() * 1.0 : 1.6 + rand() * 1.6;
           speed = 0.55 + rand() * 0.65;
         } else {
           anchor = findOpenWaterAnchor(terrain, -46 + (rand() - 0.5) * 26, (rand() - 0.5) * 34, -27, -11, rand, benthic);
@@ -774,7 +773,7 @@ export class AquariumWorldManager {
     // Try candidate offset angles around target so the camera sits in clear open water
     const camPos = new THREE.Vector3();
     let found = false;
-    const inCreek = target.z < -112.0 && this.okinawaCreek;
+    const inCreek = target.z < -98.0 && this.okinawaCreek;
     for (let k = 0; k < 8; k++) {
       const ang = heading + (k * Math.PI) / 4;
       const yLift = rec?.kind === 'object' || rec?.kind === 'shrimp' ? dist * 0.38 : dist * 0.16;
@@ -784,7 +783,7 @@ export class AquariumWorldManager {
         target.z + Math.cos(ang) * dist
       );
       if (inCreek) {
-        if (camPos.y > this.okinawaCreek.getHeight(camPos.x, camPos.z) + 0.7 && camPos.z > -209.0) {
+        if (camPos.y > this.okinawaCreek.getHeight(camPos.x, camPos.z) + 0.7 && camPos.z > -113.8) {
           found = true;
           break;
         }
@@ -863,12 +862,12 @@ export class AquariumWorldManager {
       f.prevPos.copy(f.pos);
       f.pos.set(tx + f.evadeOffset.x, ty + f.evadeOffset.y, tz + f.evadeOffset.z);
 
-      // Keep fish out of cliffs/creek banks & below water surface
-      if (f.pos.z < -112.0 && this.okinawaCreek) {
-        const floorC = this.okinawaCreek.getHeight(f.pos.x, f.pos.z);
+      // Keep fish out of cliffs/bay floor & below water surface
+      if (f.pos.z < -98.0 && this.okinawaCreek) {
+        const floorC = Math.max(this.terrain.gy(f.pos.x, f.pos.z), this.okinawaCreek.getHeight(f.pos.x, f.pos.z));
         if (f.pos.y < floorC + 0.55) f.pos.y = floorC + 0.55;
-        if (f.pos.z < -208.5) f.pos.z = -208.5;
-        if (f.pos.y > -0.45) f.pos.y = -0.45;
+        if (f.pos.z < -113.2) f.pos.z = -113.2;
+        if (f.pos.y > -0.65) f.pos.y = -0.65;
       } else {
         const dWall = this.terrain.dw(f.pos.x, f.pos.y, f.pos.z);
         if (dWall > -1.05) {

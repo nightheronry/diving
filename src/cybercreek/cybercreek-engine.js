@@ -106,6 +106,26 @@ export function getCyberCreekPresetWorldPose(presetIdx) {
   };
 }
 
+/**
+ * Authentic CyberCreekDive downstream river mouth pose (ccdZ = +26.8 -> worldZ = -129.2),
+ * rendered 100% natively by CyberCreekDive (zero custom procedural objects!).
+ * Swim forward (-Z) straight up to the waterfall plunge pool, or turn south (+Z) straight out to the ocean!
+ */
+export function getCyberCreekRiverMouthWorldPose() {
+  const cx = 0.0;
+  const cz = 26.8;
+  let bed = -9;
+  for (const [ox, oz] of [[0, 0], [0.22, 0], [-0.22, 0], [0, 0.22], [0, -0.22]]) {
+    bed = Math.max(bed, Nf(cx + ox, cz + oz));
+  }
+  const cy = te(-0.88, Math.min(bed + 0.22, -0.36), Math.min(bv(cx, cz), -0.26));
+  return {
+    pos: [cx, cy, cz + CCD_ORIGIN_Z],
+    yaw: 0.0,
+    pitch: -0.02,
+  };
+}
+
 export function createCyberCreekEngine(canvas, {
   assetBaseUrl = "./assets/cybercreek/",
   onReady = null,
@@ -304,21 +324,27 @@ export function createCyberCreekEngine(canvas, {
   }
 
   function resolveCreekCollision(worldPos) {
-    const cx = worldPos.x;
-    const cz = worldPos.z - CCD_ORIGIN_Z;
-    if (cz > 34.5) return;
-    const clampedX = te(cx, -5.2, 4.8);
-    const clampedZ = Math.max(-5.1, cz);
-    worldPos.x = clampedX;
-    worldPos.z = clampedZ + CCD_ORIGIN_Z;
+    let cx = worldPos.x;
+    let cz = worldPos.z - CCD_ORIGIN_Z;
+    if (cz > 40.5) return;
+    cx = te(cx, -5.2, 4.8);
+    cz = Math.max(-5.1, cz);
     if (worldPos.y < -0.15) {
       let bed = -9;
-      for (const [ox, oz] of [[0, 0], [0.22, 0], [-0.22, 0], [0, 0.22], [0, -0.22]]) {
-        bed = Math.max(bed, Nf(clampedX + ox, clampedZ + oz));
+      for (let iter = 0; iter < 16; iter++) {
+        bed = -9;
+        for (const [ox, oz] of [[0, 0], [0.22, 0], [-0.22, 0], [0, 0.22], [0, -0.22]]) {
+          bed = Math.max(bed, Nf(cx + ox, cz + oz));
+        }
+        if (bed + 0.22 < -0.34) break;
+        cx *= 0.93;
+        if (cz < -3.5) cz += 0.08;
       }
-      const floorLim = Math.min(bed + 0.16, -0.34);
+      const floorLim = Math.min(bed + 0.18, -0.36);
       if (worldPos.y < floorLim) worldPos.y = floorLim;
     }
+    worldPos.x = cx;
+    worldPos.z = cz + CCD_ORIGIN_Z;
   }
 
   function renderExternal({ worldPos, threeYaw, threePitch, fovDeg = 62, dt = 0.016 }) {
@@ -348,7 +374,7 @@ export function createCyberCreekEngine(canvas, {
     } else {
       if (followed) stopFollow();
       camX = te(worldPos.x, -5.6, 5.2);
-      camZ = te(worldPos.z - CCD_ORIGIN_Z, -5.2, 36.0);
+      camZ = te(worldPos.z - CCD_ORIGIN_Z, -5.2, 41.5);
       const floorY = Math.min(Nf(camX, camZ) + 0.09, -0.34);
       const ceilY = bv(camX, camZ);
       camY = te(worldPos.y, floorY, ceilY);
@@ -450,6 +476,24 @@ export function createCyberCreekEngine(canvas, {
     },
     setQuality(q) {
       renderer.setQuality(q);
+      renderer.resize();
+    },
+    setScaleOverride(scale) {
+      if (scale && scale > 0) ef.scale = te(scale, 0.35, 1.5);
+      else delete ef.scale;
+      renderer.resize();
+    },
+    adaptFps(fps) {
+      if (ready && fps > 0) {
+        renderer.adapt(fps);
+        renderer.resize();
+      }
+    },
+    resize() {
+      renderer.resize();
+    },
+    getGpu() {
+      return renderer.gpu();
     },
     updateAudio,
     getStats() {
@@ -457,6 +501,7 @@ export function createCyberCreekEngine(canvas, {
         ready,
         frames,
         res: renderer.size,
+        gpu: renderer.gpu(),
         fishCount: state.school ? state.school.fish.length : 0,
         following: followed ? getFollowMetadata(followed).displayName : null,
       };

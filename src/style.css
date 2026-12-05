@@ -120,7 +120,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: 5px;
   pointer-events: auto;
   z-index: 20;
 }
@@ -132,10 +132,10 @@ body {
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(118, 210, 224, 0.25);
   border-radius: 999px;
-  padding: 6px 10px;
+  padding: 5px 8px;
   color: rgba(218, 242, 247, 0.88);
-  font-size: 11px;
-  letter-spacing: 0.03em;
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
   cursor: pointer;
   transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
 }
@@ -186,12 +186,17 @@ body {
 }
 
 .viewpoint-bar {
+  left: 12px;
+  right: 12px;
+  transform: none;
   flex-wrap: nowrap;
+  justify-content: safe center;
   bottom: 18px;
   white-space: nowrap;
-  max-width: calc(100vw - 24px);
+  max-width: none;
   overflow-x: auto;
   scrollbar-width: none;
+  padding: 0 4px;
 }
 
 .viewpoint-bar::-webkit-scrollbar {
@@ -1030,4 +1035,160 @@ body.has-touch .mobile-controls {
 .ccd-follow-actions {
   display: flex;
   gap: 6px;
+}
+
+/* ---- CyberCreekDive-Parity Quality & Framerate Control Panel ---- */
+.perf-btn.active {
+  background: rgba(16, 86, 108, 0.86);
+  border-color: rgba(140, 232, 240, 0.85);
+  color: #ffffff;
+}
+
+.perf-panel {
+  position: fixed;
+  top: 62px;
+  right: 20px;
+  width: min(326px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: rgba(4, 21, 32, 0.88);
+  border: 1px solid rgba(118, 216, 228, 0.34);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: auto;
+  z-index: 34;
+  color: #dff7ff;
+  opacity: 0;
+  transform: translateY(-8px);
+  visibility: hidden;
+  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s ease;
+}
+
+.perf-panel.open {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+}
+
+.hud-hidden .perf-panel {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.perf-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.perf-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  color: rgba(196, 236, 244, 0.86);
+}
+
+.perf-val {
+  color: #7fe8e0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.perf-seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 5px;
+}
+
+.perf-chip {
+  padding: 5px 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(118, 210, 224, 0.24);
+  background: rgba(8, 34, 48, 0.72);
+  color: rgba(212, 242, 248, 0.86);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.perf-chip:hover {
+  background: rgba(18, 66, 86, 0.84);
+  border-color: rgba(140, 230, 240, 0.55);
+}
+
+.perf-chip.active {
+  background: rgba(18, 98, 114, 0.92);
+  border-color: rgba(145, 242, 236, 0.9);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.perf-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.perf-slider-row input[type="range"] {
+  flex: 1;
+  accent-color: #7fe8e0;
+}
+
+.perf-mini-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(118, 210, 224, 0.28);
+  background: rgba(8, 34, 48, 0.75);
+  color: rgba(212, 242, 248, 0.86);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.perf-mini-btn.active {
+  background: rgba(18, 98, 114, 0.92);
+  border-color: rgba(145, 242, 236, 0.9);
+  color: #ffffff;
+}
+
+.perf-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(2, 14, 22, 0.65);
+  border: 1px solid rgba(118, 210, 224, 0.16);
+  font-size: 11px;
+}
+
+.perf-stats > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.perf-stat-wide {
+  grid-column: 1 / -1;
+}
+
+.perf-stat-k {
+  color: rgba(154, 214, 226, 0.72);
+  flex-shrink: 0;
+}
+
+.perf-stat-v {
+  color: #dff9ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

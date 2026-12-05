@@ -43,7 +43,61 @@
           <button id="gallery-btn" class="hud-badge audio-btn gallery-btn" type="button" title="開啟 195 種水族館 CC0 3D 模型圖鑑 (Key G)">
             <span class="hud-label">MODELS</span> <span id="gallery-count">🐟 0/195</span>
           </button>
+          <button id="perf-btn" class="hud-badge audio-btn perf-btn" type="button" title="畫質與幀率設定（對標 CyberCreekDive）(Key P)">
+            <span class="hud-label">PERF</span> <span id="perf-hud-val">⚙️ 自動 · -- FPS</span>
+          </button>
         </div>
+        <aside id="perf-panel" class="perf-panel" aria-hidden="true">
+          <div class="gallery-head">
+            <div>
+              <div class="gallery-title">⚙️ 畫質與幀率控制</div>
+              <div class="gallery-sub">同步控制大海、海島瀑布與 CyberCreekDive 引擎</div>
+            </div>
+            <button id="perf-close" class="gallery-close" type="button" aria-label="關閉畫質設定">✕</button>
+          </div>
+          <div class="perf-section">
+            <div class="perf-row-head">
+              <span>畫質預設 Quality</span>
+              <span id="perf-q-desc" class="perf-val">動態解析度</span>
+            </div>
+            <div id="perf-quality-group" class="perf-seg">
+              <button type="button" class="perf-chip active" data-q="auto">自動</button>
+              <button type="button" class="perf-chip" data-q="max">極致</button>
+              <button type="button" class="perf-chip" data-q="mid">均衡</button>
+              <button type="button" class="perf-chip" data-q="low">省電</button>
+              <button type="button" class="perf-chip" data-q="tv">輕量</button>
+            </div>
+          </div>
+          <div class="perf-section">
+            <div class="perf-row-head">
+              <span>目標幀率 Target FPS</span>
+              <span id="perf-fps-desc" class="perf-val">不限 (螢幕原生)</span>
+            </div>
+            <div id="perf-fps-group" class="perf-seg">
+              <button type="button" class="perf-chip active" data-fps="0">不限</button>
+              <button type="button" class="perf-chip" data-fps="120">120</button>
+              <button type="button" class="perf-chip" data-fps="60">60</button>
+              <button type="button" class="perf-chip" data-fps="30">30</button>
+            </div>
+          </div>
+          <div class="perf-section">
+            <div class="perf-row-head">
+              <span>渲染解析度縮放 Render Scale</span>
+              <span id="perf-scale-val" class="perf-val">跟隨畫質</span>
+            </div>
+            <div class="perf-slider-row">
+              <input id="perf-scale-range" type="range" min="50" max="150" step="5" value="100" />
+              <button id="perf-scale-auto" class="perf-mini-btn active" type="button">自動</button>
+            </div>
+          </div>
+          <div class="perf-stats">
+            <div><span class="perf-stat-k">即時幀率</span><span id="perf-stat-fps" class="perf-stat-v">-- FPS</span></div>
+            <div><span class="perf-stat-k">幀耗時</span><span id="perf-stat-ms" class="perf-stat-v">-- ms</span></div>
+            <div><span class="perf-stat-k">渲染解析度</span><span id="perf-stat-res" class="perf-stat-v">-- × --</span></div>
+            <div><span class="perf-stat-k">使用引擎</span><span id="perf-stat-eng" class="perf-stat-v">Ocean + Island</span></div>
+            <div class="perf-stat-wide"><span class="perf-stat-k">GPU</span><span id="perf-stat-gpu" class="perf-stat-v">檢測中...</span></div>
+          </div>
+        </aside>
         <aside id="gallery-drawer" class="gallery-drawer" aria-hidden="true">
           <div class="gallery-head">
             <div>
@@ -98,9 +152,10 @@
             <label class="ccd-q-label">畫質
               <select id="ccd-quality" class="ccd-select">
                 <option value="auto" selected>自動</option>
-                <option value="max">最高</option>
-                <option value="mid">中</option>
-                <option value="low">低</option>
+                <option value="max">極致</option>
+                <option value="mid">均衡</option>
+                <option value="low">省電</option>
+                <option value="tv">輕量</option>
               </select>
             </label>
             <button id="ccd-eco-reset" class="ccd-btn" type="button">↺ 重置數量</button>
@@ -134,7 +189,8 @@
           <button class="vp-btn" data-vp="8">9 · 大海扇斷崖</button>
           <button class="vp-btn" data-vp="9">0 · 海島入溪口</button>
           <button class="vp-btn" data-vp="10">💧 瀑布深潭</button>
-          <button class="vp-btn" data-vp="11">🏝️ 海島瀑布全景</button>
+          <button class="vp-btn" data-vp="11">🌿 溪流中段順流</button>
+          <button class="vp-btn" data-vp="12">🏝️ 海島瀑布全景</button>
         </div>
       </div>
     </div>
