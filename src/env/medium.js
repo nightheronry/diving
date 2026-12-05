@@ -173,6 +173,9 @@ ${FLORA_PHYSICS_GLSL}
 const vec3 SIG  = vec3(0.030, 0.0120, 0.0092);
 const vec3 KD   = vec3(0.042, 0.0180, 0.0125);
 const vec3 WCOL = vec3(0.16, 0.58, 0.90);
+const vec3 CCOL = vec3(0.05, 0.74, 0.62);
+const vec3 SIG_CRK = vec3(0.022, 0.0082, 0.0118);
+const vec3 KD_CRK  = vec3(0.026, 0.0110, 0.0145);
 const vec3 KDZ  = vec3(0.024, 0.0160, 0.0120);
 const vec3 PCOL = vec3(0.58, 0.66, 0.98);
 const vec3 KDF  = vec3(0.032, 0.0330, 0.0300);
@@ -184,6 +187,20 @@ vec3 sat3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 float ss(float a, float b, float x) {
   float t = clamp((x - a) / (b - a), 0.0, 1.0);
   return t * t * (3.0 - 2.0 * t);
+}
+
+// Okinawa Coastal Island Emerald Creek centerline & spatial blend factor (north bay z < -104)
+float creekCenterX(float z) {
+  float mouth = ss(-112.0, -134.0, z);
+  float pool = ss(-208.0, -182.0, z);
+  return sin((z + 114.0) * 0.055) * 6.5 * mouth * pool;
+}
+
+float creekFactor(vec3 p) {
+  float north = ss(-104.0, -130.0, p.z);
+  float cx = creekCenterX(p.z);
+  float lat = 1.0 - ss(34.0, 76.0, abs(p.x - cx));
+  return north * lat;
 }
 float ign(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -212,13 +229,16 @@ float zone(vec3 p) {
 }
 
 vec3 fogIn(vec3 ro, vec3 rd, float d, float z, vec3 sun) {
-  vec3 k = mix(KD, KDF, z);
-  vec3 a = max(sg(z) - k * rd.y, vec3(0.004));
+  float crk = clamp(max(creekFactor(ro), creekFactor(ro + rd * min(d, 48.0))), 0.0, 1.0);
+  vec3 k = mix(mix(KD, KDF, z), KD_CRK, crk);
+  vec3 s = mix(sg(z), SIG_CRK, crk);
+  vec3 a = max(s - k * rd.y, vec3(0.004));
   vec3 I = (1.0 - exp(-a * d)) / a;
   float mu = max(dot(rd, sun), 0.0);
   float m2 = mu * mu;
   float roY = min(ro.y, 0.0);
-  return mix(WCOL, PCOL, z) * sg(z) * exp(k * roY) * I * (0.76 + 0.22 * m2 * m2);
+  vec3 wCol = mix(mix(WCOL, PCOL, z), CCOL, crk);
+  return wCol * s * exp(k * roY) * I * (0.76 + 0.22 * m2 * m2);
 }
 
 vec3 sunE(float y, float z) {
@@ -226,7 +246,9 @@ vec3 sunE(float y, float z) {
 }
 
 vec3 sunE(vec3 p) {
-  return sunE(p.y, zone(p));
+  float crk = creekFactor(p);
+  vec3 kVal = mix(kd(zone(p)), KD_CRK, crk);
+  return SUNC * exp(kVal * (min(p.y, 0.0) / max(uSunDir.y, 0.2))) * mix(0.50 + 0.50 * sat(-p.y / 30.0), 0.56, crk);
 }
 
 // Blue Hole cavern spatial factor centered around Southeast Dome (61.5, y, 64.5)
@@ -240,14 +262,17 @@ float blueHoleFactor(vec3 p) {
 vec3 amb(vec3 p, vec3 n, float sky, float z) {
   float up = n.y * 0.5 + 0.5;
   float bh = blueHoleFactor(p);
+  float crk = creekFactor(p);
   float caveFloor = mix(0.30, 0.014, bh);
-  float skyWeight = mix(caveFloor, 1.0, sky);
-  return mix(vec3(0.22, 0.60, 0.80), vec3(0.34, 0.56, 0.82), z)
-    * exp(kd(z) * min(p.y, 0.0) * 1.2)
+  float skyWeight = mix(mix(caveFloor, 1.0, sky), 0.92, crk);
+  vec3 baseAmb = mix(mix(vec3(0.22, 0.60, 0.80), vec3(0.34, 0.56, 0.82), z), vec3(0.16, 0.68, 0.58), crk);
+  vec3 kVal = mix(kd(z), KD_CRK, crk);
+  return baseAmb
+    * exp(kVal * min(p.y, 0.0) * 1.2)
     * skyWeight
     * (0.24 + 0.76 * up * up)
     * 1.30
-    * (0.55 + 0.45 * sat(-p.y / 30.0))
+    * mix(0.55 + 0.45 * sat(-p.y / 30.0), 1.05, crk)
     + vec3(0.003, 0.010, 0.016) * (1.0 - 0.92 * bh);
 }
 
@@ -258,7 +283,10 @@ vec3 amb(vec3 p, vec3 n) {
 
 vec3 sideLight(vec3 p, vec3 n, float open, float z) {
   float bh = blueHoleFactor(p);
-  return mix(WCOL, PCOL, z) * exp(kd(z) * min(p.y, 0.0)) * open * (1.0 - abs(n.y)) * 0.70 * (1.0 - 0.82 * bh);
+  float crk = creekFactor(p);
+  vec3 wCol = mix(mix(WCOL, PCOL, z), CCOL, crk);
+  vec3 kVal = mix(kd(z), KD_CRK, crk);
+  return wCol * exp(kVal * min(p.y, 0.0)) * mix(open, 0.92, crk) * (1.0 - abs(n.y)) * 0.70 * (1.0 - 0.82 * bh);
 }
 
 vec3 sideLight(vec3 p, vec3 n) {
@@ -270,14 +298,16 @@ vec3 fog(vec3 c, vec3 wp, float z) {
   vec3 v = wp - uCamPos;
   float d = max(length(v), 1e-4);
   vec3 rd = v / d;
+  float crk = clamp(max(creekFactor(uCamPos), creekFactor(wp)), 0.0, 1.0);
 
   // Underwater medium extinction & in-scattering (matches fsB background at d >= 230m)
-  vec3 T = exp(-sg(z) * d) * ss(230.0, 185.0, d);
+  vec3 sCol = mix(sg(z), SIG_CRK, crk);
+  vec3 T = exp(-sCol * d) * ss(230.0, 185.0, d);
   float farSky = vol(uCamPos + rd * min(d, 150.0)).g;
   float midSky = vol(uCamPos + rd * min(d * 0.5, 26.0)).g;
   float bhRay = max(blueHoleFactor(uCamPos), blueHoleFactor(wp));
   float darkCave = bhRay * (1.0 - sat(max(farSky, midSky) * 1.6));
-  float rayOpen = mix(0.58, 0.05, darkCave) + 0.42 * farSky;
+  float rayOpen = mix(mix(0.58, 0.05, darkCave) + 0.42 * farSky, 0.94, crk);
   vec3 uwCol = c * T + fogIn(uCamPos, rd, min(d, 240.0), z * 0.25, uSunDir) * rayOpen;
 
   if (uCamPos.y > uWaveHeight - 0.15) {
@@ -285,8 +315,12 @@ vec3 fog(vec3 c, vec3 wp, float z) {
     // Downwelling leg attenuation for submerged surfaces captured into uRefractTex (submerged-snell-ocean line 736)
     float subDepth = max(0.0, uWaveHeight - wp.y);
     float subMask = ss(-0.08, 0.35, uWaveHeight - wp.y);
-    vec3 subTrans = exp(-sg(z) * (subDepth * 0.85));
-    vec3 subScatter = mix(vec3(0.024, 0.26, 0.38), vec3(0.006, 0.08, 0.18), ss(0.0, 22.0, subDepth));
+    vec3 subTrans = exp(-sCol * (subDepth * 0.85));
+    vec3 subScatter = mix(
+      mix(vec3(0.024, 0.26, 0.38), vec3(0.006, 0.08, 0.18), ss(0.0, 22.0, subDepth)),
+      mix(vec3(0.03, 0.36, 0.30), vec3(0.01, 0.16, 0.18), ss(0.0, 12.0, subDepth)),
+      crk
+    );
     vec3 colThroughWater = mix(c, c * subTrans + subScatter * (1.0 - subTrans), subMask);
 
     float airFog = 1.0 - exp(-d * 0.0007);
@@ -324,6 +358,20 @@ vec3 causRGB(vec3 p, float d) {
   float b = texture(uWaterTex, q.yx / 6.9 + 0.37).r;
   vec3 diffCaus = texture(uCausticTex, q / 28.0).rgb;
   vec3 c = min((pow(a, vec3(2.15)) * 3.8 * (0.45 + b * 1.25) + diffCaus * 1.45), vec3(3.9));
+
+  // Crisp sunlit emerald-white Voronoi ridge caustic webs inside the shallow Okinawa mountain creek
+  float crk = creekFactor(p);
+  if (crk > 0.01) {
+    vec2 cq = q / 1.85 + vec2(0.0, uTime * 0.16);
+    float cw1 = texture(uWaterTex, cq).r;
+    float cw2 = texture(uWaterTex, cq.yx * 1.31 + vec2(0.41, -uTime * 0.12)).r;
+    // Sharp bright Voronoi cellular caustic filaments over dark wet slate river cobbles
+    float webLine = pow(clamp(1.0 - abs(cw1 - cw2) * 3.1, 0.0, 1.0), 4.5);
+    float sparkle = pow(clamp(cw1 * 0.55 + cw2 * 0.55, 0.0, 1.0), 3.4);
+    float web = webLine * 2.1 + sparkle * 1.85;
+    vec3 crkCaus = vec3(0.46, 0.98, 0.88) * web + vec3(0.05, 0.12, 0.11);
+    c = mix(c, min(crkCaus, vec3(2.85)), crk);
+  }
 
   // First-order lensing from local interactive ripple curvature (photoreal-water.js line 469)
   vec2 ruv = (q - uRippleCenter) / max(uRippleSize, 1.0) + 0.5;

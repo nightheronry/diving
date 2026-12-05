@@ -804,7 +804,22 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
       vec4 d1 = sampleDisplacement(displacement1, oceanPos, uPatchLengths.y);
       vec4 d2 = sampleDisplacement(displacement2, oceanPos, uPatchLengths.z);
 
-      vec3 displacement = d0.xyz * keep0 + d1.xyz * keep1 + d2.xyz * keep2;
+      // Shelter the Okinawa island creek & waterfall plunge pool from heavy open-ocean swells
+      float crkNorth = smoothstep(-106.0, -132.0, oceanPos.y);
+      float crkLat = 1.0 - smoothstep(22.0, 56.0, abs(oceanPos.x));
+      float crkCalm = crkNorth * crkLat;
+      float swellScale = mix(1.0, 0.14, crkCalm);
+
+      vec3 displacement = (d0.xyz * keep0 + d1.xyz * keep1 + d2.xyz * keep2) * swellScale;
+
+      // Concentric waterfall splash waves radiating across the plunge pool surface
+      vec2 wfVec = oceanPos - vec2(0.0, -210.5);
+      float wfDist = length(wfVec);
+      if (wfDist < 34.0) {
+        float wfEnv = exp(-wfDist * 0.095) * smoothstep(34.0, 12.0, wfDist);
+        float wfWave = sin(wfDist * 2.55 - uTime * 5.8);
+        displacement.y += wfWave * wfEnv * 0.12;
+      }
 
       // Live GPU 2D Wave-Equation Heightfield displacement (interactive-pool-volume + Gerstner crest pinch)
       vec2 ruv = (oceanPos - uRippleCenter) / max(uRippleSize, 1.0) + 0.5;
@@ -922,6 +937,42 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
       return fract((p3.x + p3.y) * p3.z);
     }
 
+    float canopyNoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+        mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
+        u.y
+      );
+    }
+
+    // Procedural sunlit Okinawan subtropical forest canopy seen refracted through Snell's window in the creek
+    vec3 evalCreekCanopy(vec3 dir, vec2 xz, vec3 skyCol) {
+      float tUp = max(dir.y, 0.16);
+      vec2 proj = xz * 0.14 + (dir.xz / tUp) * 1.65;
+      float n1 = canopyNoise(proj * 1.15 + vec2(0.0, uTime * 0.025));
+      float n2 = canopyNoise(proj * 3.1 + vec2(uTime * 0.04, -uTime * 0.03));
+      float n3 = canopyNoise(proj * 7.8 + vec2(-uTime * 0.05, uTime * 0.04));
+      float n4 = canopyNoise(proj * 16.0);
+      float leaves = n1 * 0.44 + n2 * 0.32 + n3 * 0.16 + n4 * 0.08;
+
+      // Dense lush canopy overhanging banks, dappled sky openings above center of plunge pool
+      float bankShade = smoothstep(1.5, 13.5, abs(xz.x - creekCenterX(xz.y)));
+      float cover = smoothstep(0.30 - bankShade * 0.14, 0.60 - bankShade * 0.08, leaves);
+
+      vec3 deepFoliage = vec3(0.02, 0.15, 0.08);
+      vec3 sunlitLeaf = vec3(0.11, 0.42, 0.15);
+      vec3 limeBacklit = vec3(0.36, 0.72, 0.22);
+      vec3 leafCol = mix(deepFoliage, sunlitLeaf, smoothstep(0.28, 0.72, n2));
+      leafCol = mix(leafCol, limeBacklit, smoothstep(0.58, 0.88, n3) * 0.65);
+
+      float skyGap = smoothstep(0.58, 0.82, 1.0 - leaves + (1.0 - bankShade) * 0.14);
+      vec3 brightSky = mix(skyCol * 0.85, vec3(0.88, 1.02, 1.02), 0.62);
+      return mix(brightSky, leafCol, cover * (1.0 - skyGap * 0.78));
+    }
+
     void main() {
       vec2 screenUv = clamp((vClipPos.xy / max(vClipPos.w, 1e-4)) * 0.5 + 0.5, vec2(0.001), vec2(0.999));
 
@@ -963,11 +1014,26 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
       }
 
       // Fold-aware wave normal (submerged-snell-ocean lines 323-338)
-      vec4 totalDer = dr0 + dr1 + dr2;
+      float crkSurf = creekFactor(vWPos);
+      vec4 totalDer = (dr0 + dr1 + dr2) * mix(1.0, 0.28, crkSurf);
       vec2 baseSlope = vec2(
         totalDer.x / max(0.18, 1.0 + totalDer.z),
         totalDer.y / max(0.18, 1.0 + totalDer.w)
       ) + vWakeSlope + ripSlope;
+
+      // Concentric waterfall impact rings & creek downstream ripples
+      vec2 wfDvec = vWPos.xz - vec2(0.0, -210.5);
+      float wfR = length(wfDvec);
+      float wfFoam = 0.0;
+      if (crkSurf > 0.01) {
+        vec2 wfDir = wfR > 0.08 ? (wfDvec / wfR) : vec2(0.0, 1.0);
+        float ringEnv = exp(-wfR * 0.042) * smoothstep(46.0, 14.0, wfR);
+        float ringSlope = cos(wfR * 2.85 - uTime * 5.6) * 0.52 * ringEnv
+                        + cos(wfR * 5.7 - uTime * 9.0) * 0.20 * ringEnv;
+        vec2 streamMicro = (texture(uWaterTex, vWPos.xz * 0.24 + vec2(0.0, -uTime * 0.18)).ba) * 0.28 * crkSurf;
+        baseSlope += wfDir * ringSlope + streamMicro;
+        wfFoam = exp(-wfR * 0.22) * 1.45 + exp(-abs(wfR - 5.2) * 0.55) * 0.32;
+      }
       vec3 upNormal = normalize(vec3(-baseSlope.x, 1.0, -baseSlope.y));
 
       float uwCam = 1.0 - smoothstep(uWaveHeight - 0.14, uWaveHeight + 0.14, uCamPos.y);
@@ -978,9 +1044,9 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
       if (uwCam > 0.001) {
         float fl = ss(230.0, 55.0, distCam);
         vec2 sCaus = (
-          texture(uWaterTex, vWPos.xz / 13.0).ba * 0.65 +
-          texture(uWaterTex, vWPos.zx / 4.7 + 0.2).ba * 0.45 +
-          baseSlope * 0.85
+          texture(uWaterTex, vWPos.xz / 13.0).ba * mix(0.65, 0.30, crkSurf) +
+          texture(uWaterTex, vWPos.zx / 4.7 + 0.2).ba * mix(0.45, 0.28, crkSurf) +
+          baseSlope * mix(0.85, 1.35, crkSurf)
         ) * fl;
         vec3 nUw = normalize(vec3(-sCaus.x * 0.82, -1.0, -sCaus.y * 0.82));
 
@@ -995,6 +1061,12 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
         vec3 belowRefracted = refract(incident, nUw, WATER_IOR / AIR_IOR);
         belowRefracted.y = max(belowRefracted.y, 0.01);
         vec3 skyThrough = coastalSkyRadiance(normalize(belowRefracted)) * 1.15;
+
+        // Refracted lush Okinawan forest canopy + sunlit sky gaps overhead inside the creek
+        if (crkSurf > 0.01) {
+          vec3 canopyCol = evalCreekCanopy(normalize(belowRefracted), vWPos.xz, skyThrough);
+          skyThrough = mix(skyThrough, canopyCol, crkSurf * 0.92);
+        }
 
         // Forward-refracted above-water silhouettes (seabirds, breaching whale fluke/spout) through Snell's window
         vec2 snellUv = clamp(screenUv + nUw.xz * 0.045 * insideWindow, vec2(0.002), vec2(0.998));
@@ -1029,6 +1101,9 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
         vec3 tirBody = fogIn(vWPos, R, 240.0, z * 0.25, uSunDir) * 0.96 + SSS_TINT * crestScatter * 0.38;
 
         vec3 c = mix(tirBody, transmittedScene, interfaceTransmission);
+        if (wfFoam > 0.02) {
+          c = mix(c, vec3(0.76, 1.06, 1.04), clamp(wfFoam * 0.65, 0.0, 0.88));
+        }
         underCol = fog(c, vWPos, z);
       }
 
@@ -1036,11 +1111,16 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
       // (Combines photoreal-water.js, submerged-snell-ocean, and interactive-pool-volume)
       vec3 aboveCol = vec3(0.0);
       if (uwCam < 0.999) {
-        vec4 aboveDer = dr0 * keep0Above + dr1 + dr2;
+        vec4 aboveDer = (dr0 * keep0Above + dr1 + dr2) * mix(1.0, 0.22, crkSurf);
         vec2 aboveSlope = vec2(
           aboveDer.x / max(0.18, 1.0 + aboveDer.z),
           aboveDer.y / max(0.18, 1.0 + aboveDer.w)
         ) + vWakeSlope + ripSlope;
+        if (crkSurf > 0.01) {
+          vec2 wfDir2 = wfR > 0.08 ? (wfDvec / wfR) : vec2(0.0, 1.0);
+          float ringEnv2 = exp(-wfR * 0.055) * smoothstep(42.0, 12.0, wfR);
+          aboveSlope += wfDir2 * (cos(wfR * 2.55 - uTime * 5.8) * 0.34 * ringEnv2);
+        }
         vec3 aboveNormal = normalize(vec3(-aboveSlope.x, 1.0, -aboveSlope.y));
 
         // Two advected capillary bands gated by pixel footprint (submerged-snell-ocean lines 366-393)
@@ -1144,7 +1224,7 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
         float j0 = (1.0 + dr0.z) * (1.0 + dr0.w);
         float j1 = (1.0 + dr1.z) * (1.0 + dr1.w);
         float hist = min(vFoamHist, min(j0, j1));
-        float foamRaw = clamp((0.20 - hist) * 2.2, 0.0, 1.0) * 0.35 + vWhaleFoam * 0.95 + ripCurv * 0.95;
+        float foamRaw = clamp((0.20 - hist) * 2.2, 0.0, 1.0) * 0.35 + vWhaleFoam * 0.95 + ripCurv * 0.95 + wfFoam * 0.9;
         float foamCoverage = smoothstep(0.20, 0.88, foamRaw) * (1.0 - distanceFade);
 
         float bubbleA = texture(detailTexture, vBaseXZ * 0.45 + vec2(uTime * 0.02, uTime * 0.015)).b;

@@ -104,6 +104,7 @@ let abyssalOceanMat = null;
 let backdropMesh = null;
 let oceanMesh = null;
 let oceanAudio = null;
+let okinawaCreek = null;
 let aquariumManager = null;
 let bootReady = false;
 
@@ -625,6 +626,9 @@ function initViewpoints() {
     { name: 'Blue Hole God Rays', ...buildLookPose(47.8, -39.2, 71.2, 62.5, -24.5, 62.0, true) },
     { name: 'WWII Fighter Wreck', ...buildLookPose(61.5, fighterWreckY + 4.8, -32.2, 71.0, fighterWreckY + 0.1, -25.0, true) },
     { name: 'Giant Sea Fan Drop-Off', ...buildLookPose(-18.6, -21.8, 12.0, -22.2, -18.0, 19.2, true) },
+    { name: 'Okinawa Bay & Creek Mouth', ...buildLookPose(3.5, -2.5, -110.0, -0.5, -3.5, -152.0, true) },
+    { name: 'Emerald Waterfall Plunge Pool', ...buildLookPose(2.6, -3.5, -196.8, 0.0, -1.7, -209.5, true) },
+    { name: 'Okinawa Island & Waterfall Panorama', ...buildLookPose(3.2, 5.8, -168.0, 0.0, 4.2, -211.0, true) },
   ];
 }
 
@@ -872,16 +876,20 @@ function setViewpoint(index, instant = false) {
   if (instant) {
     camera.position.set(vp.pos[0], vp.pos[1], vp.pos[2]);
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
+    if (okinawaCreek) okinawaCreek.resolveCollision(camera.position, 1.1);
     yaw = vp.yaw;
     pitch = vp.pitch;
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
     flyBlend = null;
   } else {
+    let dyaw = vp.yaw - yaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
     flyBlend = {
       startPos: camera.position.clone(),
       endPos: new THREE.Vector3(vp.pos[0], vp.pos[1], vp.pos[2]),
       startYaw: yaw,
-      endYaw: vp.yaw,
+      endYaw: yaw + dyaw,
       startPitch: pitch,
       endPitch: vp.pitch,
       t: 0,
@@ -1284,6 +1292,9 @@ window.addEventListener('keydown', (e) => {
     const idx = Number(e.code.slice(5)) - 1;
     setViewpoint(idx, false);
   }
+  if (e.code === 'Digit0') {
+    setViewpoint(9, false);
+  }
 });
 
 window.addEventListener('keyup', (e) => {
@@ -1320,6 +1331,7 @@ function updateCameraAndUniforms(dt, elapsed) {
     const s = flyBlend.t * flyBlend.t * (3.0 - 2.0 * flyBlend.t);
     camera.position.lerpVectors(flyBlend.startPos, flyBlend.endPos, s);
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
+    if (okinawaCreek) okinawaCreek.resolveCollision(camera.position, 1.05);
     yaw = flyBlend.startYaw + (flyBlend.endYaw - flyBlend.startYaw) * s;
     pitch = flyBlend.startPitch + (flyBlend.endPitch - flyBlend.startPitch) * s;
     _velocity.set(0, 0, 0);
@@ -1383,6 +1395,7 @@ function updateCameraAndUniforms(dt, elapsed) {
     _velocity.lerp(_moveDir.multiplyScalar(swimSpeed), damp);
     camera.position.addScaledVector(_velocity, dt);
     terrain.resolveCollision(camera.position, 1.45);
+    if (okinawaCreek) okinawaCreek.resolveCollision(camera.position, 1.15);
   }
 
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -1508,7 +1521,10 @@ function updateCameraAndUniforms(dt, elapsed) {
     }
     if (zoneValEl) {
       let zName = 'Open Coral Reef';
-      if (p.y >= 0) zName = 'Ocean Surface';
+      if (p.z < -184 && Math.abs(p.x) < 28) zName = p.y >= 0 ? '沖繩瀑布全景' : '沖繩翡翠瀑布深潭';
+      else if (p.z < -130 && Math.abs(p.x) < 42) zName = p.y >= 0 ? '沖繩山林溪畔' : '沖繩山溪秘境';
+      else if (p.z < -104 && Math.abs(p.x) < 62) zName = p.y >= 0 ? '沖繩白砂海岸' : '沖繩白砂入溪口';
+      else if (p.y >= 0) zName = 'Ocean Surface';
       else if (Math.hypot(p.x - 61.5, p.z - 64.5) < 28) zName = 'Blue Hole 藍洞';
       else if (Math.hypot(p.x - 71.0, p.z + 25.0) < 24) zName = 'Fighter Wreck 戰機殘骸';
       else if (Math.hypot(p.x + 22.0, p.z - 20.0) < 16 && p.y > -32 && p.y < -12) zName = 'Giant Sea Fan Wall 大海扇';
@@ -1566,6 +1582,7 @@ function animate() {
   waterCaustics.update(elapsed);
   sharkRig.controller.update(dt, camera.position);
   whalePod.controller.update(dt, camera.position);
+  if (okinawaCreek) okinawaCreek.update(elapsed);
   if (aquariumManager) aquariumManager.update(dt, camera.position);
   waterHeightfield.update(dt, camera.position, whalePod);
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
@@ -1641,6 +1658,7 @@ async function boot() {
     const [
       builtTerrain,
       sandMod,
+      creekMod,
       ecologyMod,
       wildlifeMod,
       oceanSysMod,
@@ -1652,6 +1670,7 @@ async function boot() {
         setBootProgress(6 + pct * 0.78, label);
       }),
       import('./env/deformable-sand.js'),
+      import('./env/okinawa-creek.js'),
       import('./coral-system.js'),
       import('./shark-system.js'),
       import('./ocean/ocean-system.js'),
@@ -1692,6 +1711,10 @@ async function boot() {
     const terrainShadowMesh = new THREE.Mesh(terrain.geometry, terrainShadowMat);
     terrainShadowMesh.frustumCulled = false;
     shadowScene.add(terrainShadowMesh);
+
+    const { compileOkinawaCreek } = creekMod;
+    okinawaCreek = compileOkinawaCreek(sharedUniforms);
+    scene.add(okinawaCreek.group);
 
     initViewpoints();
     setViewpoint(0, true);
@@ -1821,6 +1844,7 @@ async function boot() {
           scene,
           renderer,
           terrain,
+          okinawaCreek,
           sunDir: SUN_DIR,
           isMobile: isMobileDevice,
           onStatusChange: ({ id, state }) => {
@@ -1834,6 +1858,7 @@ async function boot() {
         window.__aquarium = {
           manager: aquariumManager,
           flyTo: (id, instant = true) => flyToAquariumModel(id, instant),
+          setViewpoint: (idx, instant = true) => setViewpoint(idx, instant),
           setOpen: (open) => setGalleryOpen(open),
           getSummary: () => aquariumManager.getSummary(),
         };

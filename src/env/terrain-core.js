@@ -188,8 +188,8 @@ export const MESAS = [
   { ax: 19, az: -15, bx: 19, bz: -15, r: 4.4, top: -6, overhang: 2, waist: 1.5 },
   // Mound in the kelp basin
   { ax: 6, az: -88, bx: 6, bz: -88, r: 10, top: -34, overhang: 0, waist: 0 },
-  // Pillar reaching toward the surface
-  { ax: 0, az: -102, bx: 0, bz: -102, r: 8, top: -2.6, overhang: 2, waist: 2 },
+  // Pillar reaching toward the surface (offset east to keep the Okinawa bay & creek mouth panoramic!)
+  { ax: 28, az: -102, bx: 28, bz: -102, r: 7.5, top: -2.6, overhang: 2, waist: 2 },
   // Ship supports mesa & sloped sunlit wall beside the wreck
   { ax: 44, az: 6, bx: 47, bz: -8, r: 7, top: -17, overhang: 3, waist: 1 },
   { ax: 33, az: 29, bx: 37, bz: 12, r: 9, top: -19, overhang: -6.5, waist: 0 },

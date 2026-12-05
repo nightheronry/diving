@@ -195,6 +195,12 @@ export class OceanAudioSystem {
     this.rushFilter = BQ('bandpass', 280, 0.9, this.rushGain);
     makeNoiseLoop(0.74, this.rushFilter);
 
+    // Okinawa Mountain Creek & Waterfall Plunge Pool Spatial Rush
+    this.waterfallGain = G(0.0, this.masterGain, G(0.55, wetReverb));
+    this.waterfallFilter = BQ('lowpass', 950, 0.6, this.waterfallGain);
+    makeNoiseLoop(0.88, this.waterfallFilter);
+    makeNoiseLoop(1.32, BQ('bandpass', 1800, 0.7, G(0.32, this.waterfallFilter)));
+
     const makeVoicePool = (count, wetSend, oscType = 'sine', filterFreq = 0) =>
       Array.from({ length: count }, () => {
         const panner = N(StereoPannerNode, {}, this.masterGain, G(wetSend, wetReverb));
@@ -366,6 +372,17 @@ export class OceanAudioSystem {
     const rushLevel = 0.38 * Math.pow(Math.min(speed / 24.0, 1.0), 1.2) * (1.0 - wSurface * 0.65);
     this.rushGain.gain.setTargetAtTime(rushLevel, t, 0.25);
     this.rushFilter.frequency.setTargetAtTime(210 + speed * 14.0, t, 0.25);
+
+    // Okinawa Creek & Waterfall Plunge Pool spatial waterfall acoustics
+    if (this.waterfallGain && this.waterfallFilter) {
+      const wfDist = Math.hypot(cameraPos.x, cameraPos.y - 2.0, cameraPos.z + 210.0);
+      const crkProx = smoothstep(-114.0, -148.0, cameraPos.z) * (1.0 - smoothstep(22.0, 48.0, Math.abs(cameraPos.x)));
+      const wfProx = clamp(1.0 - wfDist / 58.0, 0.0, 1.0);
+      const wfVol = clamp(wfProx * wfProx * 0.42 + crkProx * 0.11, 0.0, 0.48);
+      const wfCut = wSurface > 0.45 ? 2600 + wfProx * 1800 : 420 + wfProx * 520;
+      this.waterfallGain.gain.setTargetAtTime(wfVol, t, 0.28);
+      this.waterfallFilter.frequency.setTargetAtTime(wfCut, t, 0.28);
+    }
 
     // 3. Zone-Specific Melodic & Ambient Events
     // (A) Surface Zone: Sunlit Harp/Kalimba Pentatonic Arpeggios & Coastal Seabirds (海鳥叫聲)

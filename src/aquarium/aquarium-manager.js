@@ -137,8 +137,16 @@ export function setupUnderwaterPBRLighting(scene, renderer, sunDir) {
   const _airCol = new THREE.Color(0x88bcd8);
   const _shallowCol = new THREE.Color(0x0c6384);
   const _deepCol = new THREE.Color(0x053450);
+  const _creekCol = new THREE.Color(0x0b7162);
 
-  function update(camY) {
+  function update(camPos) {
+    const camY = typeof camPos === 'number' ? camPos : camPos.y;
+    const camZ = typeof camPos === 'number' ? 0 : camPos.z;
+    const camX = typeof camPos === 'number' ? 0 : camPos.x;
+    const crk =
+      THREE.MathUtils.clamp((-106.0 - camZ) / 26.0, 0.0, 1.0) *
+      (1.0 - THREE.MathUtils.clamp((Math.abs(camX) - 24.0) / 48.0, 0.0, 1.0));
+
     if (camY >= 0.0) {
       fog.color.copy(_airCol);
       fog.density = 0.0022;
@@ -147,10 +155,10 @@ export function setupUnderwaterPBRLighting(scene, renderer, sunDir) {
     } else {
       const depth = Math.min(48.0, -camY);
       const t = THREE.MathUtils.clamp(depth / 38.0, 0.0, 1.0);
-      fog.color.copy(_shallowCol).lerp(_deepCol, t);
-      fog.density = 0.0135 + t * 0.0075;
-      hemiLight.intensity = 1.35 - t * 0.32;
-      sunLight.intensity = 2.25 - t * 0.55;
+      fog.color.copy(_shallowCol).lerp(_deepCol, t).lerp(_creekCol, crk);
+      fog.density = THREE.MathUtils.lerp(0.0135 + t * 0.0075, 0.0112, crk);
+      hemiLight.intensity = THREE.MathUtils.lerp(1.35 - t * 0.32, 1.55, crk);
+      sunLight.intensity = THREE.MathUtils.lerp(2.25 - t * 0.55, 2.45, crk);
     }
   }
 
@@ -223,11 +231,11 @@ function findFlatFloorAnchor(terrain, cx, cz, searchRadius, rand) {
   return { x: cx, y: y0, z: cz, slope: 0.4 };
 }
 
-function buildPlacementSpecs(terrain) {
+function buildPlacementSpecs(terrain, okinawaCreek = null) {
   const rand = mulberry32(20261205);
   const specs = new Map();
 
-  // Hand-curated scenic anchors for the 14 environment objects (all grounded via terrain.gy)
+  // Hand-curated scenic anchors for the 14 environment objects (ocean + Okinawa Emerald Creek!)
   const objectSpots = {
     r0: { cx: -5.5, cz: 3.5, scale: 3.4, bury: 0.22, rotY: 0.4, radius: 2.8, zone: 'Coral Canyon' },
     r1: { cx: 3.5, cz: -4.5, scale: 3.6, bury: 0.2, rotY: 1.2, radius: 2.2, zone: 'Coral Canyon' },
@@ -235,14 +243,24 @@ function buildPlacementSpecs(terrain) {
     r3: { cx: 10.5, cz: 4.5, scale: 3.6, bury: 0.22, rotY: 0.9, radius: 2.0, zone: 'Coral Canyon' },
     k1: { cx: 1.5, cz: 9.5, scale: 3.6, bury: 0.18, rotY: 0.2, radius: 2.2, zone: 'Coral Canyon' },
     k2: { cx: -11.5, cz: 10.0, scale: 3.8, bury: 0.18, rotY: 1.8, radius: 2.2, zone: 'Coral Canyon' },
-    k3: { cx: -46.0, cz: -6.0, scale: 4.0, bury: 0.18, rotY: 2.7, radius: 2.4, zone: 'Sponge Canyon' },
-    k4: { cx: 48.0, cz: 10.0, scale: 4.0, bury: 0.18, rotY: 0.7, radius: 2.4, zone: 'Shipwreck Cove' },
+    k3: okinawaCreek
+      ? { cx: -4.8, cz: -195.0, scale: 3.8, bury: 0.18, rotY: 2.5, radius: 2.4, zone: '沖繩翡翠瀑布深潭', inCreek: true }
+      : { cx: -46.0, cz: -6.0, scale: 4.0, bury: 0.18, rotY: 2.7, radius: 2.4, zone: 'Sponge Canyon' },
+    k4: okinawaCreek
+      ? { cx: 5.5, cz: -162.0, scale: 3.6, bury: 0.18, rotY: 0.7, radius: 2.2, zone: '沖繩山溪秘境', inCreek: true }
+      : { cx: 48.0, cz: 10.0, scale: 4.0, bury: 0.18, rotY: 0.7, radius: 2.4, zone: 'Shipwreck Cove' },
     sword: { cx: 5.5, cz: 6.5, scale: 3.2, bury: 0.0, rotY: 0.3, radius: 1.6, zone: 'Coral Canyon' },
-    sword_upright: { cx: -2.8, cz: 7.2, scale: 3.2, bury: 0.0, rotY: 1.5, radius: 1.6, zone: 'Coral Canyon' },
+    sword_upright: okinawaCreek
+      ? { cx: -4.2, cz: -191.5, scale: 3.0, bury: 0.0, rotY: 1.5, radius: 1.6, zone: '沖繩翡翠瀑布深潭', inCreek: true }
+      : { cx: -2.8, cz: 7.2, scale: 3.2, bury: 0.0, rotY: 1.5, radius: 1.6, zone: 'Coral Canyon' },
     sword_photo: { cx: 8.8, cz: -1.2, scale: 3.4, bury: 0.0, rotY: 2.2, radius: 1.7, zone: 'Coral Canyon' },
-    sword_upright_photo: { cx: -7.2, cz: -1.5, scale: 3.4, bury: 0.0, rotY: 3.0, radius: 1.7, zone: 'Coral Canyon' },
+    sword_upright_photo: okinawaCreek
+      ? { cx: 4.6, cz: -172.0, scale: 3.2, bury: 0.0, rotY: 3.0, radius: 1.7, zone: '沖繩山溪秘境', inCreek: true }
+      : { cx: -7.2, cz: -1.5, scale: 3.4, bury: 0.0, rotY: 3.0, radius: 1.7, zone: 'Coral Canyon' },
     coral_sand: { cx: 6.5, cz: 8.2, scale: 1.0, bury: 0.0, rotY: 0.4, radius: 2.2, zone: 'Coral Canyon' },
-    river_sand: { cx: -44.0, cz: 4.0, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: 'Sponge Canyon' },
+    river_sand: okinawaCreek
+      ? { cx: -2.5, cz: -194.5, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: '沖繩翡翠瀑布深潭', inCreek: true }
+      : { cx: -44.0, cz: 4.0, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: 'Sponge Canyon' },
   };
 
   // Curated anchors for the 4 invertebrates (squid & shrimp)
@@ -250,7 +268,9 @@ function buildPlacementSpecs(terrain) {
     aori: { cx: 5.2, cz: 3.2, yOff: 3.2, radius: 1.8, zone: 'Coral Canyon' },
     kouika: { cx: 6.0, cz: 46.0, yOff: 2.1, radius: 1.5, zone: 'Purple Grotto Approach' },
     redbee: { cx: 6.2, cz: 8.4, scale: 6.0, radius: 0.75, zone: 'Coral Canyon Sand' },
-    tenaga: { cx: -6.4, cz: 5.8, scale: 3.4, radius: 0.85, zone: 'Coral Canyon Shelf' },
+    tenaga: okinawaCreek
+      ? { cx: 2.6, cz: -194.0, scale: 3.4, radius: 0.85, zone: '沖繩翡翠瀑布深潭', inCreek: true }
+      : { cx: -6.4, cz: 5.8, scale: 3.4, radius: 0.85, zone: 'Coral Canyon Shelf' },
   };
 
   // Sea habitat hubs for 74 saltwater fish
@@ -284,10 +304,13 @@ function buildPlacementSpecs(terrain) {
         radius: 2.0,
         zone: 'Coral Canyon',
       };
-      const anchor = findFlatFloorAnchor(terrain, cfg.cx, cfg.cz, 4.5, rand);
+      const anchor = cfg.inCreek && okinawaCreek
+        ? { x: cfg.cx, y: okinawaCreek.getHeight(cfg.cx, cfg.cz), z: cfg.cz }
+        : findFlatFloorAnchor(terrain, cfg.cx, cfg.cz, 4.5, rand);
       specs.set(item.id, {
         ...item,
         kind: 'object',
+        inCreek: !!cfg.inCreek,
         x: anchor.x,
         y: anchor.y,
         z: anchor.z,
@@ -313,10 +336,13 @@ function buildPlacementSpecs(terrain) {
           zone: cfg.zone,
         });
       } else {
-        const anchor = findFlatFloorAnchor(terrain, cfg.cx, cfg.cz, 3.2, rand);
+        const anchor = cfg.inCreek && okinawaCreek
+          ? { x: cfg.cx, y: okinawaCreek.getHeight(cfg.cx, cfg.cz), z: cfg.cz }
+          : findFlatFloorAnchor(terrain, cfg.cx, cfg.cz, 3.2, rand);
         specs.set(item.id, {
           ...item,
           kind: 'shrimp',
+          inCreek: !!cfg.inCreek,
           x: anchor.x,
           y: anchor.y,
           z: anchor.z,
@@ -360,10 +386,27 @@ function buildPlacementSpecs(terrain) {
         orbitRz = benthic ? 2.2 + rand() * 2.0 : 4.2 + rand() * 6.0;
         speed = 0.7 + rand() * 0.95;
       } else if (item.cat === 'fresh') {
-        anchor = findOpenWaterAnchor(terrain, -46 + (rand() - 0.5) * 26, (rand() - 0.5) * 34, -27, -11, rand, benthic);
-        zone = 'Emerald Sponge Oasis';
-        orbitRx = benthic ? 1.8 + rand() * 1.6 : 3.0 + rand() * 4.2;
-        orbitRz = benthic ? 1.8 + rand() * 1.6 : 2.8 + rand() * 4.0;
+        if (okinawaCreek) {
+          // Place all 42 Japanese freshwater stream fish right inside the Okinawa Emerald Creek & Plunge Pool!
+          const inPool = rand() < 0.56;
+          const z = inPool ? -190.0 - rand() * 16.0 : -126.0 - rand() * 62.0;
+          const cx = inPool ? 0.0 : okinawaCreek.creekCenterX(z);
+          const x = cx + (rand() - 0.5) * (inPool ? 13.0 : 8.5);
+          const floorY = okinawaCreek.getHeight(x, z);
+          const y = benthic
+            ? Math.min(-0.85, floorY + 0.45 + rand() * 0.45)
+            : THREE.MathUtils.clamp(floorY + 1.0 + rand() * 2.8, floorY + 0.6, -0.65);
+          anchor = { x, y, z, floorY };
+          zone = inPool ? '沖繩翡翠瀑布深潭' : '沖繩山溪秘境';
+          orbitRx = benthic ? 1.2 + rand() * 1.1 : 1.8 + rand() * 2.2;
+          orbitRz = benthic ? 1.4 + rand() * 1.2 : 2.2 + rand() * 2.8;
+          speed = 0.55 + rand() * 0.65;
+        } else {
+          anchor = findOpenWaterAnchor(terrain, -46 + (rand() - 0.5) * 26, (rand() - 0.5) * 34, -27, -11, rand, benthic);
+          zone = 'Emerald Sponge Oasis';
+          orbitRx = benthic ? 1.8 + rand() * 1.6 : 3.0 + rand() * 4.2;
+          orbitRz = benthic ? 1.8 + rand() * 1.6 : 2.8 + rand() * 4.0;
+        }
       } else {
         // tropical freshwater garden
         anchor = findOpenWaterAnchor(terrain, 32 + (rand() - 0.5) * 24, -8 + (rand() - 0.5) * 30, -24, -10, rand, benthic);
@@ -399,10 +442,11 @@ function buildPlacementSpecs(terrain) {
 }
 
 export class AquariumWorldManager {
-  constructor({ scene, renderer, terrain, sunDir, isMobile = false, onStatusChange = null }) {
+  constructor({ scene, renderer, terrain, okinawaCreek = null, sunDir, isMobile = false, onStatusChange = null }) {
     this.scene = scene;
     this.renderer = renderer;
     this.terrain = terrain;
+    this.okinawaCreek = okinawaCreek;
     this.isMobile = isMobile;
     this.onStatusChange = onStatusChange;
 
@@ -414,7 +458,7 @@ export class AquariumWorldManager {
 
     this.catalog = AQUARIUM_CATALOG;
     this.categories = AQUARIUM_CATEGORIES;
-    this.specs = buildPlacementSpecs(terrain);
+    this.specs = buildPlacementSpecs(terrain, okinawaCreek);
 
     // Runtime state per model id
     this.states = new Map(); // id -> 'queued' | 'loading' | 'loaded' | 'error'
@@ -631,17 +675,20 @@ export class AquariumWorldManager {
     holder.scale.setScalar(spec.scale);
 
     const terrain = this.terrain;
+    const okinawaCreek = this.okinawaCreek;
     const ox = spec.x;
     const oy = spec.y + 0.02;
     const oz = spec.z;
     const sc = spec.scale;
+    const sampleFloor = (wx, wz) =>
+      spec.inCreek && okinawaCreek ? okinawaCreek.getHeight(wx, wz) : terrain.gy(wx, wz);
 
     const actor = await createShrimp(spec.id, {
       folder: this.shrimpUrlResolver,
       home: new THREE.Vector2(0, 0),
       range: spec.id === 'tenaga' ? 0.14 : 0.08,
       floorY: 0,
-      groundAt: (lx, lz) => (terrain.gy(ox + lx * sc, oz + lz * sc) - oy) / sc,
+      groundAt: (lx, lz) => (sampleFloor(ox + lx * sc, oz + lz * sc) - oy) / sc,
     });
     actor.setMotion('auto');
     if (this.isMobile) actor.setDetail('low');
@@ -736,22 +783,29 @@ export class AquariumWorldManager {
     // Try candidate offset angles around target so the camera sits in clear open water
     const camPos = new THREE.Vector3();
     let found = false;
+    const inCreek = target.z < -112.0 && this.okinawaCreek;
     for (let k = 0; k < 8; k++) {
       const ang = heading + (k * Math.PI) / 4;
       const yLift = rec?.kind === 'object' || rec?.kind === 'shrimp' ? dist * 0.38 : dist * 0.16;
       camPos.set(
         target.x + Math.sin(ang) * dist,
-        Math.min(-1.2, target.y + yLift),
+        Math.min(-0.65, target.y + yLift),
         target.z + Math.cos(ang) * dist
       );
-      if (this.terrain.dw(camPos.x, camPos.y, camPos.z) < -0.9) {
+      if (inCreek) {
+        if (camPos.y > this.okinawaCreek.getHeight(camPos.x, camPos.z) + 0.7 && camPos.z > -209.0) {
+          found = true;
+          break;
+        }
+      } else if (this.terrain.dw(camPos.x, camPos.y, camPos.z) < -0.9) {
         found = true;
         break;
       }
     }
     if (!found) {
-      camPos.set(target.x + dist * 0.8, Math.min(-1.2, target.y + dist * 0.45), target.z + dist * 0.8);
-      this.terrain.resolveCollision(camPos, 1.0);
+      camPos.set(target.x + dist * 0.8, Math.min(-0.65, target.y + dist * 0.45), target.z + dist * 0.8);
+      if (inCreek) this.okinawaCreek.resolveCollision(camPos, 0.85);
+      else this.terrain.resolveCollision(camPos, 1.0);
     }
 
     const dx = target.x - camPos.x;
@@ -774,8 +828,8 @@ export class AquariumWorldManager {
     this._elapsed += safeDt;
     this._frameTick++;
 
-    // Keep PBR lights and underwater fog locked to diver depth
-    this.lighting.update(cameraPos.y);
+    // Keep PBR lights and underwater fog locked to diver depth & Okinawa emerald creek transition
+    this.lighting.update(cameraPos);
 
     // Update animated objects (swaying Amazon swords + rock/stone caustics clock)
     this.objKit.update(safeDt);
@@ -818,13 +872,20 @@ export class AquariumWorldManager {
       f.prevPos.copy(f.pos);
       f.pos.set(tx + f.evadeOffset.x, ty + f.evadeOffset.y, tz + f.evadeOffset.z);
 
-      // Keep fish out of cliffs & below water surface
-      const dWall = this.terrain.dw(f.pos.x, f.pos.y, f.pos.z);
-      if (dWall > -1.05) {
-        this.terrain.grad(f.pos.x, f.pos.y, f.pos.z, this._tmpGrad);
-        f.pos.addScaledVector(this._tmpGrad, dWall + 1.15);
+      // Keep fish out of cliffs/creek banks & below water surface
+      if (f.pos.z < -112.0 && this.okinawaCreek) {
+        const floorC = this.okinawaCreek.getHeight(f.pos.x, f.pos.z);
+        if (f.pos.y < floorC + 0.55) f.pos.y = floorC + 0.55;
+        if (f.pos.z < -208.5) f.pos.z = -208.5;
+        if (f.pos.y > -0.45) f.pos.y = -0.45;
+      } else {
+        const dWall = this.terrain.dw(f.pos.x, f.pos.y, f.pos.z);
+        if (dWall > -1.05) {
+          this.terrain.grad(f.pos.x, f.pos.y, f.pos.z, this._tmpGrad);
+          f.pos.addScaledVector(this._tmpGrad, dWall + 1.15);
+        }
+        if (f.pos.y > -1.6) f.pos.y = -1.6;
       }
-      if (f.pos.y > -1.6) f.pos.y = -1.6;
 
       // Distance culling beyond 82m (except currently focused model)
       const visible = isFocused || distSq < farDistSq;
