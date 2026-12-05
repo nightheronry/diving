@@ -104,6 +104,7 @@ let abyssalOceanMat = null;
 let backdropMesh = null;
 let oceanMesh = null;
 let oceanAudio = null;
+let aquariumManager = null;
 let bootReady = false;
 
 // ============================================================================
@@ -643,6 +644,189 @@ const depthValEl = document.getElementById('depth-val');
 const zoneValEl = document.getElementById('zone-val');
 const audioBtnEl = document.getElementById('audio-btn');
 const audioValEl = document.getElementById('audio-val');
+const galleryBtnEl = document.getElementById('gallery-btn');
+const galleryCountEl = document.getElementById('gallery-count');
+const galleryDrawerEl = document.getElementById('gallery-drawer');
+const galleryCloseEl = document.getElementById('gallery-close');
+const gallerySubEl = document.getElementById('gallery-sub');
+const galleryProgressBarEl = document.getElementById('gallery-progress-bar');
+const gallerySearchEl = document.getElementById('gallery-search');
+const galleryTabsEl = document.getElementById('gallery-tabs');
+const galleryListEl = document.getElementById('gallery-list');
+
+let galleryOpen = false;
+let galleryCat = 'all';
+let galleryQuery = '';
+let galleryActiveId = null;
+const galleryRowDots = new Map();
+
+function setGalleryOpen(open) {
+  galleryOpen = !!open;
+  if (galleryDrawerEl) {
+    galleryDrawerEl.classList.toggle('open', galleryOpen);
+    galleryDrawerEl.setAttribute('aria-hidden', galleryOpen ? 'false' : 'true');
+  }
+  if (galleryBtnEl) {
+    galleryBtnEl.classList.toggle('active', galleryOpen);
+  }
+  if (galleryOpen && document.pointerLockElement === renderer.domElement && document.exitPointerLock) {
+    try {
+      document.exitPointerLock();
+    } catch (_) {}
+  }
+}
+
+if (galleryBtnEl) {
+  galleryBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setGalleryOpen(!galleryOpen);
+  });
+}
+if (galleryCloseEl) {
+  galleryCloseEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setGalleryOpen(false);
+  });
+}
+if (galleryDrawerEl) {
+  for (const ev of ['mousedown', 'pointerdown', 'touchstart', 'wheel']) {
+    galleryDrawerEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
+}
+
+async function flyToAquariumModel(id, instant = false) {
+  if (!aquariumManager || !terrain) return null;
+  galleryActiveId = id;
+  if (galleryListEl) {
+    galleryListEl.querySelectorAll('.gallery-item').forEach((el) => {
+      el.classList.toggle('active', el.dataset.id === id);
+    });
+  }
+  if (gallerySubEl) {
+    const spec = aquariumManager.specs.get(id);
+    if (spec && aquariumManager.states.get(id) !== 'loaded') {
+      gallerySubEl.textContent = `優先載入 ${spec.ja} (${spec.en})...`;
+    }
+  }
+  await aquariumManager.ensureLoaded(id);
+  const pose = aquariumManager.getInspectPose(id);
+  if (!pose) return null;
+
+  let dyaw = pose.yaw - yaw;
+  while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+  while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+
+  if (instant) {
+    camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 0.95);
+    yaw = pose.yaw;
+    pitch = pose.pitch;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    flyBlend = null;
+  } else {
+    flyBlend = {
+      startPos: camera.position.clone(),
+      endPos: new THREE.Vector3(pose.pos[0], pose.pos[1], pose.pos[2]),
+      startYaw: yaw,
+      endYaw: yaw + dyaw,
+      startPitch: pitch,
+      endPitch: pose.pitch,
+      t: 0,
+    };
+  }
+  updateGalleryHeader();
+  return pose;
+}
+
+function updateGalleryHeader() {
+  if (!aquariumManager) return;
+  const { loaded, total, errors } = aquariumManager.getSummary();
+  if (galleryCountEl) {
+    galleryCountEl.textContent = `🐟 ${loaded}/${total}`;
+  }
+  if (galleryProgressBarEl) {
+    galleryProgressBarEl.style.width = `${Math.round((loaded / Math.max(1, total)) * 100)}%`;
+  }
+  if (gallerySubEl) {
+    if (loaded + errors >= total) {
+      gallerySubEl.textContent = `全部 ${loaded} / ${total} 模型已進駐海域 · 點擊任意項目游近觀察`;
+    } else {
+      gallerySubEl.textContent = `背景串流載入中 ${loaded} / ${total} · 點擊可立即優先載入`;
+    }
+  }
+}
+
+function renderGalleryList() {
+  if (!aquariumManager || !galleryListEl) return;
+  const q = galleryQuery.trim().toLowerCase();
+  galleryRowDots.clear();
+  const frag = document.createDocumentFragment();
+  for (const item of aquariumManager.catalog) {
+    if (galleryCat !== 'all' && item.cat !== galleryCat) continue;
+    if (q) {
+      const hay = `${item.id} ${item.ja} ${item.en}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gallery-item' + (galleryActiveId === item.id ? ' active' : '');
+    btn.dataset.id = item.id;
+
+    const main = document.createElement('div');
+    main.className = 'gallery-item-main';
+    const ja = document.createElement('div');
+    ja.className = 'gallery-item-ja';
+    ja.textContent = item.ja;
+    const en = document.createElement('div');
+    en.className = 'gallery-item-en';
+    const spec = aquariumManager.specs.get(item.id);
+    en.textContent = `${item.en} · ${spec?.zone || item.cat}`;
+    main.appendChild(ja);
+    main.appendChild(en);
+
+    const dot = document.createElement('span');
+    dot.className = `gallery-dot ${aquariumManager.states.get(item.id) || 'queued'}`;
+    galleryRowDots.set(item.id, dot);
+
+    btn.appendChild(main);
+    btn.appendChild(dot);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      flyToAquariumModel(item.id, false);
+    });
+    frag.appendChild(btn);
+  }
+  galleryListEl.textContent = '';
+  galleryListEl.appendChild(frag);
+}
+
+function initAquariumGalleryUI() {
+  if (!aquariumManager || !galleryTabsEl) return;
+  galleryTabsEl.textContent = '';
+  for (const c of aquariumManager.categories) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'gallery-tab' + (c.id === galleryCat ? ' active' : '');
+    b.textContent = `${c.label} ${c.count}`;
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      galleryCat = c.id;
+      galleryTabsEl.querySelectorAll('.gallery-tab').forEach((el) => el.classList.remove('active'));
+      b.classList.add('active');
+      renderGalleryList();
+    });
+    galleryTabsEl.appendChild(b);
+  }
+  if (gallerySearchEl) {
+    gallerySearchEl.addEventListener('input', () => {
+      galleryQuery = gallerySearchEl.value || '';
+      renderGalleryList();
+    });
+  }
+  renderGalleryList();
+  updateGalleryHeader();
+}
 
 function updateAudioBadge() {
   if (!audioValEl || !audioBtnEl || !oceanAudio) return;
@@ -1077,11 +1261,21 @@ window.addEventListener('blur', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+    if (e.code === 'Escape') {
+      e.target.blur();
+      setGalleryOpen(false);
+    }
+    return;
+  }
   keys.add(e.code);
   unlockAudio();
   if (e.code === 'KeyM' && oceanAudio) {
     oceanAudio.toggleMute();
     updateAudioBadge();
+  }
+  if (e.code === 'KeyG') {
+    setGalleryOpen(!galleryOpen);
   }
   if (e.code === 'KeyH') {
     document.getElementById('ui-container').classList.toggle('hud-hidden');
@@ -1372,6 +1566,7 @@ function animate() {
   waterCaustics.update(elapsed);
   sharkRig.controller.update(dt, camera.position);
   whalePod.controller.update(dt, camera.position);
+  if (aquariumManager) aquariumManager.update(dt, camera.position);
   waterHeightfield.update(dt, camera.position, whalePod);
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
   differentialCaustics.update(oceanSystem, SUN_DIR);
@@ -1618,6 +1813,35 @@ async function boot() {
     _clock.getDelta(); // Reset clock delta after async boot so frame 1 dt is tiny
     animate();
     finishBootLoader();
+
+    // Non-blocking background streaming of all 195 CC0 aquarium models (fish, squid, shrimp, rocks, plants, sand)
+    import('./aquarium/aquarium-manager.js')
+      .then(({ AquariumWorldManager }) => {
+        aquariumManager = new AquariumWorldManager({
+          scene,
+          renderer,
+          terrain,
+          sunDir: SUN_DIR,
+          isMobile: isMobileDevice,
+          onStatusChange: ({ id, state }) => {
+            if (id && galleryRowDots.has(id)) {
+              galleryRowDots.get(id).className = `gallery-dot ${state}`;
+            }
+            updateGalleryHeader();
+          },
+        });
+        initAquariumGalleryUI();
+        window.__aquarium = {
+          manager: aquariumManager,
+          flyTo: (id, instant = true) => flyToAquariumModel(id, instant),
+          setOpen: (open) => setGalleryOpen(open),
+          getSummary: () => aquariumManager.getSummary(),
+        };
+        aquariumManager.startStreaming();
+      })
+      .catch((err) => {
+        console.error('Aquarium 195-model streamer failed to initialize:', err);
+      });
   } catch (err) {
     console.error('Abyssal Reef boot failed:', err);
     if (bootStatusEl) bootStatusEl.textContent = `載入發生錯誤：${err?.message || err}`;

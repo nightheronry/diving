@@ -540,3 +540,236 @@ body.has-touch .mobile-controls {
   color: #7eeeff;
   font-weight: 600;
 }
+
+/* ---- Aquarium 195-Model Explorer Drawer ---- */
+.gallery-btn.active {
+  background: rgba(18, 92, 114, 0.84);
+  border-color: rgba(145, 232, 242, 0.82);
+  color: #ffffff;
+}
+
+.gallery-drawer {
+  position: fixed;
+  top: 62px;
+  right: 20px;
+  bottom: 72px;
+  width: min(350px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(4, 19, 30, 0.84);
+  border: 1px solid rgba(118, 210, 224, 0.3);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: auto;
+  z-index: 30;
+  opacity: 0;
+  transform: translateX(18px);
+  visibility: hidden;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
+  touch-action: pan-y;
+}
+
+.gallery-drawer.open {
+  opacity: 1;
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.hud-hidden .gallery-drawer {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.gallery-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gallery-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #e6fbff;
+}
+
+.gallery-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: rgba(164, 224, 238, 0.8);
+}
+
+.gallery-close {
+  border: 1px solid rgba(118, 210, 224, 0.28);
+  background: rgba(12, 42, 58, 0.72);
+  color: #dff7ff;
+  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.gallery-close:hover {
+  background: rgba(24, 88, 108, 0.88);
+}
+
+.gallery-progress {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(118, 210, 224, 0.16);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.gallery-progress-bar {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #1ea7c8, #6ff2ff);
+  transition: width 0.25s ease-out;
+}
+
+.gallery-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(118, 210, 224, 0.28);
+  background: rgba(2, 13, 22, 0.72);
+  color: #ebfbff;
+  font-size: 12px;
+  outline: none;
+  flex-shrink: 0;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.gallery-search:focus {
+  border-color: rgba(120, 232, 246, 0.8);
+}
+
+.gallery-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.gallery-tab {
+  border: 1px solid rgba(118, 210, 224, 0.22);
+  background: rgba(7, 29, 42, 0.7);
+  color: rgba(210, 240, 248, 0.85);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.gallery-tab:hover,
+.gallery-tab.active {
+  background: rgba(22, 92, 112, 0.88);
+  border-color: rgba(145, 234, 246, 0.85);
+  color: #ffffff;
+}
+
+.gallery-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.gallery-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(118, 210, 224, 0.14);
+  background: rgba(8, 28, 41, 0.56);
+  color: #e6f9ff;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.gallery-item:hover,
+.gallery-item.active {
+  background: rgba(19, 78, 98, 0.78);
+  border-color: rgba(142, 232, 244, 0.7);
+}
+
+.gallery-item-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.gallery-item-ja {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gallery-item-en {
+  font-size: 10.5px;
+  color: rgba(170, 222, 234, 0.76);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gallery-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(150, 190, 205, 0.35);
+}
+
+.gallery-dot.loaded {
+  background: #4ef2b6;
+  box-shadow: 0 0 8px rgba(78, 242, 182, 0.65);
+}
+
+.gallery-dot.loading {
+  background: #ffd166;
+  box-shadow: 0 0 8px rgba(255, 209, 102, 0.65);
+}
+
+.gallery-dot.error {
+  background: #ff6b6b;
+}
+
+@media (max-width: 720px) {
+  .hud-telemetry {
+    top: 10px;
+    right: 10px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .gallery-drawer {
+    top: 56px;
+    right: 10px;
+    bottom: 84px;
+    width: min(320px, calc(100vw - 20px));
+  }
+}

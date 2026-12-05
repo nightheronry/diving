@@ -2,6 +2,11 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: './',
+  resolve: {
+    alias: {
+      'three/addons': 'three/examples/jsm',
+    },
+  },
   worker: {
     format: 'es',
   },
@@ -14,6 +19,9 @@ export default defineConfig({
           if (id.includes('/src/coral-system.js')) return 'world-ecology';
           if (id.includes('/src/shark-system.js')) return 'marine-wildlife';
           if (id.includes('/src/audio/')) return 'ocean-audio';
+          if (id.includes('/src/aquarium/kits/fish-kit.js')) return 'aquarium-fish-kit';
+          if (id.includes('/src/aquarium/kits/')) return 'aquarium-other-kits';
+          if (id.includes('/src/aquarium/')) return 'aquarium-world';
         },
       },
     },

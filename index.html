@@ -38,7 +38,23 @@
           <button id="audio-btn" class="hud-badge audio-btn" type="button" title="Toggle Audio / Mute (Key M)">
             <span class="hud-label">AUDIO</span> <span id="audio-val">🔊 水下 · 🐋 鯨鳴</span>
           </button>
+          <button id="gallery-btn" class="hud-badge audio-btn gallery-btn" type="button" title="開啟 195 種水族館 CC0 3D 模型圖鑑 (Key G)">
+            <span class="hud-label">MODELS</span> <span id="gallery-count">🐟 0/195</span>
+          </button>
         </div>
+        <aside id="gallery-drawer" class="gallery-drawer" aria-hidden="true">
+          <div class="gallery-head">
+            <div>
+              <div class="gallery-title">水族館 3D 圖鑑 (CC0)</div>
+              <div id="gallery-sub" class="gallery-sub">背景串流載入中 0 / 195 · 點擊直接游近觀察</div>
+            </div>
+            <button id="gallery-close" class="gallery-close" type="button" aria-label="關閉圖鑑">✕</button>
+          </div>
+          <div class="gallery-progress"><div id="gallery-progress-bar" class="gallery-progress-bar"></div></div>
+          <input id="gallery-search" class="gallery-search" type="search" placeholder="搜尋魚種 / 生物 / 岩石（日文、英文、ID）..." autocomplete="off" />
+          <div id="gallery-tabs" class="gallery-tabs"></div>
+          <div id="gallery-list" class="gallery-list"></div>
+        </aside>
         <div class="instructions" id="hud-help">
           <h1>ABYSSAL REEF · WHALES & SHARK</h1>
           <p class="kbd-hint">Click scene to lock pointer (or drag to look) · M Mute · H Hide HUD</p>
