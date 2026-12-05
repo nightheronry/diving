@@ -294,23 +294,51 @@ export function creekCenterX(z) {
 }
 
 /**
- * Natural volcanic island coast, gentle ~10-degree underwater coral-pebble bay ramp
- * (z = -72..-118, zero steep hump!), U-shaped emerald creek gorge, and dramatic
- * recessed volcanic basalt waterfall cliff wall at z = -163 .. -174.
+ * Continuous undulating tropical volcanic coastline curve extending all the way
+ * to the western & eastern horizons (x ∈ [-920, +920]), keeping the central bay
+ * (|x| < 72) 100% identical around the river mouth & waterfall gorge while
+ * sweeping outer rocky capes & crescent coves out to the edge of the world.
+ */
+function islandCoastZ(x) {
+  const ax = Math.abs(x);
+  // Central emerald crescent bay (preserved identically for |x| < 72!)
+  const bayCurve = Math.cos(clamp(x / 68.0, -1.55, 1.55)) * 18.0;
+  // Natural repeating headlands & coves stretching infinitely along both wings
+  const outerW = smoothstep(68.0, 145.0, ax);
+  const capes =
+    (Math.sin(x * 0.017 + 0.6) * 18.0 +
+      Math.cos(x * 0.039 - 1.1) * 9.5 +
+      Math.sin(x * 0.0068 + 0.4) * 24.0) *
+    outerW;
+  // Gentle horseshoe coastal sweep embracing the far western & eastern horizons (|x| > 210)
+  const wingAdvance = smoothstep(210.0, 680.0, ax) * 125.0;
+  return -126.0 - bayCurve * 0.44 + capes + wingAdvance;
+}
+
+/**
+ * Natural volcanic island coast extending seamlessly to the far horizon edge
+ * (x ∈ [-920, +920], z ∈ [-750, +45]), gentle ~10-degree underwater bay ramp,
+ * U-shaped emerald creek gorge, recessed basalt waterfall cliff wall at z = -163..-174,
+ * and towering misty mountain ridges rising deep inland.
  */
 export function okinawaHeight(x, z) {
-  // Very gradual rise from deep ocean seafloor (-45.5m at z=-70) to shallow coral bay
-  const shelfRamp = smoothstep(-70.0, -104.0, z);
+  const ax = Math.abs(x);
+  // Outer distant peninsulas advance gently southward far outside the playable ocean (|x| > 210)
+  const wingAdvance = smoothstep(210.0, 680.0, ax) * 125.0;
+  const shelfStartZ = -70.0 + wingAdvance;
+  const shelfEndZ = -104.0 + wingAdvance;
+
+  // Very gradual rise from deep ocean seafloor (-45.5m) up to shallow coral bay
+  const shelfRamp = smoothstep(shelfStartZ, shelfEndZ, z);
   if (shelfRamp <= 0.0001) return -45.5;
 
-  // Sweeping crescent bay curving gently forward on outer rocky headlands
-  const bayCurve = Math.cos(clamp(x / 68.0, -1.55, 1.55)) * 18.0;
-  const coastZ = -126.0 - bayCurve * 0.44;
+  const coastZ = islandCoastZ(x);
   const inlandDist = coastZ - z;
 
-  const islandSpan = 1.0 - smoothstep(88.0, 134.0, Math.abs(x));
-  const macroN = fbm2(x * 0.020 + 7.1, z * 0.020 - 3.4, 4);
-  const ridgeN = 1.0 - Math.abs(fbm2(x * 0.036 - 1.5, z * 0.036 + 4.1, 3) * 2.0 - 1.0);
+  const macroN = fbm2(x * 0.018 + 7.1, z * 0.018 - 3.4, 4);
+  const megaN = fbm2(x * 0.0062 - 4.3, z * 0.0062 + 2.8, 3);
+  const ridgeN = 1.0 - Math.abs(fbm2(x * 0.034 - 1.5, z * 0.034 + 4.1, 3) * 2.0 - 1.0);
+  const farRidgeN = 1.0 - Math.abs(fbm2(x * 0.0095 + 1.9, z * 0.0095 - 5.2, 3) * 2.0 - 1.0);
   const detailN = fbm2(x * 0.095 - 2.2, z * 0.095 + 5.7, 3);
 
   let landY;
@@ -319,15 +347,20 @@ export function okinawaHeight(x, z) {
     const off = -inlandDist;
     landY = -0.45 - off * 0.14 - Math.pow(off * 0.022, 2.0) * 12.0 + (detailN - 0.5) * 0.45;
   } else {
-    // Pocket coral-pebble beach -> rugged basalt coastal headlands -> lush mountain peaks
+    // Pocket coral-pebble beaches -> rugged basalt headlands -> towering interior mountain ranges
     const beachSlope = smoothstep(0.0, 9.0, inlandDist) * 2.4;
     const cliffTerrace = smoothstep(4.5, 24.0, inlandDist) * (9.5 + ridgeN * 6.5);
-    const peakRise = smoothstep(16.0, 54.0, inlandDist) * (15.5 + macroN * 11.5 + ridgeN * 5.0);
-    const headlandBoost = smoothstep(16.0, 48.0, Math.abs(x)) * smoothstep(2.0, 22.0, inlandDist) * 6.8;
-    landY = -0.45 + beachSlope + cliffTerrace + peakRise + headlandBoost + (detailN - 0.5) * 1.55;
+    const peakRise = smoothstep(16.0, 56.0, inlandDist) * (15.5 + macroN * 11.5 + ridgeN * 5.0);
+    // Deep inland alpine volcanic peaks & distant horizon ranges (inlandDist = 48..420m -> +35..+95m!)
+    const deepPeaks =
+      smoothstep(48.0, 260.0, inlandDist) * (24.0 + megaN * 36.0 + farRidgeN * 26.0);
+    const headlandBoost =
+      smoothstep(16.0, 48.0, ax) *
+      smoothstep(2.0, 22.0, inlandDist) *
+      (6.8 + smoothstep(95.0, 320.0, ax) * (4.5 + megaN * 8.0));
+    landY = -0.45 + beachSlope + cliffTerrace + peakRise + deepPeaks + headlandBoost + (detailN - 0.5) * 1.55;
   }
 
-  landY = -45.5 + (landY + 45.5) * islandSpan;
   const baseTerrain = -45.5 + (landY + 45.5) * shelfRamp;
 
   // Carve wide U-shaped emerald creek gorge & deep plunge amphitheater (z = -96 .. -163.5)
@@ -388,12 +421,11 @@ export function isInsideOkinawaCreek(x, z) {
 }
 
 function buildIslandTerrainGeometry() {
-  const segX = 192;
-  const segZ = 160;
-  const xMin = -134;
-  const xMax = 134;
-  const zMin = -202;
-  const zMax = -70;
+  // Non-uniform cubic-stretched horizon grid (CyberCreekDive xv/wv technique):
+  // Ultra-fine ~0.9m resolution around the bay & waterfall gorge, smoothly
+  // stretching all the way to x ∈ [-920, +920] and z ∈ [-750, +55] (edge of horizon!)
+  const segX = 272;
+  const segZ = 192;
 
   const vertsX = segX + 1;
   const vertsZ = segZ + 1;
@@ -402,11 +434,15 @@ function buildIslandTerrainGeometry() {
   const uv = new Float32Array(count * 2);
 
   for (let iz = 0; iz <= segZ; iz++) {
-    const vz = iz / segZ;
-    const z = zMin + vz * (zMax - zMin);
+    const vz = iz / segZ; // 0 = deepest inland horizon -> 1 = ocean edge
+    const inv = 1.0 - vz; // 0 = ocean edge -> 1 = deepest inland horizon
     for (let ix = 0; ix <= segX; ix++) {
       const vx = ix / segX;
-      const x = xMin + vx * (xMax - xMin);
+      const u = vx * 2.0 - 1.0; // -1..+1
+      const x = 135.0 * u + 785.0 * u * u * u; // [-920, +920]
+      const wingAdvance = smoothstep(210.0, 680.0, Math.abs(x)) * 125.0;
+      const zOcean = -70.0 + wingAdvance;
+      const z = zOcean - 135.0 * inv - 545.0 * inv * inv * inv; // extends deep inland to ~-750m
       const y = okinawaHeight(x, z);
       const idx = iz * vertsX + ix;
       pos[idx * 3] = x;
@@ -589,9 +625,10 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
           float specStr = mix(0.03, 0.32, wet) * (1.0 - moss * 0.7);
           col += CCD_SUNC * pow(max(dot(bn, H), 0.0), specPow) * specStr;
 
-          float haze = 1.0 - exp(-dist * 0.0020);
-          vec3 horizonSky = mix(vec3(0.36, 0.64, 0.86), vec3(0.52, 0.75, 0.90), ss(0.0, 30.0, p.y));
-          col = mix(col, horizonSky, haze * 0.45);
+          vec3 viewDir = normalize(p - uCamPos);
+          vec3 skyHorizon = mix(vec3(0.18, 0.52, 0.86), vec3(0.045, 0.24, 0.68), ss(0.0, 0.18, max(viewDir.y, 0.0)));
+          float haze = clamp((1.0 - exp(-dist * 0.0021)) * 0.72 + ss(460.0, 880.0, dist) * 0.96, 0.0, 1.0);
+          col = mix(col, skyHorizon, haze);
           if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
         } else {
           vec3 caus = causRGB(p, dist);
@@ -840,8 +877,10 @@ function createCcdRockMaterial(sharedUniforms, ccdNoiseTex) {
           col = alb * (CCD_SUNC * ndl * mix(0.68, 1.0, ao) + skyAmb * ao);
           vec3 H = normalize(V + CCD_SUN);
           col += CCD_SUNC * pow(max(dot(bn, H), 0.0), mix(36.0, 130.0, wet)) * mix(0.035, 0.34, wet) * (1.0 - mm * 0.75);
-          float haze = 1.0 - exp(-dist * 0.0020);
-          col = mix(col, vec3(0.42, 0.67, 0.86), haze * 0.44);
+          vec3 viewDir = normalize(p - uCamPos);
+          vec3 skyHorizon = mix(vec3(0.18, 0.52, 0.86), vec3(0.045, 0.24, 0.68), ss(0.0, 0.18, max(viewDir.y, 0.0)));
+          float haze = clamp((1.0 - exp(-dist * 0.0021)) * 0.72 + ss(460.0, 880.0, dist) * 0.96, 0.0, 1.0);
+          col = mix(col, skyHorizon, haze);
           if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
         } else {
           vec3 caus = causRGB(p, dist);
@@ -917,12 +956,11 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     pushRock(x, y, z, sx, sy, sz, rx, ry, rz, (i % 3) * 0.22, 0.85, 0.95, i % 3);
   }
 
-  // B. Coastal Headland & Surf-Zone Megaliths along left & right island shores
+  // B. Coastal Headland & Surf-Zone Megaliths along near & far extended island shores (x ∈ [-620, +620]!)
   for (let i = 0; i < 230; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const x = side * (11.5 + rng() * 68.0);
-    const bayCurve = Math.cos(clamp(x / 68.0, -1.55, 1.55)) * 18.0;
-    const coastZ = -126.0 - bayCurve * 0.44;
+    const coastZ = islandCoastZ(x);
     const z = coastZ + (rng() - 0.55) * 32.0;
     const h = okinawaHeight(x, z);
     if (h < -4.2 || h > 16.5) continue;
@@ -933,6 +971,25 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
       sc * (0.85 + rng() * 0.55), sy, sc * (0.8 + rng() * 0.5),
       (rng() - 0.5) * 0.35, rng() * Math.PI * 2, (rng() - 0.5) * 0.35,
       rng(), h > 1.2 ? 0.55 + rng() * 0.42 : 0.25 + rng() * 0.35, h < 1.4 ? 0.85 : 0.15
+    );
+  }
+  // B2. Extended Outer Coastal Cape Megaliths & Sea-Stacks stretching to the western & eastern horizons!
+  for (let i = 0; i < 340; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const t = Math.pow(rng(), 1.15);
+    const x = side * (78.0 + t * 540.0);
+    const coastZ = islandCoastZ(x);
+    const z = coastZ + (rng() - 0.62) * 56.0;
+    const h = okinawaHeight(x, z);
+    if (h < -3.5 || h > 34.0) continue;
+    const distBoost = 1.0 + t * 1.9;
+    const sc = (1.8 + rng() * 3.8) * distBoost;
+    const sy = sc * (0.48 + rng() * 0.62);
+    pushRock(
+      x, h + sy * 0.05, z,
+      sc * (0.85 + rng() * 0.55), sy, sc * (0.82 + rng() * 0.52),
+      (rng() - 0.5) * 0.35, rng() * Math.PI * 2, (rng() - 0.5) * 0.35,
+      rng(), h > 1.4 ? 0.58 + rng() * 0.38 : 0.22 + rng() * 0.30, h < 1.8 ? 0.85 : 0.15
     );
   }
 
@@ -1182,16 +1239,45 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
     disposables.push(built.geo, mat);
   }
 
-  // 2. Boiling Plunge Foam Apron + Concentric Impact Splash Rings + Coastal Shoreline Surf Foam
-  const foamGeo = new THREE.PlaneGeometry(168, 78, 128, 72);
-  foamGeo.rotateX(-Math.PI / 2);
-  foamGeo.translate(0, 0.08, -138.0);
-  const fPos = foamGeo.attributes.position;
-  const shoreH = new Float32Array(fPos.count);
-  for (let i = 0; i < fPos.count; i++) {
-    shoreH[i] = okinawaHeight(fPos.getX(i), fPos.getZ(i));
+  // 2. Boiling Plunge Foam Apron + Organic Surge Ripples + Endless Shoreline Surf Foam hugging the entire curved coast!
+  const fSegX = 220;
+  const fSegZ = 72;
+  const fVertsX = fSegX + 1;
+  const fVertsZ = fSegZ + 1;
+  const fCount = fVertsX * fVertsZ;
+  const fPosArr = new Float32Array(fCount * 3);
+  const shoreH = new Float32Array(fCount);
+  for (let iz = 0; iz <= fSegZ; iz++) {
+    const vz = iz / fSegZ; // 0 = inland behind coast -> 1 = offshore
+    for (let ix = 0; ix <= fSegX; ix++) {
+      const u = (ix / fSegX) * 2.0 - 1.0;
+      const x = 135.0 * u + 665.0 * u * u * u; // [-800, +800] hugging the entire coastline!
+      const cZ = islandCoastZ(x);
+      // Cover deep plunge gorge in center (-162..-100) AND follow curving shoreline band on outer wings
+      const zMinRow = Math.min(cZ - 32.0, -162.0 + smoothstep(32.0, 90.0, Math.abs(x)) * (cZ - 32.0 + 162.0));
+      const zMaxRow = cZ + 38.0;
+      const z = lerp(zMinRow, zMaxRow, vz);
+      const idx = iz * fVertsX + ix;
+      fPosArr[idx * 3 + 0] = x;
+      fPosArr[idx * 3 + 1] = 0.08;
+      fPosArr[idx * 3 + 2] = z;
+      shoreH[idx] = okinawaHeight(x, z);
+    }
   }
+  const fIndices = [];
+  for (let iz = 0; iz < fSegZ; iz++) {
+    for (let ix = 0; ix < fSegX; ix++) {
+      const a = iz * fVertsX + ix;
+      const b = a + 1;
+      const c = a + fVertsX;
+      const d = c + 1;
+      fIndices.push(a, c, b, b, c, d);
+    }
+  }
+  const foamGeo = new THREE.BufferGeometry();
+  foamGeo.setAttribute('position', new THREE.BufferAttribute(fPosArr, 3));
   foamGeo.setAttribute('aShoreH', new THREE.BufferAttribute(shoreH, 1));
+  foamGeo.setIndex(fIndices);
 
   const foamMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -1244,19 +1330,23 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
           * texture(uCcdNoise, p * 0.42 + vec2(t * 0.08, -t * 0.62)).a;
         float trail = tailZ * tailX * ss(0.16, 0.56, trailN) * 0.58;
 
-        // B. Delicate Coastal Surf & Breaking Wave Foam hugging beaches & rocky headlands (strictly safe ss()!)
+        // B. Delicate Coastal Surf & Breaking Wave Foam hugging beaches & rocky headlands all the way to horizon!
         float wavePush = sin(t * 1.55 + p.x * 0.07 + churn1 * 3.0) * 0.30;
         float shoreBand = exp(-pow((vShoreH + 0.22 + wavePush) * 1.85, 2.0))
           * ss(-2.4, -0.5, vShoreH) * (1.0 - ss(0.35, 0.95, vShoreH));
         float lace = ss(0.24, 0.72, churn1 * 0.55 + churn2 * 0.65);
-        float surf = shoreBand * lace * 0.65 * ss(-104.0, -118.0, p.y);
+        float surf = shoreBand * lace * 0.65;
 
         float alpha = clamp(boil * 1.15 + ring * 0.52 + trail + surf, 0.0, 0.90);
         if (alpha < 0.015) discard;
 
         vec3 col = mix(vec3(0.45, 0.84, 0.86), vec3(1.12, 1.18, 1.22), clamp(boil + surf * 0.8 + 0.32, 0.0, 1.0));
         float dist = length(uCamPos - vWPos);
-        col = mix(col, vec3(0.46, 0.72, 0.88), (1.0 - exp(-dist * 0.0020)) * 0.42);
+        vec3 viewDir = normalize(vWPos - uCamPos);
+        vec3 skyHorizon = mix(vec3(0.18, 0.52, 0.86), vec3(0.045, 0.24, 0.68), ss(0.0, 0.18, max(viewDir.y, 0.0)));
+        float haze = clamp((1.0 - exp(-dist * 0.0021)) * 0.72 + ss(460.0, 860.0, dist) * 0.96, 0.0, 1.0);
+        col = mix(col, skyHorizon, haze);
+        alpha *= (1.0 - ss(480.0, 820.0, dist));
         fragColor = vec4(col, alpha);
       }
     `,
@@ -1473,23 +1563,20 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
   const rng = createRng(552189);
   const placements = [];
 
-  for (let i = 0; i < 5600 && placements.length < 2800; i++) {
-    const x = (rng() - 0.5) * 188.0;
-    const z = -124.0 - Math.pow(rng(), 0.90) * 78.0;
+  // Core lush canopy around central bay & waterfall mountains (2,400 dense clusters)
+  for (let i = 0; i < 5200 && placements.length < 2400; i++) {
+    const x = (rng() - 0.5) * 210.0;
+    const cZ = islandCoastZ(x);
+    const z = cZ - Math.pow(rng(), 0.90) * 105.0;
     const h = okinawaHeight(x, z);
-    // Sit higher on forested ridges & cliffs, leaving lower basalt headlands & rocky beach clean!
     if (h < 3.6) continue;
-
-    // Keep waterfall cascade amphitheater cleanly unobstructed so whitewater & wet basalt cliff shine!
     if (Math.abs(x) < 9.2 && z > -168.0 && z < -154.0 && h < 16.5) continue;
 
-    // Keep sheer basalt cliff faces bare dark rock
     const sx = (okinawaHeight(x + 1.2, z) - okinawaHeight(x - 1.2, z)) / 2.4;
     const sz = (okinawaHeight(x, z + 1.2) - okinawaHeight(x, z - 1.2)) / 2.4;
     const ny = 1.0 / Math.hypot(sx, 1.0, sz);
     if (ny < 0.46 && rng() < 0.78) continue;
 
-    // Finer natural shrub/tree scale (1.2..2.8m) instead of oversized giant discs!
     const sc = (1.15 + rng() * 1.65) * (0.78 + 0.42 * smoothstep(3.5, 18.0, h));
     placements.push({
       x,
@@ -1502,6 +1589,30 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
       tone: rng(),
       phase: rng() * Math.PI * 2,
       ao: clamp(0.38 + 0.62 * smoothstep(3.5, 19.0, h), 0.35, 1.0),
+    });
+  }
+  // Extended sweeping coastal ridge canopy along western & eastern wings (1,800 larger silhouettes out to ±560m!)
+  for (let i = 0; i < 4000 && placements.length < 4200; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const t = Math.pow(rng(), 1.1);
+    const x = side * (95.0 + t * 465.0);
+    const cZ = islandCoastZ(x);
+    const z = cZ - 6.0 - Math.pow(rng(), 0.85) * (135.0 + t * 140.0);
+    const h = okinawaHeight(x, z);
+    if (h < 3.8) continue;
+
+    const sc = (1.9 + rng() * 2.4) * (1.0 + t * 1.35);
+    placements.push({
+      x,
+      y: h + sc * 0.16 - 0.3,
+      z,
+      sx: sc * (0.9 + rng() * 0.35),
+      sy: sc * (0.75 + rng() * 0.45),
+      sz: sc * (0.9 + rng() * 0.35),
+      ry: rng() * Math.PI * 2,
+      tone: rng(),
+      phase: rng() * Math.PI * 2,
+      ao: clamp(0.40 + 0.60 * smoothstep(4.0, 28.0, h), 0.36, 1.0),
     });
   }
 
@@ -1584,8 +1695,10 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
         col += CCD_SUNC * pow(max(dot(n, normalize(V + CCD_SUN)), 0.0), 32.0) * 0.028 * ao;
 
         float dist = length(uCamPos - vWPos);
-        float haze = 1.0 - exp(-dist * 0.0020);
-        col = mix(col, vec3(0.44, 0.69, 0.88), haze * 0.45);
+        vec3 viewDir = normalize(vWPos - uCamPos);
+        vec3 skyHorizon = mix(vec3(0.18, 0.52, 0.86), vec3(0.045, 0.24, 0.68), ss(0.0, 0.18, max(viewDir.y, 0.0)));
+        float haze = clamp((1.0 - exp(-dist * 0.0021)) * 0.72 + ss(460.0, 860.0, dist) * 0.96, 0.0, 1.0);
+        col = mix(col, skyHorizon, haze);
         if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, vWPos);
 
         fragColor = vec4(col, 1.0);
@@ -1647,10 +1760,12 @@ export function compileOkinawaCreek(sharedUniforms) {
   }
 
   function resolveCollision(pos, clearance = 1.05) {
-    if (pos.z > -70.0 || pos.z < -202.0 || Math.abs(pos.x) > 134.0) return;
+    if (Math.abs(pos.x) > 920.0 || pos.z < -750.0) return;
+    const wingAdvance = smoothstep(210.0, 680.0, Math.abs(pos.x)) * 125.0;
+    if (pos.z > -70.0 + wingAdvance) return;
     const h = okinawaHeight(pos.x, pos.z);
     if (h > -44.0) {
-      const floorCl = pos.z < -114.0 ? Math.min(clearance, 0.72) : clearance;
+      const floorCl = pos.z < -114.0 && Math.abs(pos.x) < 28.0 ? Math.min(clearance, 0.72) : clearance;
       if (pos.y < h + floorCl) {
         pos.y = h + floorCl;
       }

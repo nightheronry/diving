@@ -531,6 +531,7 @@ export function createStylizedOceanSkyMaterial({
 } = {}) {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
+    depthTest: false,
     depthWrite: false,
     uniforms: {
       uSunDirection: { value: sunDirection },
@@ -1295,6 +1296,7 @@ export function createAbyssalBackdropMaterial(sharedUniforms, mediumGlsl) {
     fragmentShader: fs,
     glslVersion: THREE.GLSL3,
     side: THREE.BackSide,
+    depthTest: false,
     depthWrite: false,
   });
   for (const k of Object.keys(sharedUniforms)) {

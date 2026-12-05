@@ -58,7 +58,7 @@ const scene = new THREE.Scene();
 const oceanScene = new THREE.Scene();
 const shadowScene = new THREE.Scene();
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 650);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 1200);
 camera.rotation.order = 'YXZ';
 
 const isCoarsePointer =
@@ -290,7 +290,7 @@ const raysUniforms = {
   uTanHalfFov: { value: Math.tan(THREE.MathUtils.degToRad(31)) },
   uAspect: { value: 1.0 },
   uNear: { value: 0.25 },
-  uFar: { value: 650.0 },
+  uFar: { value: 1200.0 },
 };
 
 const raysMat = new THREE.ShaderMaterial({
@@ -576,7 +576,7 @@ const postMat = new THREE.ShaderMaterial({
 
       // Apply volumetric god rays & bloom across open ocean AND dark cave interiors while preserving dynamic range
       float zNdc = sceneDepth * 2.0 - 1.0;
-      float linZ = (sceneDepth >= 0.9999) ? 240.0 : (2.0 * 0.25 * 650.0) / (650.0 + 0.25 - zNdc * (650.0 - 0.25));
+      float linZ = (sceneDepth >= 0.9999) ? 240.0 : (2.0 * 0.25 * 1200.0) / (1200.0 + 0.25 - zNdc * (1200.0 - 0.25));
       float rayRangeWeight = smoothstep(2.5, 13.0, linZ);
       float bhCamPost = blueHoleFactor(uCamPos);
       float rayVis = mix(0.14 + 0.86 * farWeight, rayRangeWeight * 0.85, sat(bhCamPost * 0.95 + smoothstep(10.0, 28.0, linZ) * 0.45));
@@ -2192,10 +2192,11 @@ async function boot() {
     const { OceanAudioSystem } = audioMod;
 
     backdropMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(420, 48, 32),
+      new THREE.SphereGeometry(950, 48, 32),
       createAbyssalBackdropMaterial(sharedUniforms, MEDIUM_GLSL)
     );
     backdropMesh.frustumCulled = false;
+    backdropMesh.renderOrder = -100;
     scene.add(backdropMesh);
 
     const patchLengths = [180, 28, 6];
@@ -2259,7 +2260,7 @@ async function boot() {
     });
 
     const oceanSegs = isMobileDevice ? 200 : 512;
-    const oceanGeo = new THREE.PlaneGeometry(760, 760, oceanSegs, oceanSegs);
+    const oceanGeo = new THREE.PlaneGeometry(1600, 1600, oceanSegs, oceanSegs);
     oceanGeo.rotateX(-Math.PI * 0.5);
     oceanMesh = new THREE.Mesh(oceanGeo, abyssalOceanMat);
     oceanMesh.frustumCulled = false;
