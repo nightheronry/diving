@@ -189,11 +189,11 @@ float ss(float a, float b, float x) {
   return t * t * (3.0 - 2.0 * t);
 }
 
-// Okinawa Coastal Island Emerald Creek centerline & spatial blend factor (north bay z < -104)
+// Coastal Island Emerald Creek centerline & spatial blend factor (north bay z < -104)
 float creekCenterX(float z) {
-  float mouth = ss(-112.0, -134.0, z);
-  float pool = ss(-208.0, -182.0, z);
-  return sin((z + 114.0) * 0.055) * 6.5 * mouth * pool;
+  float mouth = ss(-112.0, -130.0, z);
+  float pool = ss(-164.0, -148.0, z);
+  return sin((z + 114.0) * 0.085) * 3.8 * mouth * pool;
 }
 
 float creekFactor(vec3 p) {

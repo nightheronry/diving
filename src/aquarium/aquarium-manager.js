@@ -243,23 +243,15 @@ function buildPlacementSpecs(terrain, okinawaCreek = null) {
     r3: { cx: 10.5, cz: 4.5, scale: 3.6, bury: 0.22, rotY: 0.9, radius: 2.0, zone: 'Coral Canyon' },
     k1: { cx: 1.5, cz: 9.5, scale: 3.6, bury: 0.18, rotY: 0.2, radius: 2.2, zone: 'Coral Canyon' },
     k2: { cx: -11.5, cz: 10.0, scale: 3.8, bury: 0.18, rotY: 1.8, radius: 2.2, zone: 'Coral Canyon' },
-    k3: okinawaCreek
-      ? { cx: -4.8, cz: -195.0, scale: 3.8, bury: 0.18, rotY: 2.5, radius: 2.4, zone: '沖繩翡翠瀑布深潭', inCreek: true }
-      : { cx: -46.0, cz: -6.0, scale: 4.0, bury: 0.18, rotY: 2.7, radius: 2.4, zone: 'Sponge Canyon' },
-    k4: okinawaCreek
-      ? { cx: 5.5, cz: -162.0, scale: 3.6, bury: 0.18, rotY: 0.7, radius: 2.2, zone: '沖繩山溪秘境', inCreek: true }
-      : { cx: 48.0, cz: 10.0, scale: 4.0, bury: 0.18, rotY: 0.7, radius: 2.4, zone: 'Shipwreck Cove' },
+    k3: { cx: -46.0, cz: -6.0, scale: 4.0, bury: 0.18, rotY: 2.7, radius: 2.4, zone: 'Sponge Canyon' },
+    k4: { cx: 48.0, cz: 10.0, scale: 4.0, bury: 0.18, rotY: 0.7, radius: 2.4, zone: 'Shipwreck Cove' },
     sword: { cx: 5.5, cz: 6.5, scale: 3.2, bury: 0.0, rotY: 0.3, radius: 1.6, zone: 'Coral Canyon' },
-    sword_upright: okinawaCreek
-      ? { cx: -4.2, cz: -191.5, scale: 3.0, bury: 0.0, rotY: 1.5, radius: 1.6, zone: '沖繩翡翠瀑布深潭', inCreek: true }
-      : { cx: -2.8, cz: 7.2, scale: 3.2, bury: 0.0, rotY: 1.5, radius: 1.6, zone: 'Coral Canyon' },
+    sword_upright: { cx: -2.8, cz: 7.2, scale: 3.2, bury: 0.0, rotY: 1.5, radius: 1.6, zone: 'Coral Canyon' },
     sword_photo: { cx: 8.8, cz: -1.2, scale: 3.4, bury: 0.0, rotY: 2.2, radius: 1.7, zone: 'Coral Canyon' },
-    sword_upright_photo: okinawaCreek
-      ? { cx: 4.6, cz: -172.0, scale: 3.2, bury: 0.0, rotY: 3.0, radius: 1.7, zone: '沖繩山溪秘境', inCreek: true }
-      : { cx: -7.2, cz: -1.5, scale: 3.4, bury: 0.0, rotY: 3.0, radius: 1.7, zone: 'Coral Canyon' },
+    sword_upright_photo: { cx: -7.2, cz: -1.5, scale: 3.4, bury: 0.0, rotY: 3.0, radius: 1.7, zone: 'Coral Canyon' },
     coral_sand: { cx: 6.5, cz: 8.2, scale: 1.0, bury: 0.0, rotY: 0.4, radius: 2.2, zone: 'Coral Canyon' },
     river_sand: okinawaCreek
-      ? { cx: -2.5, cz: -194.5, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: '沖繩翡翠瀑布深潭', inCreek: true }
+      ? { cx: -3.2, cz: -116.5, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: '白砂入溪口', inCreek: true }
       : { cx: -44.0, cz: 4.0, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: 'Sponge Canyon' },
   };
 
@@ -269,7 +261,7 @@ function buildPlacementSpecs(terrain, okinawaCreek = null) {
     kouika: { cx: 6.0, cz: 46.0, yOff: 2.1, radius: 1.5, zone: 'Purple Grotto Approach' },
     redbee: { cx: 6.2, cz: 8.4, scale: 6.0, radius: 0.75, zone: 'Coral Canyon Sand' },
     tenaga: okinawaCreek
-      ? { cx: 2.6, cz: -194.0, scale: 3.4, radius: 0.85, zone: '沖繩翡翠瀑布深潭', inCreek: true }
+      ? { cx: 3.6, cz: -115.5, scale: 3.4, radius: 0.85, zone: '白砂入溪口', inCreek: true }
       : { cx: -6.4, cz: 5.8, scale: 3.4, radius: 0.85, zone: 'Coral Canyon Shelf' },
   };
 
@@ -387,19 +379,18 @@ function buildPlacementSpecs(terrain, okinawaCreek = null) {
         speed = 0.7 + rand() * 0.95;
       } else if (item.cat === 'fresh') {
         if (okinawaCreek) {
-          // Place all 42 Japanese freshwater stream fish right inside the Okinawa Emerald Creek & Plunge Pool!
-          const inPool = rand() < 0.56;
-          const z = inPool ? -190.0 - rand() * 16.0 : -126.0 - rand() * 62.0;
-          const cx = inPool ? 0.0 : okinawaCreek.creekCenterX(z);
-          const x = cx + (rand() - 0.5) * (inPool ? 13.0 : 8.5);
+          // Place CC0 freshwater stream fish right around the sunlit island river mouth estuary (z = -108 .. -123)
+          // so clicking them in the 195-model gallery keeps them cleanly visible in the estuary while CyberCreekDive owns z < -126!
+          const z = -108.0 - rand() * 14.5;
+          const x = (rand() - 0.5) * 20.0;
           const floorY = okinawaCreek.getHeight(x, z);
           const y = benthic
             ? Math.min(-0.85, floorY + 0.45 + rand() * 0.45)
-            : THREE.MathUtils.clamp(floorY + 1.0 + rand() * 2.8, floorY + 0.6, -0.65);
+            : THREE.MathUtils.clamp(floorY + 1.0 + rand() * 3.0, floorY + 0.6, -0.75);
           anchor = { x, y, z, floorY };
-          zone = inPool ? '沖繩翡翠瀑布深潭' : '沖繩山溪秘境';
-          orbitRx = benthic ? 1.2 + rand() * 1.1 : 1.8 + rand() * 2.2;
-          orbitRz = benthic ? 1.4 + rand() * 1.2 : 2.2 + rand() * 2.8;
+          zone = '白砂入溪口';
+          orbitRx = benthic ? 1.4 + rand() * 1.2 : 2.2 + rand() * 2.4;
+          orbitRz = benthic ? 1.4 + rand() * 1.2 : 2.0 + rand() * 2.2;
           speed = 0.55 + rand() * 0.65;
         } else {
           anchor = findOpenWaterAnchor(terrain, -46 + (rand() - 0.5) * 26, (rand() - 0.5) * 34, -27, -11, rand, benthic);

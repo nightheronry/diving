@@ -73,96 +73,84 @@ function mulberry32(seed) {
  * Exact JS mirror of GLSL creekCenterX(z) in src/env/medium.js
  */
 export function creekCenterX(z) {
-  const mouth = smoothstep(-112.0, -134.0, z);
-  const pool = smoothstep(-208.0, -182.0, z);
-  return Math.sin((z + 114.0) * 0.055) * 6.5 * mouth * pool;
+  const mouth = smoothstep(-112.0, -130.0, z);
+  const pool = smoothstep(-164.0, -148.0, z);
+  return Math.sin((z + 114.0) * 0.085) * 3.8 * mouth * pool;
 }
 
 /**
- * Analytical Okinawa Island Coast + Winding Emerald Creek + Waterfall Plunge Pool heightfield.
- * Returns terrain Y elevation (metres, sea level = 0.0).
+ * Analytical Tropical Coastal Island + Swim-In River Valley & Waterfall Gorge heightfield
+ * aligned 1:1 with CyberCreekDive (CCD_ORIGIN_Z = -156.0 -> mouth z = -124, plunge pool z = -160.7).
  */
 export function okinawaHeight(x, z) {
   // Outside north shelf fade smoothly down to ocean floor (-45.5m)
   const shelfRamp = smoothstep(-94.0, -114.0, z);
   if (shelfRamp <= 0.0001) return -45.5;
 
-  // Macro Okinawan island landmass silhouette (gently curved coastal bay facing south)
+  // Macro tropical island landmass silhouette (gently curved white-sand bay facing south)
   const bayCurve = Math.cos(clamp(x / 72.0, -1.55, 1.55)) * 16.0;
-  const coastZ = -124.0 - bayCurve * 0.45; // Bay indents northward near x = 0!
-  const inlandDist = coastZ - z; // > 0 inland, < 0 offshore
+  const coastZ = -122.0 - bayCurve * 0.42;
+  const inlandDist = coastZ - z;
 
-  // Lateral island fade toward far east/west so island sits naturally in the ocean
   const islandSpan = 1.0 - smoothstep(82.0, 128.0, Math.abs(x));
 
-  // Base coastal beach -> lush Ryukyu hills elevation
   const macroN = fbm2(x * 0.022 + 7.1, z * 0.022 - 3.4, 4);
   const detailN = fbm2(x * 0.095 - 2.2, z * 0.095 + 5.7, 3);
   let landY;
   if (inlandDist < 0) {
-    // Offshore Okinawan turquoise coral-sand shelf sloping gently down
     const off = -inlandDist;
     landY = -0.35 - off * 0.24 - Math.pow(off * 0.045, 2.0) * 14.0 + (detailN - 0.5) * 0.7;
   } else {
-    // Beach berm -> vegetated Okinawan hills (+14..+24m)
-    const beachSlope = smoothstep(0.0, 14.0, inlandDist) * 3.8;
-    const hillRise = smoothstep(8.0, 56.0, inlandDist) * (15.5 + macroN * 10.5);
-    const headlandBoost = smoothstep(14.0, 54.0, Math.abs(x)) * smoothstep(2.0, 26.0, inlandDist) * 5.2;
+    const beachSlope = smoothstep(0.0, 13.0, inlandDist) * 3.6;
+    const hillRise = smoothstep(7.0, 48.0, inlandDist) * (15.5 + macroN * 10.5);
+    const headlandBoost = smoothstep(14.0, 54.0, Math.abs(x)) * smoothstep(2.0, 24.0, inlandDist) * 5.2;
     landY = -0.35 + beachSlope + hillRise + headlandBoost + (detailN - 0.5) * 1.8;
   }
 
-  // Apply lateral island edge drop into deep ocean on far east/west
   landY = -45.5 + (landY + 45.5) * islandSpan;
-
-  // Blend smoothly from ocean floor at z = -94 into the coastal shelf
   const baseTerrain = -45.5 + (landY + 45.5) * shelfRamp;
 
-  // ---- Carve the Swim-In Emerald Mountain Creek & Waterfall Plunge Pool ----
+  // ---- Carve the Swim-In Coastal Creek & Waterfall Plunge Pool (aligned to CCD_ORIGIN_Z = -156) ----
   const cx = creekCenterX(z);
   const dx = x - cx;
   const adx = Math.abs(dx);
 
-  // Channel longitudinal span: estuary entrance (-110) through winding creek (-188) to plunge pool (-200..-211)
-  const inStreamZ = smoothstep(-106.0, -118.0, z) * (1.0 - smoothstep(-206.0, -214.0, z));
-  const halfWidth = 10.8 - smoothstep(-116.0, -142.0, z) * 2.2 + Math.sin(z * 0.09) * 0.9;
-  const bankProfile = 1.0 - smoothstep(halfWidth * 0.55, halfWidth + 6.5, adx);
+  const inStreamZ = smoothstep(-106.0, -118.0, z) * (1.0 - smoothstep(-159.0, -165.0, z));
+  const halfWidth = 10.2 - smoothstep(-116.0, -136.0, z) * 2.4 + Math.sin(z * 0.11) * 0.7;
+  const bankProfile = 1.0 - smoothstep(halfWidth * 0.55, halfWidth + 6.0, adx);
   const streamCarve = inStreamZ * bankProfile;
 
-  // Smooth river bed depth along creek (deep enough to swim freely underwater!)
-  const riffle = Math.sin(z * 0.16) * 0.45 + (detailN - 0.5) * 0.65;
-  const creekBedY = -4.85 - smoothstep(-124.0, -182.0, z) * 0.65 + riffle * 0.4;
+  const riffle = Math.sin(z * 0.22) * 0.35 + (detailN - 0.5) * 0.55;
+  const creekBedY = -3.4 - smoothstep(-122.0, -154.0, z) * 0.55 + riffle * 0.3;
 
-  // Circular Deep Waterfall Plunge Pool centered at (0, -200), radius 14.0m, depth -6.8m
-  const poolDist = Math.hypot(x * 0.92, z + 200.0);
-  const poolMask = 1.0 - smoothstep(7.5, 16.5, poolDist);
-  const poolDepth = -6.85 + smoothstep(0.0, 12.0, poolDist) * 2.2 + (detailN - 0.5) * 0.45;
+  // Deep Waterfall Plunge Pool centered at (0.3, -159.5), radius 12.0m, matching CyberCreekDive plunge pool!
+  const poolDist = Math.hypot((x - 0.3) * 0.95, z + 159.0);
+  const poolMask = 1.0 - smoothstep(6.2, 14.0, poolDist);
+  const poolDepth = -4.2 + smoothstep(0.0, 10.5, poolDist) * 1.6 + (detailN - 0.5) * 0.35;
 
-  // Gorge walls rising dramatically beside the creek & behind the waterfall (z < -210)
-  const gorgeWallZone = smoothstep(-132.0, -158.0, z) * (1.0 - smoothstep(halfWidth + 24.0, halfWidth + 46.0, adx));
-  const cliffBank = smoothstep(halfWidth * 0.72, halfWidth + 8.5, adx) * gorgeWallZone;
-  let y = baseTerrain + cliffBank * (7.5 + macroN * 4.5);
+  const gorgeWallZone = smoothstep(-126.0, -142.0, z) * (1.0 - smoothstep(halfWidth + 24.0, halfWidth + 46.0, adx));
+  const cliffBank = smoothstep(halfWidth * 0.72, halfWidth + 8.0, adx) * gorgeWallZone;
+  let y = baseTerrain + cliffBank * (7.2 + macroN * 4.2);
 
-  // Waterfall back cliff amphitheater (behind z = -210.5)
-  const backWall = smoothstep(-207.5, -214.5, z) * (1.0 - smoothstep(14.0, 34.0, Math.abs(x)));
-  const notch = 1.0 - smoothstep(2.4, 5.8, Math.abs(x));
-  const amphitheaterY = 17.5 + macroN * 5.0 - notch * 3.0; // Carved spillway notch at y ≈ +14.5m!
+  // Waterfall amphitheater back cliff behind z = -161.5
+  const backWall = smoothstep(-160.0, -166.5, z) * (1.0 - smoothstep(14.0, 34.0, Math.abs(x - 0.3)));
+  const notch = 1.0 - smoothstep(2.2, 5.5, Math.abs(x - 0.3));
+  const amphitheaterY = 16.5 + macroN * 4.5 - notch * 2.8;
   y = y * (1.0 - backWall) + Math.max(y, amphitheaterY) * backWall;
 
-  // Carve channel and plunge pool smoothly into the rock
   const carve = Math.max(streamCarve, poolMask);
   const targetBed = poolMask > streamCarve ? poolDepth : creekBedY * (1.0 - poolMask) + poolDepth * poolMask;
   if (carve > 0.001) {
-    // Keep steep rocky banks while smoothing the cobble floor
     const cSmooth = carve * carve * (3.0 - 2.0 * carve);
     y = y * (1.0 - cSmooth) + targetBed * cSmooth;
   }
 
-  // Ensure the ocean-to-estuary transition throat (z = -96..-122, |x| < 18) is ALWAYS deep & open for swimming!
-  const throatZ = smoothstep(-95.0, -106.0, z) * (1.0 - smoothstep(-122.0, -134.0, z));
-  const throatX = 1.0 - smoothstep(9.0, 22.0, Math.abs(x));
+  // Keep the ocean-to-estuary transition throat (z = -95..-124, |x| < 16) wide open!
+  const throatZ = smoothstep(-95.0, -106.0, z) * (1.0 - smoothstep(-122.0, -132.0, z));
+  const throatX = 1.0 - smoothstep(8.5, 20.0, Math.abs(x));
   const throat = throatZ * throatX;
   if (throat > 0.001) {
-    const throatMaxY = -4.6 - (1.0 - smoothstep(-95.0, -118.0, z)) * 18.0;
+    const throatMaxY = -3.8 - (1.0 - smoothstep(-95.0, -118.0, z)) * 18.0;
     y = Math.min(y, y * (1.0 - throat) + throatMaxY * throat);
   }
 
@@ -175,10 +163,10 @@ export function isInsideOkinawaCreek(x, z) {
 
 function buildIslandTerrainGeometry() {
   const segX = 180;
-  const segZ = 152;
+  const segZ = 140;
   const xMin = -132;
   const xMax = 132;
-  const zMin = -244;
+  const zMin = -202;
   const zMax = -94;
 
   const vertsX = segX + 1;
@@ -310,7 +298,7 @@ function createIslandMaterial(sharedUniforms) {
 
         float isBeach = (1.0 - smoothstep(1.2, 4.0, vWPos.y)) * (1.0 - smoothstep(-126.0, -146.0, vWPos.z)) * smoothstep(0.55, 0.82, up);
         float isJungle = smoothstep(2.0, 5.5, vWPos.y) * smoothstep(0.46, 0.74, up);
-        float wetSplash = smoothstep(22.0, 4.0, length(vWPos.xz - vec2(0.0, -210.5))) * smoothstep(18.0, 0.0, vWPos.y);
+        float wetSplash = smoothstep(22.0, 4.0, length(vWPos.xz - vec2(0.3, -160.7))) * smoothstep(18.0, 0.0, vWPos.y);
         vec3 cliffCol = mix(ryukyuCliff, wetCliff, clamp(wetSplash * 0.85 + cliffMoss * 0.55 + smoothstep(2.8, 0.0, vWPos.y) * 0.55, 0.0, 1.0));
         vec3 landAlbedo = mix(cliffCol, dryBeach, isBeach);
         landAlbedo = mix(landAlbedo, jungleCarpet, isJungle);
@@ -344,7 +332,7 @@ function createIslandMaterial(sharedUniforms) {
           float sh = shadow4(vWPos);
           vec3 direct = sunE(vWPos) * (0.28 + 0.72 * ndl) * mix(0.38, 1.0, sh) * (0.28 + 0.95 * cRGB);
           vec3 ambient = amb(vWPos, n, 0.85, 0.0) * 0.55 + sideLight(vWPos, n, 0.82, 0.0) * 0.32;
-          float poolGlow = exp(-length(vWPos.xz - vec2(0.0, -208.0)) * 0.095) * crk;
+          float poolGlow = exp(-length(vWPos.xz - vec2(0.3, -160.0)) * 0.095) * crk;
           col = albedo * (direct + ambient) + vec3(0.05, 0.24, 0.25) * poolGlow * 0.55;
           col = fog(col, vWPos, 0.0);
         }
@@ -405,27 +393,27 @@ function buildRiverCobbles(sharedUniforms, rand) {
     });
   };
 
-  // 1. Plunge pool floor & rim cobbles (dense smooth cobble carpet like CyberCreekDive!)
-  for (let i = 0; i < 320; i++) {
+  // 1. Plunge pool floor & rim cobbles (z ≈ -159)
+  for (let i = 0; i < 240; i++) {
     const ang = rand() * Math.PI * 2;
-    const r = Math.sqrt(rand()) * 13.4;
-    const x = Math.cos(ang) * r * 1.05;
-    const z = -200.0 + Math.sin(ang) * r;
-    const isRim = r > 7.8;
-    const sx = isRim ? 1.0 + rand() * 1.9 : 0.42 + rand() * 1.35;
+    const r = Math.sqrt(rand()) * 11.4;
+    const x = 0.3 + Math.cos(ang) * r * 1.05;
+    const z = -159.0 + Math.sin(ang) * r;
+    const isRim = r > 6.8;
+    const sx = isRim ? 0.95 + rand() * 1.6 : 0.38 + rand() * 1.15;
     const sy = sx * (0.48 + rand() * 0.36);
     const sz = sx * (0.76 + rand() * 0.40);
     tryPushStone(x, z, sx, sy, sz);
   }
-  // 2. Winding creek bed & mossy banks (z = -124 .. -188)
-  for (let i = 0; i < 380; i++) {
-    const z = -124.0 - rand() * 64.0;
+  // 2. Winding estuary & creek bed cobbles (z = -120 .. -152)
+  for (let i = 0; i < 280; i++) {
+    const z = -120.0 - rand() * 34.0;
     const cx = creekCenterX(z);
     const bankSign = rand() > 0.5 ? 1 : -1;
     const isBank = rand() < 0.38;
-    const offset = isBank ? bankSign * (4.8 + rand() * 4.8) : (rand() - 0.5) * 10.6;
+    const offset = isBank ? bankSign * (4.4 + rand() * 4.4) : (rand() - 0.5) * 9.8;
     const x = cx + offset;
-    const sx = isBank ? 0.95 + rand() * 1.75 : 0.38 + rand() * 1.25;
+    const sx = isBank ? 0.85 + rand() * 1.55 : 0.35 + rand() * 1.1;
     const sy = sx * (0.46 + rand() * 0.36);
     const sz = sx * (0.76 + rand() * 0.42);
     tryPushStone(x, z, sx, sy, sz);
@@ -559,19 +547,19 @@ function buildStreamRibbonGrass(sharedUniforms, rand) {
   geo.computeVertexNormals();
 
   const placements = [];
-  for (let i = 0; i < 340; i++) {
-    const inPool = i < 110;
+  for (let i = 0; i < 240; i++) {
+    const inPool = i < 90;
     let x, z;
     if (inPool) {
       const ang = rand() * Math.PI * 2;
-      const r = 5.5 + rand() * 8.2;
-      x = Math.cos(ang) * r;
-      z = -200.0 + Math.sin(ang) * r;
+      const r = 4.6 + rand() * 6.8;
+      x = 0.3 + Math.cos(ang) * r;
+      z = -159.0 + Math.sin(ang) * r;
     } else {
-      z = -126.0 - rand() * 64.0;
+      z = -120.0 - rand() * 34.0;
       const cx = creekCenterX(z);
       const side = rand() > 0.5 ? 1 : -1;
-      x = cx + side * (3.2 + rand() * 6.8);
+      x = cx + side * (2.8 + rand() * 6.0);
     }
     const gy = okinawaHeight(x, z);
     if (gy > -0.65 || gy < -7.5) continue;
@@ -676,10 +664,9 @@ function buildWaterfallAndPlungeVortex(sharedUniforms, rand) {
   for (let i = 0; i < wfPos.count; i++) {
     const x = wfPos.getX(i);
     const y = wfPos.getY(i); // -7.8 .. +7.8
-    const t = clamp((7.8 - y) / 15.6, 0.0, 1.0); // 0 at top lip, 1 at plunge impact (clamped to prevent NaN!)
-    // Parabolic free-fall arc + natural rock-ledge step ripple
+    const t = clamp((7.8 - y) / 15.6, 0.0, 1.0);
     const zArc = Math.pow(t, 0.65) * 2.6 + Math.sin(x * 1.1) * 0.25 + Math.sin(t * 9.0) * 0.12;
-    wfPos.setXYZ(i, x, y + 7.2, -212.4 + zArc);
+    wfPos.setXYZ(i, x + 0.3, y + 6.9, -163.2 + zArc);
   }
   wfGeo.computeVertexNormals();
 
@@ -794,31 +781,31 @@ function buildWaterfallAndPlungeVortex(sharedUniforms, rand) {
   });
   bindSharedUniforms(coneMat, sharedUniforms);
   const coneMesh = new THREE.Mesh(coneGeo, coneMat);
-  coneMesh.position.set(0, -3.0, -207.8);
-  coneMesh.scale.set(1.25, 1.05, 1.15);
+  coneMesh.position.set(0.3, -2.5, -160.5);
+  coneMesh.scale.set(1.1, 0.85, 1.0);
   coneMesh.renderOrder = 6;
   grp.add(coneMesh);
 
   // Inner brighter core mist sphere right under the splash
-  const coreGeo = new THREE.SphereGeometry(5.2, 24, 18);
+  const coreGeo = new THREE.SphereGeometry(4.4, 24, 18);
   const coreMesh = new THREE.Mesh(coreGeo, coneMat);
-  coreMesh.position.set(0, -1.75, -207.8);
-  coreMesh.scale.set(1.32, 0.85, 1.1);
+  coreMesh.position.set(0.3, -1.5, -160.5);
+  coreMesh.scale.set(1.2, 0.78, 1.0);
   coreMesh.renderOrder = 6;
   grp.add(coreMesh);
 
-  // 3. 5,200 GPU-Animated Plunging & Swirling Micro-Bubbles inside the Waterfall Plunge Pool!
-  const bCount = 5200;
-  const bSeed = new Float32Array(bCount * 4); // (angle, radius01, speed, size)
+  // 3. GPU-Animated Plunging & Swirling Micro-Bubbles visible from river mouth
+  const bCount = 2400;
+  const bSeed = new Float32Array(bCount * 4);
   const bPos = new Float32Array(bCount * 3);
   for (let i = 0; i < bCount; i++) {
     bSeed[i * 4 + 0] = rand() * Math.PI * 2;
     bSeed[i * 4 + 1] = Math.pow(rand(), 0.65);
     bSeed[i * 4 + 2] = 0.55 + rand() * 1.15;
     bSeed[i * 4 + 3] = 0.55 + rand() * 1.65;
-    bPos[i * 3 + 0] = 0;
+    bPos[i * 3 + 0] = 0.3;
     bPos[i * 3 + 1] = -2.0;
-    bPos[i * 3 + 2] = -208.0;
+    bPos[i * 3 + 2] = -160.5;
   }
   const bGeo = new THREE.BufferGeometry();
   bGeo.setAttribute('position', new THREE.BufferAttribute(bPos, 3));
@@ -854,9 +841,9 @@ function buildWaterfallAndPlungeVortex(sharedUniforms, rand) {
         float driftZ = rise * (3.2 + r0 * 5.5); // Downstream current carries rising bubbles toward center of pool!
 
         vec3 wp = vec3(
-          cos(swirlAng) * rad * 1.15,
+          0.3 + cos(swirlAng) * rad * 1.1,
           y,
-          -209.2 + sin(swirlAng) * rad * 0.72 + driftZ
+          -160.7 + sin(swirlAng) * rad * 0.72 + driftZ
         );
 
         vec4 mv = viewMatrix * vec4(wp, 1.0);
@@ -905,16 +892,15 @@ function buildOkinawaJungleCanopy(sharedUniforms, rand) {
 
   const banyanSpots = [];
   const palmSpots = [];
-  for (let i = 0; i < 110; i++) {
-    const z = -118.0 - rand() * 112.0;
+  for (let i = 0; i < 120; i++) {
+    const z = -116.0 - rand() * 78.0;
     const cx = creekCenterX(z);
     const side = rand() > 0.5 ? 1 : -1;
-    const x = z < -212.0 ? (rand() - 0.5) * 56.0 : cx + side * (12.5 + rand() * 34.0);
+    const x = z < -164.0 ? (rand() - 0.5) * 56.0 : cx + side * (12.0 + rand() * 36.0);
     // Keep waterfall spillway notch completely clear of trees
-    if (Math.abs(x) < 7.5 && z < -204.0 && z > -217.0) continue;
+    if (Math.abs(x - 0.3) < 7.8 && z < -156.0 && z > -169.0) continue;
     const gy = okinawaHeight(x, z);
     if (gy < 1.2 || gy > 24.5) continue;
-    // Reject sheer vertical cliffs so NO tree ever floats out of a cliff face!
     const slope = Math.max(
       Math.abs(okinawaHeight(x + 1.6, z) - gy),
       Math.abs(okinawaHeight(x - 1.6, z) - gy),
@@ -922,9 +908,9 @@ function buildOkinawaJungleCanopy(sharedUniforms, rand) {
       Math.abs(okinawaHeight(x, z - 1.6) - gy)
     );
     if (slope > 1.35) continue;
-    if (gy < 6.8 && z > -154.0 && palmSpots.length < 22) {
+    if (gy < 6.8 && z > -142.0 && palmSpots.length < 24) {
       palmSpots.push({ x, y: gy, z, sc: 0.85 + rand() * 0.55, ry: rand() * Math.PI * 2 });
-    } else if (banyanSpots.length < 72) {
+    } else if (banyanSpots.length < 76) {
       banyanSpots.push({ x, y: gy, z, sc: 0.85 + rand() * 1.1, ry: rand() * Math.PI * 2 });
     }
   }
@@ -1242,9 +1228,8 @@ function buildCreekCrabs(sharedUniforms, rand) {
   mesh.frustumCulled = false;
 
   for (let i = 0; i < count; i++) {
-    const inPool = i < 14;
-    const z0 = inPool ? -200.0 + (rand() - 0.5) * 16.0 : -134.0 - rand() * 52.0;
-    const cx = inPool ? (rand() - 0.5) * 16.0 : creekCenterX(z0) + (rand() - 0.5) * 10.5;
+    const z0 = -120.0 - rand() * 36.0;
+    const cx = creekCenterX(z0) + (rand() - 0.5) * 9.5;
     crabs.push({
       homeX: cx,
       homeZ: z0,
@@ -1384,9 +1369,8 @@ function buildNativeStreamShoal(sharedUniforms, rand) {
   mesh.frustumCulled = false;
 
   for (let i = 0; i < count; i++) {
-    const inPool = i < 120;
-    const z0 = inPool ? -200.0 + (rand() - 0.5) * 18.0 : -122.0 - rand() * 68.0;
-    const x0 = inPool ? (rand() - 0.5) * 17.0 : creekCenterX(z0) + (rand() - 0.5) * 11.5;
+    const z0 = -116.0 - rand() * 40.0;
+    const x0 = creekCenterX(z0) + (rand() - 0.5) * 10.5;
     const floorY = okinawaHeight(x0, z0);
     const y0 = clamp(floorY + 0.65 + rand() * 3.0, floorY + 0.45, -0.45);
     fish.push({
@@ -1482,8 +1466,8 @@ export function compileOkinawaCreek(sharedUniforms) {
       }
     }
     // Keep diver in front of waterfall cliff face when underwater
-    if (pos.z < -209.5 && pos.y < 13.0) {
-      pos.z = -209.5;
+    if (pos.z < -161.2 && pos.y < 13.0) {
+      pos.z = -161.2;
     }
   }
 

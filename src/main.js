@@ -106,7 +106,35 @@ let oceanMesh = null;
 let oceanAudio = null;
 let okinawaCreek = null;
 let aquariumManager = null;
+let cyberCreek = null;
+let cyberCreekMod = null;
+let ccdBlend = 0.0;
+let ccdEcoOpen = false;
+let ccdMouseDownX = 0;
+let ccdMouseDownY = 0;
+let ccdMouseDownT = 0;
 let bootReady = false;
+
+const ccdCanvasEl = document.getElementById('cybercreek-canvas');
+const ccdBarEl = document.getElementById('ccd-bar');
+const ccdEcoDrawerEl = document.getElementById('ccd-eco-drawer');
+const ccdEcoBtnEl = document.getElementById('ccd-eco-btn');
+const ccdEcoCloseEl = document.getElementById('ccd-eco-close');
+const ccdEcoResetEl = document.getElementById('ccd-eco-reset');
+const ccdQualityEl = document.getElementById('ccd-quality');
+const ccdSpeciesListEl = document.getElementById('ccd-species-list');
+const ccdTotalNEl = document.getElementById('ccd-total-n');
+const ccdEcoTotalEl = document.getElementById('ccd-eco-total');
+const ccdFollowBtnEl = document.getElementById('ccd-follow-btn');
+const ccdExitBtnEl = document.getElementById('ccd-exit-btn');
+const ccdFollowCardEl = document.getElementById('ccd-follow-card');
+const ccdFnameEl = document.getElementById('ccd-fname');
+const ccdFsciEl = document.getElementById('ccd-fsci');
+const ccdFaboutEl = document.getElementById('ccd-fabout');
+const ccdFinfoEl = document.getElementById('ccd-finfo');
+const ccdFnextEl = document.getElementById('ccd-fnext');
+const ccdFstopEl = document.getElementById('ccd-fstop');
+const ccdFstop2El = document.getElementById('ccd-fstop2');
 
 // ============================================================================
 // Multi-Pass Render Targets (Shadow 2048, Refract HDR, Scene HDR, Half-Res Rays, 4-Mip Bloom)
@@ -626,9 +654,9 @@ function initViewpoints() {
     { name: 'Blue Hole God Rays', ...buildLookPose(47.8, -39.2, 71.2, 62.5, -24.5, 62.0, true) },
     { name: 'WWII Fighter Wreck', ...buildLookPose(61.5, fighterWreckY + 4.8, -32.2, 71.0, fighterWreckY + 0.1, -25.0, true) },
     { name: 'Giant Sea Fan Drop-Off', ...buildLookPose(-18.6, -21.8, 12.0, -22.2, -18.0, 19.2, true) },
-    { name: 'Okinawa Bay & Creek Mouth', ...buildLookPose(3.5, -2.5, -110.0, -0.5, -3.5, -152.0, true) },
-    { name: 'Emerald Waterfall Plunge Pool', ...buildLookPose(2.6, -3.5, -196.8, 0.0, -1.7, -209.5, true) },
-    { name: 'Okinawa Island & Waterfall Panorama', ...buildLookPose(3.2, 5.8, -168.0, 0.0, 4.2, -211.0, true) },
+    { name: 'Island Bay & River Mouth', ...buildLookPose(1.5, -1.7, -117.5, 0.2, -1.5, -152.0, true) },
+    { name: 'CyberCreek Waterfall Plunge Pool', pos: [-0.2, -1.9, -153.53], yaw: 0.0, pitch: 0.115 },
+    { name: 'Coastal Island & Waterfall Panorama', ...buildLookPose(6.5, 8.4, -108.0, 0.3, 3.2, -161.0, true) },
   ];
 }
 
@@ -873,10 +901,14 @@ function setViewpoint(index, instant = false) {
     else if (index === 0) whalePod.controller.cueCanyonEncounter();
   }
 
+  if (cyberCreek) cyberCreek.stopFollow();
   if (instant) {
     camera.position.set(vp.pos[0], vp.pos[1], vp.pos[2]);
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
-    if (okinawaCreek) okinawaCreek.resolveCollision(camera.position, 1.1);
+    if (okinawaCreek && camera.position.z > -126.0) okinawaCreek.resolveCollision(camera.position, 1.1);
+    if (cyberCreek && camera.position.z <= -126.0 && camera.position.y < -0.15) {
+      cyberCreek.resolveCreekCollision(camera.position);
+    }
     yaw = vp.yaw;
     pitch = vp.pitch;
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -975,9 +1007,14 @@ container.addEventListener('mousedown', (e) => {
   isDragging = true;
   lastMouseX = e.clientX;
   lastMouseY = e.clientY;
-  isSculptingSand = triggerWaterDropAtEvent(e, 0.11);
-  // Only request pointer lock on desktop when dragging on open water/cliffs, so clicking/dragging on close sand or mobile preview works in-place
+  ccdMouseDownX = e.clientX;
+  ccdMouseDownY = e.clientY;
+  ccdMouseDownT = performance.now();
+  const inCreekView = ccdBlend > 0.5 && cyberCreek;
+  isSculptingSand = inCreekView ? false : triggerWaterDropAtEvent(e, 0.11);
+  // Outside the creek, request pointer lock when dragging on open water/cliffs; inside CyberCreekDive keep cursor visible to click any fish/crab/shrimp!
   if (
+    !inCreekView &&
     !isMobileDevice &&
     !isSculptingSand &&
     document.pointerLockElement !== renderer.domElement &&
@@ -990,30 +1027,49 @@ container.addEventListener('mousedown', (e) => {
   }
 });
 
-window.addEventListener('mouseup', () => {
+window.addEventListener('mouseup', (e) => {
+  if (isDragging && ccdBlend > 0.5 && cyberCreek && document.pointerLockElement !== renderer.domElement) {
+    const travel = Math.hypot(e.clientX - ccdMouseDownX, e.clientY - ccdMouseDownY);
+    if (travel < 7 && performance.now() - ccdMouseDownT < 380) {
+      cyberCreek.pickAt(e.clientX, e.clientY);
+    }
+  }
   isDragging = false;
   isSculptingSand = false;
 });
 
+window.addEventListener('wheel', (e) => {
+  if (ccdBlend > 0.5 && cyberCreek && cyberCreek.isFollowing()) {
+    e.preventDefault();
+    const dy = THREE.MathUtils.clamp(e.deltaY * (e.deltaMode ? 30 : 1), -200, 200);
+    cyberCreek.adjustFollowOrbit(0, 0, -dy * 0.0025);
+  }
+}, { passive: false });
+
 window.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement === renderer.domElement) {
-    yaw -= e.movementX * 0.0022;
-    pitch = Math.max(-1.42, Math.min(1.42, pitch - e.movementY * 0.0022));
-    flyBlend = null;
-    if ((frameCount & 3) === 0) triggerWaterDropAtEvent(e, 0.055);
+    if (cyberCreek && cyberCreek.isFollowing()) {
+      cyberCreek.adjustFollowOrbit(e.movementX * 0.003, -e.movementY * 0.003, 0);
+    } else {
+      yaw -= e.movementX * 0.0022;
+      pitch = Math.max(-1.42, Math.min(1.42, pitch - e.movementY * 0.0022));
+      flyBlend = null;
+      if ((frameCount & 3) === 0) triggerWaterDropAtEvent(e, 0.055);
+    }
   } else if (isDragging) {
     const dx = e.clientX - lastMouseX;
     const dy = e.clientY - lastMouseY;
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
-    if (isSculptingSand) {
-      // Sculpt sand continuously along the cursor path without spinning the camera!
+    if (ccdBlend > 0.5 && cyberCreek && cyberCreek.isFollowing()) {
+      cyberCreek.adjustFollowOrbit(-dx * 0.0055, -dy * 0.0055, 0);
+    } else if (isSculptingSand) {
       triggerWaterDropAtEvent(e, 0.085);
     } else {
       yaw -= dx * 0.0038;
       pitch = Math.max(-1.42, Math.min(1.42, pitch - dy * 0.0038));
       flyBlend = null;
-      triggerWaterDropAtEvent(e, 0.065);
+      if (ccdBlend < 0.5) triggerWaterDropAtEvent(e, 0.065);
     }
   }
 });
@@ -1282,6 +1338,9 @@ window.addEventListener('keydown', (e) => {
     oceanAudio.toggleMute();
     updateAudioBadge();
   }
+  if (e.code === 'Escape' && cyberCreek && cyberCreek.isFollowing()) {
+    cyberCreek.stopFollow();
+  }
   if (e.code === 'KeyG') {
     setGalleryOpen(!galleryOpen);
   }
@@ -1331,7 +1390,11 @@ function updateCameraAndUniforms(dt, elapsed) {
     const s = flyBlend.t * flyBlend.t * (3.0 - 2.0 * flyBlend.t);
     camera.position.lerpVectors(flyBlend.startPos, flyBlend.endPos, s);
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
-    if (okinawaCreek) okinawaCreek.resolveCollision(camera.position, 1.05);
+    if (cyberCreek && camera.position.z <= -125.0 && camera.position.y < -0.15) {
+      cyberCreek.resolveCreekCollision(camera.position);
+    } else if (okinawaCreek) {
+      okinawaCreek.resolveCollision(camera.position, 1.05);
+    }
     yaw = flyBlend.startYaw + (flyBlend.endYaw - flyBlend.startYaw) * s;
     pitch = flyBlend.startPitch + (flyBlend.endPitch - flyBlend.startPitch) * s;
     _velocity.set(0, 0, 0);
@@ -1384,18 +1447,26 @@ function updateCameraAndUniforms(dt, elapsed) {
     if (mobileUp) _moveDir.y += 1.0;
     if (mobileDown) _moveDir.y -= 1.0;
 
-    if (_moveDir.lengthSq() > 1e-4) _moveDir.normalize();
+    if (_moveDir.lengthSq() > 1e-4) {
+      _moveDir.normalize();
+      if (cyberCreek && cyberCreek.isFollowing()) cyberCreek.stopFollow();
+    }
     // Touch: scale smoothly by joystick magnitude / 1-finger cruise, and sprint when boosting or 2 fingers
     const joyMag = hasJoy ? Math.min(1.0, Math.hypot(joyX, joyY)) : 0.85;
     if (hasJoy || touchId >= 0 || mobileUp || mobileDown) {
       _moveDir.multiplyScalar(mobileBoost || touchCount > 1 ? 2.2 : joyMag);
     }
-    const swimSpeed = camera.position.y > 0.0 ? 15.0 : 11.5;
+    const baseUwSpeed = THREE.MathUtils.lerp(11.5, 3.4, ccdBlend);
+    const swimSpeed = camera.position.y > 0.0 ? 15.0 : baseUwSpeed;
     const damp = 1.0 - Math.exp(-6.5 * dt);
     _velocity.lerp(_moveDir.multiplyScalar(swimSpeed), damp);
     camera.position.addScaledVector(_velocity, dt);
     terrain.resolveCollision(camera.position, 1.45);
-    if (okinawaCreek) okinawaCreek.resolveCollision(camera.position, 1.15);
+    if (cyberCreek && camera.position.z <= -125.0 && camera.position.y < -0.15) {
+      cyberCreek.resolveCreekCollision(camera.position);
+    } else if (okinawaCreek) {
+      okinawaCreek.resolveCollision(camera.position, 1.15);
+    }
   }
 
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -1521,9 +1592,9 @@ function updateCameraAndUniforms(dt, elapsed) {
     }
     if (zoneValEl) {
       let zName = 'Open Coral Reef';
-      if (p.z < -184 && Math.abs(p.x) < 28) zName = p.y >= 0 ? '沖繩瀑布全景' : '沖繩翡翠瀑布深潭';
-      else if (p.z < -130 && Math.abs(p.x) < 42) zName = p.y >= 0 ? '沖繩山林溪畔' : '沖繩山溪秘境';
-      else if (p.z < -104 && Math.abs(p.x) < 62) zName = p.y >= 0 ? '沖繩白砂海岸' : '沖繩白砂入溪口';
+      if (p.z < -150 && Math.abs(p.x) < 20) zName = p.y >= 0 ? '海島瀑布全景' : '賽博趴溪 · 瀑布深潭';
+      else if (p.z < -126 && Math.abs(p.x) < 32) zName = p.y >= 0 ? '山林溪畔' : '賽博趴溪 · 翡翠溪流';
+      else if (p.z < -104 && Math.abs(p.x) < 62) zName = p.y >= 0 ? '海島白砂海岸' : '海島白砂入溪口';
       else if (p.y >= 0) zName = 'Ocean Surface';
       else if (Math.hypot(p.x - 61.5, p.z - 64.5) < 28) zName = 'Blue Hole 藍洞';
       else if (Math.hypot(p.x - 71.0, p.z + 25.0) < 24) zName = 'Fighter Wreck 戰機殘骸';
@@ -1588,6 +1659,56 @@ function animate() {
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
   differentialCaustics.update(oceanSystem, SUN_DIR);
   updateCameraAndUniforms(dt, elapsed);
+
+  // Step CyberCreekDive seamless ocean <-> creek blend factor
+  if (cyberCreek) {
+    const zEnter = THREE.MathUtils.smoothstep(-camera.position.z, 122.0, 129.0);
+    const xChannel = 1.0 - THREE.MathUtils.smoothstep(Math.abs(camera.position.x), 8.5, 16.0);
+    const uwMask = 1.0 - THREE.MathUtils.smoothstep(camera.position.y, -0.28, -0.05);
+    ccdBlend = cyberCreek.isFollowing() ? 1.0 : zEnter * xChannel * uwMask;
+    if (ccdCanvasEl) {
+      ccdCanvasEl.style.opacity = ccdBlend > 0.002 ? ccdBlend.toFixed(4) : '0';
+    }
+    const showBar = ccdBlend > 0.35;
+    if (ccdBarEl) {
+      ccdBarEl.classList.toggle('visible', showBar);
+      ccdBarEl.setAttribute('aria-hidden', showBar ? 'false' : 'true');
+    }
+    if (!showBar && ccdEcoOpen) {
+      ccdEcoOpen = false;
+      ccdEcoDrawerEl?.classList.remove('open');
+      ccdEcoDrawerEl?.setAttribute('aria-hidden', 'true');
+      ccdEcoBtnEl?.classList.remove('active');
+    }
+    if (ccdBlend > 0.002) {
+      const ccdOut = cyberCreek.renderExternal({
+        worldPos: camera.position,
+        threeYaw: yaw,
+        threePitch: pitch,
+        fovDeg: camera.fov,
+        dt,
+      });
+      if (ccdOut.isFollowing) {
+        camera.position.set(ccdOut.worldPos[0], ccdOut.worldPos[1], ccdOut.worldPos[2]);
+        yaw = ccdOut.threeYaw;
+        pitch = ccdOut.threePitch;
+      }
+    }
+    if (oceanAudio) {
+      oceanAudio.setExternalDuck(1.0 - ccdBlend * 0.96);
+      cyberCreek.updateAudio({
+        weight: ccdBlend,
+        muted: oceanAudio.muted,
+        worldPos: camera.position,
+        threeYaw: yaw,
+      });
+    }
+  } else {
+    ccdBlend = 0.0;
+  }
+
+  // Skip heavy Ocean Three.js render passes while 100% immersed inside CyberCreekDive (full GPU speed!)
+  if (ccdBlend >= 0.998) return;
 
   // 2. Render Shadow Depth Map (2048x2048)
   renderer.setRenderTarget(shadowTarget);
@@ -1867,6 +1988,222 @@ async function boot() {
       .catch((err) => {
         console.error('Aquarium 195-model streamer failed to initialize:', err);
       });
+
+    // Non-blocking boot of the complete authorized CyberCreekDive WebGL2 river & plunge-pool engine
+    if (ccdCanvasEl) {
+      import('./cybercreek/cybercreek-engine.js')
+        .then((mod) => {
+          cyberCreekMod = mod;
+          cyberCreek = mod.createCyberCreekEngine(ccdCanvasEl, {
+            assetBaseUrl: `${import.meta.env.BASE_URL}assets/cybercreek/`,
+            onReady: () => {
+              const total = cyberCreek.getCounts().reduce((a, b) => a + b, 0);
+              if (ccdTotalNEl) ccdTotalNEl.textContent = String(total);
+              if (ccdEcoTotalEl) ccdEcoTotalEl.textContent = String(total);
+            },
+            onFollowChange: (meta) => {
+              if (!ccdFollowCardEl) return;
+              ccdFollowCardEl.hidden = !meta;
+              if (ccdFollowBtnEl) {
+                ccdFollowBtnEl.textContent = meta ? '⏹️ 停止跟隨' : '🐟 跟隨魚群';
+              }
+              if (meta) {
+                if (ccdFnameEl) ccdFnameEl.textContent = meta.displayName;
+                if (ccdFsciEl) ccdFsciEl.textContent = meta.sci;
+                if (ccdFaboutEl) ccdFaboutEl.textContent = meta.about;
+                if (ccdFinfoEl) ccdFinfoEl.textContent = meta.note;
+              }
+            },
+          });
+
+          // Update Viewpoint 10 AFTER createCyberCreekEngine() populates riverbed heightfield Zf!
+          const p0 = mod.getCyberCreekPresetWorldPose(0);
+          if (VIEWPOINTS[10]) {
+            VIEWPOINTS[10].pos = p0.pos;
+            VIEWPOINTS[10].yaw = p0.yaw;
+            VIEWPOINTS[10].pitch = p0.pitch;
+          }
+
+          // Wire CyberCreekDive UI controls (5 presets, 9-species sliders, follow, quality, swim-back-to-ocean)
+          const setCcdEcoOpen = (open) => {
+            ccdEcoOpen = !!open;
+            if (ccdEcoDrawerEl) {
+              ccdEcoDrawerEl.classList.toggle('open', ccdEcoOpen);
+              ccdEcoDrawerEl.setAttribute('aria-hidden', ccdEcoOpen ? 'false' : 'true');
+            }
+            ccdEcoBtnEl?.classList.toggle('active', ccdEcoOpen);
+            if (ccdEcoOpen) setGalleryOpen(false);
+          };
+
+          if (ccdBarEl) {
+            for (const ev of ['mousedown', 'pointerdown', 'touchstart', 'wheel']) {
+              ccdBarEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+            }
+          }
+          if (ccdEcoDrawerEl) {
+            for (const ev of ['mousedown', 'pointerdown', 'touchstart', 'wheel']) {
+              ccdEcoDrawerEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+            }
+          }
+          if (ccdFollowCardEl) {
+            for (const ev of ['mousedown', 'pointerdown', 'touchstart', 'wheel']) {
+              ccdFollowCardEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+            }
+          }
+
+          const flyToCcdPreset = (idx, instant = false) => {
+            if (!cyberCreekMod) return;
+            cyberCreek?.stopFollow();
+            const pose = cyberCreekMod.getCyberCreekPresetWorldPose(idx);
+            document.querySelectorAll('[data-ccd-vp]').forEach((b) => {
+              b.classList.toggle('active', Number(b.dataset.ccdVp) === idx);
+            });
+            let dyaw = pose.yaw - yaw;
+            while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+            while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+            if (instant) {
+              camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+              yaw = pose.yaw;
+              pitch = pose.pitch;
+              camera.rotation.set(pitch, yaw, 0, 'YXZ');
+              flyBlend = null;
+            } else {
+              flyBlend = {
+                startPos: camera.position.clone(),
+                endPos: new THREE.Vector3(pose.pos[0], pose.pos[1], pose.pos[2]),
+                startYaw: yaw,
+                endYaw: yaw + dyaw,
+                startPitch: pitch,
+                endPitch: pose.pitch,
+                t: 0,
+              };
+            }
+          };
+
+          document.querySelectorAll('[data-ccd-vp]').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              unlockAudio();
+              flyToCcdPreset(Number(btn.dataset.ccdVp), false);
+            });
+          });
+
+          ccdFollowBtnEl?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (cyberCreek.isFollowing()) cyberCreek.stopFollow();
+            else cyberCreek.followRandomNearby(camera.position);
+          });
+          ccdFnextEl?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            cyberCreek.followRandomNearby(camera.position);
+          });
+          const stopFol = (e) => {
+            e.stopPropagation();
+            cyberCreek.stopFollow();
+          };
+          ccdFstopEl?.addEventListener('click', stopFol);
+          ccdFstop2El?.addEventListener('click', stopFol);
+
+          ccdExitBtnEl?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            cyberCreek.stopFollow();
+            setCcdEcoOpen(false);
+            setViewpoint(9, false);
+          });
+
+          ccdEcoBtnEl?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setCcdEcoOpen(!ccdEcoOpen);
+          });
+          ccdEcoCloseEl?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setCcdEcoOpen(false);
+          });
+          ccdQualityEl?.addEventListener('change', () => {
+            cyberCreek.setQuality(ccdQualityEl.value);
+          });
+
+          // Populate all 9 CyberCreekDive species sliders + male/female ratios
+          const refreshTotals = () => {
+            const sum = cyberCreek.getCounts().reduce((a, b) => a + b, 0);
+            if (ccdTotalNEl) ccdTotalNEl.textContent = String(sum);
+            if (ccdEcoTotalEl) ccdEcoTotalEl.textContent = String(sum);
+          };
+
+          const buildSpeciesSliders = () => {
+            if (!ccdSpeciesListEl) return;
+            const curCounts = cyberCreek.getCounts();
+            ccdSpeciesListEl.textContent = '';
+            mod.CCD_SPECIES_META.forEach((sp, idx) => {
+              const row = document.createElement('div');
+              row.className = 'ccd-sp-row';
+              row.innerHTML = `
+                <div class="ccd-sp-head"><strong>${sp.name}</strong><span><b id="ccd-n-${idx}">${curCounts[idx]}</b> 隻</span></div>
+                <div class="ccd-sp-ctrl">
+                  <button class="ccd-step-btn" data-d="-1" type="button">−</button>
+                  <input id="ccd-r-${idx}" type="range" min="0" max="${sp.maxCount}" value="${curCounts[idx]}" />
+                  <button class="ccd-step-btn" data-d="1" type="button">＋</button>
+                </div>
+              `;
+              const inp = row.querySelector(`#ccd-r-${idx}`);
+              const out = row.querySelector(`#ccd-n-${idx}`);
+              const applyVal = (v) => {
+                const nv = cyberCreek.setSpeciesCount(idx, v);
+                inp.value = String(nv);
+                out.textContent = String(nv);
+                refreshTotals();
+              };
+              inp.addEventListener('input', () => applyVal(Number(inp.value)));
+              row.querySelectorAll('.ccd-step-btn').forEach((sb) => {
+                sb.addEventListener('click', (e) => {
+                  e.stopPropagation();
+                  applyVal(Number(inp.value) + Number(sb.dataset.d));
+                });
+              });
+              ccdSpeciesListEl.appendChild(row);
+
+              if (idx === 1 || idx === 7) {
+                const isShrimp = idx === 7;
+                const rRow = document.createElement('div');
+                rRow.className = 'ccd-sp-row';
+                const initPct = isShrimp ? 50 : 40;
+                rRow.innerHTML = `
+                  <div class="ccd-sp-head"><span>${isShrimp ? '雄蝦比例' : '雄魚比例'}</span><span><b id="ccd-m-${idx}">${initPct}</b>%</span></div>
+                  <div class="ccd-sp-ctrl"><input id="ccd-mr-${idx}" type="range" min="0" max="100" step="5" value="${initPct}" /></div>
+                `;
+                const mr = rRow.querySelector(`#ccd-mr-${idx}`);
+                const mo = rRow.querySelector(`#ccd-m-${idx}`);
+                mr.addEventListener('input', () => {
+                  const v = isShrimp ? cyberCreek.setShrimpMaleRatio(Number(mr.value)) : cyberCreek.setMaleRatio(Number(mr.value));
+                  mo.textContent = String(v);
+                });
+                ccdSpeciesListEl.appendChild(rRow);
+              }
+            });
+            refreshTotals();
+          };
+          buildSpeciesSliders();
+
+          ccdEcoResetEl?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            cyberCreek.resetSpecies();
+            buildSpeciesSliders();
+          });
+
+          window.__cybercreek = {
+            engine: cyberCreek,
+            flyToPreset: (idx, instant = true) => flyToCcdPreset(idx, instant),
+            getBlend: () => ccdBlend,
+            getStats: () => cyberCreek.getStats(),
+            followNearby: () => cyberCreek.followRandomNearby(camera.position),
+            stopFollow: () => cyberCreek.stopFollow(),
+            setEcoOpen: (open) => setCcdEcoOpen(open),
+          };
+        })
+        .catch((err) => {
+          console.error('CyberCreekDive engine failed to initialize:', err);
+        });
+    }
   } catch (err) {
     console.error('Abyssal Reef boot failed:', err);
     if (bootStatusEl) bootStatusEl.textContent = `載入發生錯誤：${err?.message || err}`;

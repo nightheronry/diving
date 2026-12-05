@@ -813,7 +813,7 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
       vec3 displacement = (d0.xyz * keep0 + d1.xyz * keep1 + d2.xyz * keep2) * swellScale;
 
       // Concentric waterfall splash waves radiating across the plunge pool surface
-      vec2 wfVec = oceanPos - vec2(0.0, -210.5);
+      vec2 wfVec = oceanPos - vec2(0.3, -160.7);
       float wfDist = length(wfVec);
       if (wfDist < 34.0) {
         float wfEnv = exp(-wfDist * 0.095) * smoothstep(34.0, 12.0, wfDist);
@@ -1022,7 +1022,7 @@ export function createAbyssalSurfaceMaterial(sharedUniforms, mediumGlsl, patchLe
       ) + vWakeSlope + ripSlope;
 
       // Concentric waterfall impact rings & creek downstream ripples
-      vec2 wfDvec = vWPos.xz - vec2(0.0, -210.5);
+      vec2 wfDvec = vWPos.xz - vec2(0.3, -160.7);
       float wfR = length(wfDvec);
       float wfFoam = 0.0;
       if (crkSurf > 0.01) {

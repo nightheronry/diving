@@ -25,7 +25,9 @@
           </div>
         </div>
       </div>
-      <div id="canvas-container"></div>
+      <div id="canvas-container">
+        <canvas id="cybercreek-canvas" class="cybercreek-canvas" aria-hidden="true"></canvas>
+      </div>
       <div id="ui-container">
         <div class="crosshair"></div>
         <div id="touch-reticle" class="touch-reticle" aria-hidden="true">
@@ -73,6 +75,53 @@
             <button id="btn-down" class="mobile-btn" type="button" aria-label="Dive">▼<span>下潛</span></button>
           </div>
         </div>
+        <div id="ccd-bar" class="ccd-bar" aria-hidden="true">
+          <span class="ccd-tag">💧 溪流</span>
+          <button class="ccd-btn" data-ccd-vp="0" type="button">深潭全景</button>
+          <button class="ccd-btn" data-ccd-vp="1" type="button">左岸深潭</button>
+          <button class="ccd-btn" data-ccd-vp="2" type="button">中段順流</button>
+          <button class="ccd-btn" data-ccd-vp="3" type="button">後段緩流</button>
+          <button class="ccd-btn" data-ccd-vp="4" type="button">後段左岸</button>
+          <button id="ccd-follow-btn" class="ccd-btn ccd-accent" type="button">🐟 跟隨魚群</button>
+          <button id="ccd-eco-btn" class="ccd-btn" type="button">⚙️ 生態 <span id="ccd-total-n">432</span></button>
+          <button id="ccd-exit-btn" class="ccd-btn" type="button">🌊 回大海</button>
+        </div>
+        <aside id="ccd-eco-drawer" class="ccd-eco-drawer" aria-hidden="true">
+          <div class="gallery-head">
+            <div>
+              <div class="gallery-title">溪流生態控制 · <span id="ccd-eco-total">432</span> 隻</div>
+              <div class="gallery-sub">點擊畫面任意溪魚、澤蟹或沼蝦即可鎖定跟隨</div>
+            </div>
+            <button id="ccd-eco-close" class="gallery-close" type="button" aria-label="關閉">✕</button>
+          </div>
+          <div class="ccd-eco-top">
+            <label class="ccd-q-label">畫質
+              <select id="ccd-quality" class="ccd-select">
+                <option value="auto" selected>自動</option>
+                <option value="max">最高</option>
+                <option value="mid">中</option>
+                <option value="low">低</option>
+              </select>
+            </label>
+            <button id="ccd-eco-reset" class="ccd-btn" type="button">↺ 重置數量</button>
+          </div>
+          <div id="ccd-species-list" class="ccd-species-list"></div>
+        </aside>
+        <div id="ccd-follow-card" class="ccd-follow-card" hidden>
+          <div class="ccd-follow-head">
+            <div>
+              <div id="ccd-fname" class="ccd-fname">平頜鱲</div>
+              <div id="ccd-fsci" class="ccd-fsci">Zacco platypus</div>
+            </div>
+            <button id="ccd-fstop" class="gallery-close" type="button" aria-label="停止跟隨">✕</button>
+          </div>
+          <p id="ccd-fabout" class="ccd-fabout"></p>
+          <p id="ccd-finfo" class="ccd-finfo"></p>
+          <div class="ccd-follow-actions">
+            <button id="ccd-fnext" class="ccd-btn ccd-accent" type="button">🔀 換一隻觀察</button>
+            <button id="ccd-fstop2" class="ccd-btn" type="button">停止跟隨 (Esc)</button>
+          </div>
+        </div>
         <div class="viewpoint-bar">
           <button class="vp-btn" data-vp="0">1 · Canyon & Whales</button>
           <button class="vp-btn" data-vp="1">2 · Whale Fluke</button>
@@ -83,9 +132,9 @@
           <button class="vp-btn" data-vp="6">7 · 藍洞耶穌光</button>
           <button class="vp-btn" data-vp="7">8 · 戰機殘骸</button>
           <button class="vp-btn" data-vp="8">9 · 大海扇斷崖</button>
-          <button class="vp-btn" data-vp="9">0 · 沖繩入溪口</button>
-          <button class="vp-btn" data-vp="10">💧 翡翠瀑布深潭</button>
-          <button class="vp-btn" data-vp="11">🏝️ 沖繩瀑布全景</button>
+          <button class="vp-btn" data-vp="9">0 · 海島入溪口</button>
+          <button class="vp-btn" data-vp="10">💧 瀑布深潭</button>
+          <button class="vp-btn" data-vp="11">🏝️ 海島瀑布全景</button>
         </div>
       </div>
     </div>

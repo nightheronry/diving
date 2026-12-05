@@ -773,3 +773,261 @@ body.has-touch .mobile-controls {
     width: min(320px, calc(100vw - 20px));
   }
 }
+
+/* ---- CyberCreekDive Seamless Overlay Canvas & Creek Ecological Controls ---- */
+.cybercreek-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.ccd-bar {
+  position: fixed;
+  bottom: 58px;
+  left: 50%;
+  transform: translateX(-50%) translateY(10px);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  max-width: calc(100vw - 20px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(2, 28, 36, 0.72);
+  border: 1px solid rgba(127, 227, 212, 0.34);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: 24;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease, visibility 0.22s ease;
+}
+
+.ccd-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ccd-bar.visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+
+.hud-hidden .ccd-bar,
+.hud-hidden .ccd-eco-drawer,
+.hud-hidden .ccd-follow-card {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.ccd-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: #7fe3d4;
+  padding-right: 4px;
+}
+
+.ccd-btn {
+  flex-shrink: 0;
+  background: rgba(5, 36, 46, 0.75);
+  border: 1px solid rgba(140, 228, 218, 0.28);
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: #e6f7f4;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.ccd-btn:hover,
+.ccd-btn.active {
+  background: rgba(34, 128, 122, 0.88);
+  border-color: #7fe3d4;
+  color: #ffffff;
+}
+
+.ccd-btn.ccd-accent {
+  border-color: rgba(127, 227, 212, 0.65);
+  color: #b8fff3;
+}
+
+.ccd-eco-drawer {
+  position: fixed;
+  top: 62px;
+  right: 20px;
+  bottom: 108px;
+  width: min(310px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(2, 26, 34, 0.86);
+  border: 1px solid rgba(127, 227, 212, 0.34);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: auto;
+  z-index: 32;
+  opacity: 0;
+  transform: translateX(18px);
+  visibility: hidden;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
+  touch-action: pan-y;
+}
+
+.ccd-eco-drawer.open {
+  opacity: 1;
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.ccd-eco-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ccd-q-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #b7e2dc;
+}
+
+.ccd-select {
+  background: rgba(3, 24, 32, 0.9);
+  color: #e6f7f4;
+  border: 1px solid rgba(127, 227, 212, 0.32);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+.ccd-species-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-right: 2px;
+  overscroll-behavior: contain;
+}
+
+.ccd-sp-row {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(6, 36, 46, 0.55);
+  border: 1px solid rgba(127, 227, 212, 0.14);
+}
+
+.ccd-sp-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #e6f7f4;
+  margin-bottom: 4px;
+}
+
+.ccd-sp-head span {
+  color: #7fe3d4;
+  font-variant-numeric: tabular-nums;
+}
+
+.ccd-sp-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ccd-sp-ctrl input[type="range"] {
+  flex: 1;
+  accent-color: #7fe3d4;
+}
+
+.ccd-step-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid rgba(127, 227, 212, 0.28);
+  background: rgba(4, 30, 38, 0.8);
+  color: #e6f7f4;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.ccd-follow-card {
+  position: fixed;
+  left: 20px;
+  bottom: 112px;
+  width: min(300px, calc(100vw - 32px));
+  max-height: 44vh;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(2, 26, 34, 0.84);
+  border: 1px solid rgba(127, 227, 212, 0.36);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
+  z-index: 28;
+  color: #e6f7f4;
+}
+
+.ccd-follow-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ccd-fname {
+  font-size: 14px;
+  font-weight: 600;
+  color: #b4fff2;
+}
+
+.ccd-fsci {
+  font-size: 11px;
+  font-style: italic;
+  color: #8cc9c4;
+}
+
+.ccd-fabout {
+  margin: 6px 0 4px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #dff5f2;
+}
+
+.ccd-finfo {
+  margin: 0 0 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #9ec9c5;
+  white-space: pre-line;
+}
+
+.ccd-follow-actions {
+  display: flex;
+  gap: 6px;
+}

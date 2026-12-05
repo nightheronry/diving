@@ -28,6 +28,7 @@ export class OceanAudioSystem {
     this.muted = false;
     this.initialized = false;
     this.masterVol = 0.82;
+    this._externalDuck = 1.0;
 
     // Live telemetry state for UI display
     this.currentZoneLabel = '水下';
@@ -253,6 +254,10 @@ export class OceanAudioSystem {
     }
   }
 
+  setExternalDuck(factor) {
+    this._externalDuck = clamp(factor, 0.0, 1.0);
+  }
+
   toggleMute() {
     if (!this.initialized) this.init();
     this.muted = !this.muted;
@@ -375,13 +380,17 @@ export class OceanAudioSystem {
 
     // Okinawa Creek & Waterfall Plunge Pool spatial waterfall acoustics
     if (this.waterfallGain && this.waterfallFilter) {
-      const wfDist = Math.hypot(cameraPos.x, cameraPos.y - 2.0, cameraPos.z + 210.0);
-      const crkProx = smoothstep(-114.0, -148.0, cameraPos.z) * (1.0 - smoothstep(22.0, 48.0, Math.abs(cameraPos.x)));
-      const wfProx = clamp(1.0 - wfDist / 58.0, 0.0, 1.0);
-      const wfVol = clamp(wfProx * wfProx * 0.42 + crkProx * 0.11, 0.0, 0.48);
+      const wfDist = Math.hypot(cameraPos.x - 0.3, cameraPos.y - 2.0, cameraPos.z + 160.7);
+      const crkProx = smoothstep(-114.0, -138.0, cameraPos.z) * (1.0 - smoothstep(22.0, 48.0, Math.abs(cameraPos.x)));
+      const wfProx = clamp(1.0 - wfDist / 52.0, 0.0, 1.0);
+      const wfVol = clamp(wfProx * wfProx * 0.40 + crkProx * 0.10, 0.0, 0.45);
       const wfCut = wSurface > 0.45 ? 2600 + wfProx * 1800 : 420 + wfProx * 520;
       this.waterfallGain.gain.setTargetAtTime(wfVol, t, 0.28);
       this.waterfallFilter.frequency.setTargetAtTime(wfCut, t, 0.28);
+    }
+    if (this.masterGain) {
+      const targetMaster = this.muted ? 0.0 : this.masterVol * this._externalDuck;
+      this.masterGain.gain.setTargetAtTime(targetMaster, t, 0.22);
     }
 
     // 3. Zone-Specific Melodic & Ambient Events
