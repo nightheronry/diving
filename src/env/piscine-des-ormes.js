@@ -3007,9 +3007,30 @@ export function compilePiscineDesOrmes(sharedUniforms) {
     return true;
   }
 
+  function isInsideEntryPortal(worldPos) {
+    const { lx, lz } = worldToPiscineLocal(worldPos.x, worldPos.z);
+    const ly = worldPos.y - PISCINE_TRANSFORM.y;
+    return lx > -9.2 && lx < 9.5 && Math.abs(lz) < 14.8 && ly > -0.5 && ly < 8.5;
+  }
+
+  function getExteriorPromenadePose() {
+    const camW = piscineLocalToWorld(-15.4, 2.35, 1.8);
+    const lookW = piscineLocalToWorld(-34.0, 1.8, -14.0);
+    const dx = lookW.x - camW.x;
+    const dy = lookW.y - camW.y;
+    const dz = lookW.z - camW.z;
+    return {
+      pos: [camW.x, camW.y, camW.z],
+      yaw: Math.atan2(-dx, -dz),
+      pitch: Math.atan2(dy, Math.hypot(dx, dz)),
+    };
+  }
+
   return {
     group: root,
     resolveCollision,
+    isInsideEntryPortal,
+    getExteriorPromenadePose,
     setTorch: (on) => {
       state.torch = !!on;
       giUniforms.uTorchOn.value = state.torch ? 1.0 : 0.0;

@@ -861,6 +861,95 @@ body.has-touch .mobile-controls {
   color: #fff2d6;
 }
 
+/* ---- Original Afterlight · Piscine des Ormes Fullscreen Seamless Embed ---- */
+.afterlight-frame {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #11110f;
+  z-index: 32;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.16s ease, visibility 0.16s ease;
+}
+
+body.afterlight-open .afterlight-frame {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+body.afterlight-open #hud-help,
+body.afterlight-open .hud-telemetry,
+body.afterlight-open .crosshair,
+body.afterlight-open #mobile-controls,
+body.afterlight-open #piscine-bar,
+body.afterlight-open #ccd-bar,
+body.afterlight-open #ccd-eco-drawer,
+body.afterlight-open #ccd-follow-card,
+body.afterlight-open #perf-panel,
+body.afterlight-open #gallery-drawer {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+body.afterlight-open .viewpoint-bar {
+  z-index: 42;
+  transition: opacity 0.25s ease;
+}
+
+body.afterlight-open.afterlight-active .viewpoint-bar {
+  opacity: 0.22;
+}
+
+body.afterlight-open.afterlight-active .viewpoint-bar:hover {
+  opacity: 1;
+}
+
+.afterlight-exit-btn {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 44;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 168, 0.38);
+  background: rgba(16, 14, 11, 0.72);
+  color: #f6edd9;
+  font: 600 12px/1.2 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.22s ease, background 0.18s ease, border-color 0.18s ease, visibility 0.22s ease;
+}
+
+body.afterlight-open .afterlight-exit-btn {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+body.afterlight-open.afterlight-active .afterlight-exit-btn {
+  opacity: 0.42;
+}
+
+body.afterlight-open .afterlight-exit-btn:hover {
+  opacity: 1;
+  background: rgba(34, 28, 20, 0.90);
+  border-color: rgba(255, 212, 134, 0.75);
+}
+
 .ccd-btn {
   flex-shrink: 0;
   background: rgba(5, 36, 46, 0.75);

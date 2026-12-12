@@ -117,6 +117,17 @@ let ccdMouseDownT = 0;
 let bootReady = false;
 
 const ccdCanvasEl = document.getElementById('cybercreek-canvas');
+const afterlightFrameEl = document.getElementById('afterlight-frame');
+const afterlightExitBtn = document.getElementById('afterlight-exit-btn');
+afterlightExitBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  closeAfterlight({ returnToPromenade: true });
+});
+let afterlightOpen = false;
+let afterlightLoaded = false;
+let afterlightReady = false;
+let afterlightExitCooldownUntil = 0;
+let oceanAudioWasMutedBeforeAfterlight = false;
 const ccdBarEl = document.getElementById('ccd-bar');
 const ccdEcoDrawerEl = document.getElementById('ccd-eco-drawer');
 const ccdEcoBtnEl = document.getElementById('ccd-eco-btn');
@@ -1024,6 +1035,7 @@ function applyPerfSettings() {
     cyberCreek.setQuality(perfState.quality);
     cyberCreek.setScaleOverride(perfState.manualScale > 0 ? perfState.manualScale : null);
   }
+  syncAfterlightQuality();
   handleResize();
   savePerfState();
   updatePerfUI();
@@ -1259,8 +1271,114 @@ if (audioBtnEl) {
 window.addEventListener('pointerdown', unlockAudio, { passive: true });
 window.addEventListener('touchstart', unlockAudio, { passive: true });
 
+function mapPerfToAfterlightQuality(q) {
+  if (q === 'max') return 'ultra';
+  if (q === 'mid') return 'balanced';
+  if (q === 'low' || q === 'tv') return 'low';
+  return 'high';
+}
+
+function syncAfterlightQuality() {
+  if (!afterlightReady || !afterlightFrameEl?.contentWindow) return;
+  afterlightFrameEl.contentWindow.postMessage(
+    { type: 'afterlight-quality', quality: mapPerfToAfterlightQuality(perfState.quality) },
+    '*'
+  );
+}
+
+function openAfterlight() {
+  if (!afterlightFrameEl) return;
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  if (galleryOpen) setGalleryOpen(false);
+  if (perfPanelOpen) setPerfPanelOpen(false);
+  keys.clear();
+  isDragging = false;
+  flyBlend = null;
+
+  if (cyberCreek) {
+    cyberCreek.stopFollow();
+    ccdBlend = 0.0;
+    if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
+  }
+
+  if (oceanAudio && !afterlightOpen) {
+    oceanAudioWasMutedBeforeAfterlight = oceanAudio.muted;
+    if (!oceanAudio.muted) {
+      oceanAudio.toggleMute();
+      updateAudioBadge();
+    }
+  }
+
+  afterlightOpen = true;
+  activeVp = 13;
+  vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 13));
+  document.body.classList.add('afterlight-open');
+  afterlightFrameEl.setAttribute('aria-hidden', 'false');
+
+  if (!afterlightLoaded) {
+    afterlightLoaded = true;
+    afterlightFrameEl.src = `${import.meta.env.BASE_URL}afterlight/index.html`;
+  } else if (afterlightReady && afterlightFrameEl.contentWindow) {
+    syncAfterlightQuality();
+    afterlightFrameEl.contentWindow.postMessage({ type: 'afterlight-enter', restoreSound: true }, '*');
+  }
+}
+
+function closeAfterlight({ returnToPromenade = false } = {}) {
+  if (!afterlightOpen) return;
+  afterlightOpen = false;
+  afterlightExitCooldownUntil = performance.now() + 2800;
+  document.body.classList.remove('afterlight-open', 'afterlight-active');
+  if (afterlightFrameEl) {
+    afterlightFrameEl.setAttribute('aria-hidden', 'true');
+    afterlightFrameEl.contentWindow?.postMessage({ type: 'afterlight-pause' }, '*');
+  }
+  if (oceanAudio && !oceanAudioWasMutedBeforeAfterlight && oceanAudio.muted) {
+    oceanAudio.toggleMute();
+    updateAudioBadge();
+  }
+  if (returnToPromenade && piscineDesOrmes?.getExteriorPromenadePose) {
+    const pose = piscineDesOrmes.getExteriorPromenadePose();
+    camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    yaw = pose.yaw;
+    pitch = pose.pitch;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    flyBlend = null;
+    activeVp = 12;
+    vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 12));
+  }
+  _clock.getDelta();
+}
+
+window.addEventListener('message', (ev) => {
+  const d = ev.data;
+  if (!d || typeof d !== 'object') return;
+  if (d.type === 'afterlight-ready') {
+    afterlightReady = true;
+    syncAfterlightQuality();
+  } else if (d.type === 'afterlight-active') {
+    document.body.classList.toggle('afterlight-active', afterlightOpen && !!d.active);
+  } else if (d.type === 'afterlight-exit') {
+    closeAfterlight({ returnToPromenade: true });
+  }
+});
+
+window.__afterlight = {
+  open: openAfterlight,
+  close: closeAfterlight,
+  isOpen: () => afterlightOpen,
+  isReady: () => afterlightReady,
+};
+
 function setViewpoint(index, instant = false) {
   if (!VIEWPOINTS.length || !terrain) return;
+  if (index === 13) {
+    openAfterlight();
+    return;
+  }
+  if (afterlightOpen) {
+    closeAfterlight({ returnToPromenade: false });
+  }
   const vp = VIEWPOINTS[Math.max(0, Math.min(VIEWPOINTS.length - 1, index))];
   activeVp = index;
   vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === index));
@@ -2005,17 +2123,12 @@ const piscineReflBtn = document.getElementById('piscine-refl-btn');
 const piscineTorchBtn = document.getElementById('piscine-torch-btn');
 
 function syncPiscineBarUI() {
-  if (!piscineDesOrmes) return;
-  const inside = piscineDesOrmes.getInteriorWeight();
+  // Original full-screen Afterlight engine provides its own complete Camera & Lighting panel,
+  // so keep the legacy mini-bar hidden outside the building.
   if (piscineBarEl) {
-    const show = inside > 0.25 && ccdBlend < 0.2;
-    piscineBarEl.classList.toggle('visible', show);
-    piscineBarEl.setAttribute('aria-hidden', show ? 'false' : 'true');
+    piscineBarEl.classList.remove('visible');
+    piscineBarEl.setAttribute('aria-hidden', 'true');
   }
-  piscineGiBtn?.classList.toggle('ccd-accent', piscineDesOrmes.getGIBounce());
-  piscineShaftsBtn?.classList.toggle('ccd-accent', piscineDesOrmes.getShafts());
-  piscineReflBtn?.classList.toggle('ccd-accent', piscineDesOrmes.getReflections());
-  piscineTorchBtn?.classList.toggle('ccd-accent', piscineDesOrmes.getTorch());
 }
 
 piscineGiBtn?.addEventListener('click', (e) => {
@@ -2153,6 +2266,13 @@ function updatePerfTelemetry(now) {
 function animate(now = performance.now()) {
   requestAnimationFrame(animate);
 
+  // Pause outer Ocean/Island Three.js rendering completely while exploring full-screen Afterlight
+  // so Afterlight receives 100% of the GPU with zero double-rendering overhead!
+  if (afterlightOpen) {
+    _clock.getDelta();
+    return;
+  }
+
   // Target FPS Frame Pacer (0 = uncapped native display refresh)
   if (perfState.targetFps > 0) {
     const minInterval = 1000 / perfState.targetFps;
@@ -2178,6 +2298,17 @@ function animate(now = performance.now()) {
   if (piscineDesOrmes) {
     piscineDesOrmes.update(elapsed, camera);
     if (frameCount % 6 === 0) syncPiscineBarUI();
+    // Seamless coastal walk/swim-in trigger: stepping inside the coastal bathhouse doorway
+    // transitions straight into the full original Afterlight · Piscine des Ormes engine!
+    if (
+      !afterlightOpen &&
+      !flyBlend &&
+      now > afterlightExitCooldownUntil &&
+      piscineDesOrmes.isInsideEntryPortal?.(camera.position)
+    ) {
+      openAfterlight();
+      return;
+    }
   }
   if (aquariumManager) aquariumManager.update(dt, camera.position);
   waterHeightfield.update(dt, camera.position, whalePod);
