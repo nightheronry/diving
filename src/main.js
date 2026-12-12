@@ -105,6 +105,7 @@ let backdropMesh = null;
 let oceanMesh = null;
 let oceanAudio = null;
 let okinawaCreek = null;
+let piscineDesOrmes = null;
 let aquariumManager = null;
 let cyberCreek = null;
 let cyberCreekMod = null;
@@ -737,6 +738,9 @@ function initViewpoints() {
     { name: 'CyberCreek Waterfall Plunge Pool', pos: [-0.2, -1.9, -153.53], yaw: 0.0, pitch: 0.115 },
     { name: 'CyberCreek Mid-Stream', pos: [0.5, -1.1, -147.5], yaw: -3.1, pitch: 0.0 },
     { name: 'Island & Waterfall Panorama', ...buildLookPose(11.5, 7.8, -104.0, 0.0, 6.8, -162.0, true) },
+    piscineDesOrmes
+      ? piscineDesOrmes.getHeroViewpoint()
+      : { name: 'Afterlight · Piscine des Ormes', pos: [69.7, 4.9, -128.6], yaw: 1.45, pitch: -0.04 },
   ];
 }
 
@@ -865,6 +869,7 @@ function applyPerfSettings() {
   postMat.uniforms.uRaysEnabled.value = isTv ? 0.0 : 1.0;
 
   if (okinawaCreek?.setQuality) okinawaCreek.setQuality(perfState.quality);
+  if (piscineDesOrmes?.setQuality) piscineDesOrmes.setQuality(perfState.quality);
   if (cyberCreek) {
     cyberCreek.setQuality(perfState.quality);
     cyberCreek.setScaleOverride(perfState.manualScale > 0 ? perfState.manualScale : null);
@@ -1124,6 +1129,7 @@ function setViewpoint(index, instant = false) {
     } else if (okinawaCreek) {
       okinawaCreek.resolveCollision(camera.position, 1.1);
     }
+    if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
     yaw = vp.yaw;
     pitch = vp.pitch;
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -1562,6 +1568,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyP') {
     setPerfPanelOpen(!perfPanelOpen);
   }
+  if (e.code === 'KeyF' && piscineDesOrmes) {
+    piscineDesOrmes.setTorch(!piscineDesOrmes.getTorch());
+  }
   if (e.code === 'KeyH') {
     document.getElementById('ui-container').classList.toggle('hud-hidden');
   }
@@ -1613,6 +1622,7 @@ function updateCameraAndUniforms(dt, elapsed) {
     } else if (okinawaCreek) {
       okinawaCreek.resolveCollision(camera.position, 1.05);
     }
+    if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
     yaw = flyBlend.startYaw + (flyBlend.endYaw - flyBlend.startYaw) * s;
     pitch = flyBlend.startPitch + (flyBlend.endPitch - flyBlend.startPitch) * s;
     _velocity.set(0, 0, 0);
@@ -1685,6 +1695,7 @@ function updateCameraAndUniforms(dt, elapsed) {
     } else if (okinawaCreek) {
       okinawaCreek.resolveCollision(camera.position, 1.15);
     }
+    if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
   }
 
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -1810,7 +1821,9 @@ function updateCameraAndUniforms(dt, elapsed) {
     }
     if (zoneValEl) {
       let zName = 'Open Coral Reef';
-      if (p.z < -150 && Math.abs(p.x) < 20) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 瀑布深潭';
+      if (Math.hypot(p.x - 56.0, p.z + 130.0) < 28.0 && p.y > -1.0) {
+        zName = `Afterlight · 濱海廢棄泳池${piscineDesOrmes?.getTorch() ? ' 🔦' : ''}`;
+      } else if (p.z < -150 && Math.abs(p.x) < 20) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 瀑布深潭';
       else if (p.z < -134 && Math.abs(p.x) < 32) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 翡翠溪流';
       else if (p.z < -115 && Math.abs(p.x) < 42) zName = p.y >= 0 ? '海島白砂海岸' : '賽博趴溪 · 海島入溪口';
       else if (p.z < -100 && Math.abs(p.x) < 62) zName = p.y >= 0 ? '海島白砂海岸' : '白砂淺灣';
@@ -1962,6 +1975,7 @@ function animate(now = performance.now()) {
   sharkRig.controller.update(dt, camera.position);
   whalePod.controller.update(dt, camera.position);
   if (okinawaCreek) okinawaCreek.update(elapsed);
+  if (piscineDesOrmes) piscineDesOrmes.update(elapsed);
   if (aquariumManager) aquariumManager.update(dt, camera.position);
   waterHeightfield.update(dt, camera.position, whalePod);
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
@@ -2095,6 +2109,7 @@ async function boot() {
       builtTerrain,
       sandMod,
       creekMod,
+      piscineMod,
       ecologyMod,
       wildlifeMod,
       oceanSysMod,
@@ -2107,6 +2122,7 @@ async function boot() {
       }),
       import('./env/deformable-sand.js'),
       import('./env/okinawa-creek.js'),
+      import('./env/piscine-des-ormes.js'),
       import('./coral-system.js'),
       import('./shark-system.js'),
       import('./ocean/ocean-system.js'),
@@ -2152,6 +2168,10 @@ async function boot() {
     okinawaCreek = compileOkinawaCreek(sharedUniforms);
     okinawaCreek.setQuality?.(perfState.quality);
     scene.add(okinawaCreek.group);
+
+    piscineDesOrmes = piscineMod.compilePiscineDesOrmes(sharedUniforms);
+    piscineDesOrmes.setQuality?.(perfState.quality);
+    scene.add(piscineDesOrmes.group);
 
     initViewpoints();
     setViewpoint(0, true);

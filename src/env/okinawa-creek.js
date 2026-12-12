@@ -413,7 +413,37 @@ export function okinawaHeight(x, z) {
     y = lerp(y, Math.min(y, targetBed), chan * 0.92);
   }
 
+  // Carve clean coastal terrace pad for Afterlight · Piscine des Ormes (cx=56, cz=-130, rotY=1.45)
+  // Keeps island rock below the recessed pool floor inside the building while cliffs rise naturally behind it!
+  const pdx = x - 56.0;
+  const pdz = z + 130.0;
+  if (Math.abs(pdx) < 42.0 && Math.abs(pdz) < 34.0) {
+    const cR = Math.cos(1.45);
+    const sR = Math.sin(1.45);
+    const lx = pdx * cR - pdz * sR;
+    const lz = pdx * sR + pdz * cR;
+    const padX = (1.0 - smoothstep(10.5, 19.5, lx)) * smoothstep(-24.0, -14.5, lx);
+    const padZ = 1.0 - smoothstep(18.5, 27.5, Math.abs(lz));
+    const padW = padX * padZ;
+    if (padW > 0.001) {
+      // Depress slightly below sea level inside the pool hall so terrain never pokes through pool floor or promenade!
+      const targetPadY = lx < -13.5 ? -2.2 : -0.75;
+      y = lerp(y, Math.min(y, targetPadY), padW);
+    }
+  }
+
   return y;
+}
+
+function isInsidePiscineFootprint(x, z, padX = 2.0, padZ = 2.0) {
+  const pdx = x - 56.0;
+  const pdz = z + 130.0;
+  if (Math.abs(pdx) > 40.0 || Math.abs(pdz) > 32.0) return false;
+  const cR = Math.cos(1.45);
+  const sR = Math.sin(1.45);
+  const lx = pdx * cR - pdz * sR;
+  const lz = pdx * sR + pdz * cR;
+  return lx > -18.0 - padX && lx < 12.2 + padX && Math.abs(lz) < 20.5 + padZ;
 }
 
 export function isInsideOkinawaCreek(x, z) {
@@ -963,7 +993,7 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     const coastZ = islandCoastZ(x);
     const z = coastZ + (rng() - 0.55) * 32.0;
     const h = okinawaHeight(x, z);
-    if (h < -4.2 || h > 16.5) continue;
+    if (h < -4.2 || h > 16.5 || isInsidePiscineFootprint(x, z, 2.5, 2.5)) continue;
     const sc = h < 1.5 ? 1.1 + rng() * 2.6 : 1.5 + rng() * 3.4;
     const sy = sc * (0.46 + rng() * 0.54);
     pushRock(
@@ -981,7 +1011,7 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     const coastZ = islandCoastZ(x);
     const z = coastZ + (rng() - 0.62) * 56.0;
     const h = okinawaHeight(x, z);
-    if (h < -3.5 || h > 34.0) continue;
+    if (h < -3.5 || h > 34.0 || isInsidePiscineFootprint(x, z, 2.5, 2.5)) continue;
     const distBoost = 1.0 + t * 1.9;
     const sc = (1.8 + rng() * 3.8) * distBoost;
     const sy = sc * (0.48 + rng() * 0.62);
@@ -1569,7 +1599,7 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     const cZ = islandCoastZ(x);
     const z = cZ - Math.pow(rng(), 0.90) * 105.0;
     const h = okinawaHeight(x, z);
-    if (h < 3.6) continue;
+    if (h < 3.6 || isInsidePiscineFootprint(x, z, 3.0, 3.0)) continue;
     if (Math.abs(x) < 9.2 && z > -168.0 && z < -154.0 && h < 16.5) continue;
 
     const sx = (okinawaHeight(x + 1.2, z) - okinawaHeight(x - 1.2, z)) / 2.4;
@@ -1599,7 +1629,7 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     const cZ = islandCoastZ(x);
     const z = cZ - 6.0 - Math.pow(rng(), 0.85) * (135.0 + t * 140.0);
     const h = okinawaHeight(x, z);
-    if (h < 3.8) continue;
+    if (h < 3.8 || isInsidePiscineFootprint(x, z, 3.0, 3.0)) continue;
 
     const sc = (1.9 + rng() * 2.4) * (1.0 + t * 1.35);
     placements.push({
