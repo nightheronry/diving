@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WORLD_BOUNDS, MEDIUM_GLSL, FLORA_PHYSICS_GLSL } from './medium.js';
+import { WORLD_BOUNDS, MEDIUM_GLSL, FRAG_TOKSVIG_GLSL, FLORA_PHYSICS_GLSL } from './medium.js';
 import {
   rseed,
   rnd,
@@ -431,6 +431,7 @@ export function createSolidMaterial(sharedUniforms, { instanced = false, isSkirt
     precision highp sampler3D;
 
     ${MEDIUM_GLSL}
+    ${FRAG_TOKSVIG_GLSL}
     ${GIANT_FAN_LACE_GLSL}
 
     in vec3 vWPos;
@@ -758,9 +759,12 @@ export function createSolidMaterial(sharedUniforms, { instanced = false, isSkirt
         vao = mix(0.55 + 0.45 * vAo, 0.92, isMantle);
       }
 
+      // Near-field high-frequency coral pore / barnacle / riveted-hull micro-normal detail!
+      float nearDetailW = 1.0 - ss(4.0, 26.0, dist);
+      vec3 microN = nearDetailW > 0.01 ? tri(vWPos, gn, 2.15).n * (0.34 * nearDetailW * bump) : vec3(0.0);
       vec3 rockN = normalize(qrot(
         vQuat,
-        normalize(on + (A.n * 0.85 + B.n * 0.65 + C.n * 0.45 * ss(60.0, 12.0, dist) + F.n * 0.58 * fk) * bump + vec3(0.8, sgro, 0.35))
+        normalize(on + (A.n * 0.85 + B.n * 0.65 + C.n * 0.45 * ss(60.0, 12.0, dist) + F.n * 0.58 * fk) * bump + microN + vec3(0.8, sgro, 0.35))
       ));
       // Mikkelsen surface-gradient micro-relief bump for Sunken Shipwreck (kind 6) & WWII Fighter Wreck (kind 9)
       if ((kind > 5.5 && kind < 6.5) || (kind > 8.5 && kind < 9.5)) {
@@ -820,8 +824,10 @@ export function createSolidMaterial(sharedUniforms, { instanced = false, isSkirt
 
       vec3 H = normalize(V + L);
       vec3 specTint = mix(vec3(1.0), alb * 1.4, metallic);
-      vec3 rockSpecCol = E * (0.25 + ca) * specTint * pow(sat(dot(N, H)), mix(12.0, 82.0, gloss)) * gloss * ndl * (1.8 + metallic * 1.4);
-      vec3 rockEnvCol = (amb(vWPos, reflect(-V, N), sky, z) + sideLight(vWPos, reflect(-V, N), sideOpen, z)) * ao * specTint * (0.08 + gloss) * (0.6 + metallic * 0.75) * pow(1.0 - sat(dot(N, V)), 2.5);
+      float aaRough = toksvigRoughness(N, clamp(1.0 - gloss, 0.08, 0.96));
+      float aaGloss = clamp(1.0 - aaRough, 0.04, 0.94);
+      vec3 rockSpecCol = E * (0.25 + ca) * specTint * pow(sat(dot(N, H)), mix(12.0, 88.0, aaGloss)) * aaGloss * ndl * (1.85 + metallic * 1.45);
+      vec3 rockEnvCol = (amb(vWPos, reflect(-V, N), sky, z) + sideLight(vWPos, reflect(-V, N), sideOpen, z)) * ao * specTint * (0.08 + aaGloss) * (0.6 + metallic * 0.75) * pow(1.0 - sat(dot(N, V)), 2.5);
       vec3 rockFinal = fog(c + rockSpecCol + rockEnvCol, vWPos, z);
 
       if (sandMask > 0.01) {

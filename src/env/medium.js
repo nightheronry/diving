@@ -54,6 +54,8 @@ export function createSharedUniforms() {
     uViewMatrix: { value: new THREE.Matrix4() },
     uProjMatrix: { value: new THREE.Matrix4() },
     uCameraWorldMatrix: { value: new THREE.Matrix4() },
+    uDiveTorchOn: { value: 0.0 },
+    uOceanGI: { value: 1.0 },
   };
 }
 
@@ -128,8 +130,20 @@ vec3 evalFloraPhysicsDisp(vec3 wp, vec3 rootPos, float flex) {
 }
 `;
 
+// Fragment-only Toksvig sub-pixel normal variance -> GGX roughness widening
+// (Never included in vertex shaders where dFdx/dFdy are illegal in GLSL ES 3.00!)
+export const FRAG_TOKSVIG_GLSL = /* glsl */ `
+float toksvigRoughness(vec3 N, float r) {
+  vec3 dxN = dFdx(N);
+  vec3 dyN = dFdy(N);
+  float v = 0.075 * (dot(dxN, dxN) + dot(dyN, dyN));
+  float r4 = r * r * r * r;
+  return sqrt(sqrt(min(1.0, r4 + min(0.024, v))));
+}
+`;
+
 // ============================================================================
-// Shared GLSL ES 3.00 Library used by ALL scene shaders
+// Shared GLSL ES 3.00 Library used by ALL scene shaders (both Vertex & Fragment!)
 // ============================================================================
 export const MEDIUM_GLSL = /* glsl */ `
 precision highp sampler3D;
@@ -168,6 +182,8 @@ uniform float uSwimPhase;
 uniform float uWhalePhase;
 uniform vec4 uWhaleWake0;
 uniform vec4 uWhaleWake1;
+uniform float uDiveTorchOn;
+uniform float uOceanGI;
 ${FLORA_PHYSICS_GLSL}
 
 const vec3 SIG  = vec3(0.030, 0.0120, 0.0092);
@@ -259,21 +275,54 @@ float blueHoleFactor(vec3 p) {
   return horiz * vert;
 }
 
+// Dynamic Seafloor White-Sand Caustic Bounce GI:
+// Sunlit coral sand reflects luminous aqua-sand radiosity UPWARD onto whale bellies,
+// shark undersides, sea turtle plastrons, shipwreck hulls, fighter underwings & cave roofs!
+vec3 seafloorBounceGI(vec3 p, vec3 n, float sky, float z) {
+  if (uOceanGI < 0.05 || p.y > 0.25) return vec3(0.0);
+  float downFace = pow(sat(-n.y * 0.85 + 0.15), 1.15);
+  if (downFace < 0.005) return vec3(0.0);
+  vec4 zn = zone(p.xz);
+  float sandMask = zn.a;
+  float magCover = zn.r;
+  float bh = blueHoleFactor(p);
+  float crk = creekFactor(p);
+
+  // Soft animated seafloor caustic shimmer reflected upward from the bright coral sand below
+  vec2 bq = (p.xz - uSunDir.xz * (min(p.y, 0.0) / max(uSunDir.y, 0.2))) / 5.4;
+  float bCaus = textureLod(uWaterTex, bq, 2.0).r * 0.65 + textureLod(uWaterTex, bq.yx * 0.6 + 0.23, 2.4).r * 0.35;
+  float bounceMod = 0.58 + 0.92 * bCaus;
+
+  // Height attenuation: brightest within ~12m of the bright seafloor, soft fill higher up
+  float nearBed = 1.0 - ss(4.0, 22.0, max(0.0, p.y + 28.0));
+  float sunVis = mix(0.28 + 0.72 * sky, 0.88, crk) * (1.0 - 0.78 * bh);
+  vec3 kVal = mix(mix(kd(z), KD_CRK, crk), KDZ, z);
+  vec3 depthAtt = exp(kVal * min(p.y, 0.0) * 1.05);
+
+  // Blend warm luminous white-sand bounce, reef coral magenta bleed & emerald creek bed bounce
+  vec3 sandBounceCol = mix(vec3(0.26, 0.52, 0.56), vec3(0.62, 0.66, 0.58), sandMask);
+  sandBounceCol = mix(sandBounceCol, vec3(0.42, 0.36, 0.62), magCover * 0.32 + z * 0.38);
+  sandBounceCol = mix(sandBounceCol, vec3(0.18, 0.58, 0.46), crk);
+
+  return sandBounceCol * depthAtt * downFace * sunVis * bounceMod * (0.44 + 0.38 * nearBed) * uOceanGI;
+}
+
 vec3 amb(vec3 p, vec3 n, float sky, float z) {
   float up = n.y * 0.5 + 0.5;
   float bh = blueHoleFactor(p);
   float crk = creekFactor(p);
-  float caveFloor = mix(0.30, 0.014, bh);
+  float caveFloor = mix(0.24, 0.014, bh);
   float skyWeight = mix(mix(caveFloor, 1.0, sky), 0.92, crk);
-  vec3 baseAmb = mix(mix(vec3(0.22, 0.60, 0.80), vec3(0.34, 0.56, 0.82), z), vec3(0.16, 0.68, 0.58), crk);
+  vec3 baseAmb = mix(mix(vec3(0.20, 0.58, 0.80), vec3(0.34, 0.54, 0.84), z), vec3(0.16, 0.68, 0.58), crk);
   vec3 kVal = mix(kd(z), KD_CRK, crk);
-  return baseAmb
+  vec3 skyFill = baseAmb
     * exp(kVal * min(p.y, 0.0) * 1.2)
     * skyWeight
-    * (0.24 + 0.76 * up * up)
-    * 1.30
+    * (0.20 + 0.80 * up * up)
+    * 1.24
     * mix(0.55 + 0.45 * sat(-p.y / 30.0), 1.05, crk)
     + vec3(0.003, 0.010, 0.016) * (1.0 - 0.92 * bh);
+  return skyFill + seafloorBounceGI(p, n, sky, z);
 }
 
 vec3 amb(vec3 p, vec3 n) {
@@ -284,9 +333,13 @@ vec3 amb(vec3 p, vec3 n) {
 vec3 sideLight(vec3 p, vec3 n, float open, float z) {
   float bh = blueHoleFactor(p);
   float crk = creekFactor(p);
+  vec4 zn = zone(p.xz);
   vec3 wCol = mix(mix(WCOL, PCOL, z), CCOL, crk);
+  // Subtle lateral coral-reef / warm-sand color bounce GI along canyon walls & arches
+  vec3 reefTint = mix(wCol, vec3(0.36, 0.56, 0.62), zn.a * 0.25 * uOceanGI);
+  reefTint = mix(reefTint, vec3(0.54, 0.36, 0.58), zn.r * 0.22 * uOceanGI);
   vec3 kVal = mix(kd(z), KD_CRK, crk);
-  return wCol * exp(kVal * min(p.y, 0.0)) * mix(open, 0.92, crk) * (1.0 - abs(n.y)) * 0.70 * (1.0 - 0.82 * bh);
+  return reefTint * exp(kVal * min(p.y, 0.0)) * mix(open, 0.92, crk) * (1.0 - abs(n.y)) * 0.66 * (1.0 - 0.82 * bh);
 }
 
 vec3 sideLight(vec3 p, vec3 n) {
@@ -308,7 +361,26 @@ vec3 fog(vec3 c, vec3 wp, float z) {
   float bhRay = max(blueHoleFactor(uCamPos), blueHoleFactor(wp));
   float darkCave = bhRay * (1.0 - sat(max(farSky, midSky) * 1.6));
   float rayOpen = mix(mix(0.58, 0.05, darkCave) + 0.42 * farSky, 0.94, crk);
-  vec3 uwCol = c * T + fogIn(uCamPos, rd, min(d, 240.0), z * 0.25, uSunDir) * rayOpen;
+  // True Spectral Underwater Dive-Torch (Key F):
+  // In deep ocean water, sunlight loses red/orange wavelengths with depth; shining a close-range
+  // warm-halogen underwater dive torch restores vivid natural reds, coral oranges & rusted iron!
+  vec3 litC = c;
+  if (uDiveTorchOn > 0.5 && uCamPos.y < uWaveHeight + 0.3 && d < 32.0) {
+    float cosA = dot(rd, normalize(uCamFwd));
+    float spotCore = ss(0.925, 0.990, cosA);
+    float spotSpill = ss(0.78, 0.95, cosA) * 0.30;
+    float beam = spotCore + spotSpill;
+    if (beam > 0.002) {
+      float invSq = 1.0 / (1.0 + 0.022 * d * d);
+      // Reconstruct depth-absorbed warm red/amber/rust spectrum cleanly (zero flat white washout!)
+      vec3 specRecover = min(exp(-kd(z) * min(wp.y, 0.0) * 0.88), vec3(5.4, 2.0, 1.08));
+      vec3 torchWaterAtt = exp(-sCol * (d * 0.92));
+      vec3 warmRestore = max(c * specRecover, c * 0.65 + vec3(0.012, 0.008, 0.004));
+      litC += warmRestore * vec3(3.4, 2.05, 1.08) * beam * invSq * torchWaterAtt;
+    }
+  }
+
+  vec3 uwCol = litC * T + fogIn(uCamPos, rd, min(d, 240.0), z * 0.25, uSunDir) * rayOpen;
 
   if (uCamPos.y > uWaveHeight - 0.15) {
     float camAirBlend = ss(uWaveHeight - 0.15, uWaveHeight + 0.15, uCamPos.y);
@@ -575,7 +647,11 @@ float H(vec2 uv) {
   float cr2 = min(abs(tf(wq.yx + 2.3, 9.0, 4) * 2.0 - 1.0) * 9.0, 1.0);
   vec3 pt = tw(wq * 29.0, 29.0);
   float pit = (1.0 - ss(0.0, 0.34, pt.x)) * step(0.62, pt.z);
-  return f * 0.50 + r1 * r1 * 0.24 + cr * cr2 * 0.26 - pit * 0.07;
+  // Crisp high-frequency calcified coral pores & volcanic micro-grain (adds documentary near-field crispness!)
+  float microGrain = tf(wq * 1.0 + 8.1, 24.0, 4) - 0.5;
+  vec3 barn = tw(wq * 54.0, 54.0);
+  float barnRing = (ss(0.14, 0.26, barn.x) - ss(0.26, 0.38, barn.x)) * step(0.76, barn.z);
+  return f * 0.46 + r1 * r1 * 0.24 + cr * cr2 * 0.24 - pit * 0.08 + microGrain * 0.075 + barnRing * 0.055;
 }
 void main() {
   vec2 uv = gl_FragCoord.xy / 1024.0;
@@ -583,7 +659,7 @@ void main() {
   float h = H(uv);
   float gx = H(uv + vec2(e, 0.0)) - H(uv - vec2(e, 0.0));
   float gy = H(uv + vec2(0.0, e)) - H(uv - vec2(0.0, e));
-  vec2 s = clamp(vec2(gx, gy) * 1024.0 * 0.5 * 0.075, vec2(-1.0), vec2(1.0));
+  vec2 s = clamp(vec2(gx, gy) * 1024.0 * 0.5 * 0.095, vec2(-1.0), vec2(1.0));
   fragColor = vec4(-s * 0.5 + 0.5, h, tf(uv + 3.7, 3.0, 5));
 }
 `;

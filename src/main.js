@@ -12,6 +12,9 @@ import {
   createSolidMaterial,
   createSolidShadowMaterial,
 } from './env/terrain.js';
+import { OceanCinemaPipeline } from './env/ocean-cinema.js';
+import { createMarineSnowSystem } from './env/marine-snow.js';
+import { spawnSeabedDetritusAsync } from './env/seabed-detritus.js';
 
 // ============================================================================
 // Boot Loader UI Helpers (Non-Blocking Web Worker + Chunked Startup)
@@ -106,6 +109,11 @@ let oceanMesh = null;
 let oceanAudio = null;
 let okinawaCreek = null;
 let piscineDesOrmes = null;
+let seabedDetritus = null;
+let marineSnow = null;
+const oceanCinema = new OceanCinemaPipeline(sharedUniforms, isMobileDevice);
+let cinemaEnabled = true;
+let diveTorchOn = false;
 let aquariumManager = null;
 let cyberCreek = null;
 let cyberCreekMod = null;
@@ -273,6 +281,7 @@ function createTargets(w, h) {
     magFilter: THREE.LinearFilter,
     depthBuffer: false,
   });
+  if (oceanCinema) oceanCinema.resize(halfW, halfH);
 
   let mw = halfW;
   let mh = halfH;
@@ -539,7 +548,7 @@ const bloomUpMat = new THREE.ShaderMaterial({
   depthWrite: false,
 });
 
-// 4. Final Composite Pass: Bilateral Ray Upsample + Bloom + Cleanroom Piscine Atmosphere/Starburst + Vignette + ACES + Gamma + IGN Dithering (W_POST)
+// 4. Final Composite Pass: Underwater Cinema Optics (Temporal GTAO + God Rays + Dive-Torch + Auto-Exposure + Sun Starburst + Edge Chromatic Fringe + Micro-Sharpen + Bloom + ACES + Gamma + IGN)
 const postUniforms = {
   ...sharedUniforms,
   uSceneTex: { value: null },
@@ -547,10 +556,14 @@ const postUniforms = {
   uRaysTex: { value: null },
   uBloomTex: { value: null },
   uPiscineAtmoTex: { value: null },
+  uOceanAtmoTex: { value: null },
+  uOceanMeterTex: { value: null },
   uRaysTexel: { value: new THREE.Vector2() },
   uSceneTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
   uBloomEnabled: { value: 1.0 },
   uRaysEnabled: { value: 1.0 },
+  uOceanCinemaActive: { value: 0.0 },
+  uOceanSunUV: { value: new THREE.Vector2(0.5, 0.8) },
   uPiscineInside: { value: 0.0 },
   uPiscineAtmoActive: { value: 0.0 },
   uPiscineSunUV: { value: new THREE.Vector2(0.15, 0.82) },
@@ -572,10 +585,14 @@ const postMat = new THREE.ShaderMaterial({
     uniform sampler2D uRaysTex;
     uniform sampler2D uBloomTex;
     uniform sampler2D uPiscineAtmoTex;
+    uniform sampler2D uOceanAtmoTex;
+    uniform sampler2D uOceanMeterTex;
     uniform vec2 uRaysTexel;
     uniform vec2 uSceneTexel;
     uniform float uBloomEnabled;
     uniform float uRaysEnabled;
+    uniform float uOceanCinemaActive;
+    uniform vec2 uOceanSunUV;
     uniform float uPiscineInside;
     uniform float uPiscineAtmoActive;
     uniform vec2 uPiscineSunUV;
@@ -588,6 +605,22 @@ const postMat = new THREE.ShaderMaterial({
 
     in vec2 vUv;
     layout(location = 0) out vec4 fragColor;
+
+    vec4 sampleOceanAtmoBilateral(vec2 uv) {
+      float cd = texture(uSceneDepth, uv).r;
+      vec4 sum = vec4(0.0);
+      float wSum = 0.0;
+      for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+          vec2 suv = clamp(uv + vec2(float(x), float(y)) * uRaysTexel * 0.78, 0.002, 0.998);
+          float sd = texture(uSceneDepth, suv).r;
+          float w = exp(-abs(sd - cd) * 210.0);
+          sum += texture(uOceanAtmoTex, suv) * w;
+          wSum += w;
+        }
+      }
+      return sum / max(wSum, 1e-4);
+    }
 
     vec3 sampleRaysBilateral(vec2 uv) {
       float cd = texture(uSceneDepth, uv).r;
@@ -603,6 +636,34 @@ const postMat = new THREE.ShaderMaterial({
         }
       }
       return sum / max(wSum, 1e-4);
+    }
+
+    // Underwater Snell's Window & Tropical Sky 10-Blade Optical Sun Starburst + Dual Lens Ghosts
+    vec3 evalOceanSunStarburst(vec2 uv, float sunVis, float uwCam) {
+      if (sunVis < 0.01) return vec3(0.0);
+      vec2 sc = vec2(uPiscineAspect, 1.0);
+      vec2 d = (uv - uOceanSunUV) * sc;
+      float r = length(d);
+      float a = atan(d.y, d.x);
+
+      // Gentle underwater wave shimmer on refined optical aperture diffraction spikes!
+      float shimmer = uwCam * 0.12 * sin(uTime * 1.9 + a * 3.0);
+      float blades = pow(abs(cos(a * 5.0 + 0.28 + shimmer)), 36.0) * 0.82 / (1.0 + r * r * 220.0);
+      float softRays = pow(abs(cos(a * 5.0 + 0.28)), 8.0) * 0.085 / (1.0 + r * r * 42.0);
+      float coreGlow = 0.028 / (r * r * 180.0 + 0.022);
+
+      vec3 tint = mix(vec3(1.25, 0.84, 0.42), vec3(0.52, 0.96, 1.05), uwCam);
+      vec3 col = tint * (blades + softRays + coreGlow);
+
+      // Opposite-axis optical waterproof-housing lens ghost rings (aqua + amber)
+      vec2 v = (uOceanSunUV - 0.5) * sc;
+      vec2 p = (uv - 0.5) * sc;
+      float ringDist = length(p + 0.68 * v);
+      vec3 ringCol = mix(vec3(0.24, 0.52, 0.44), vec3(0.18, 0.66, 0.82), uwCam);
+      col += ringCol * 0.024 * (1.0 - smoothstep(0.020, 0.042, abs(ringDist - 0.072)));
+      vec3 discCol = mix(vec3(1.0, 0.56, 0.24), vec3(0.32, 0.78, 0.86), uwCam);
+      col += discCol * 0.045 * (1.0 - smoothstep(0.0, 0.125, length(p - 0.38 * v)));
+      return col * sunVis * mix(0.75, 0.95, uwCam);
     }
 
     // Depth-aware 2x2 bilateral upsample for Piscine Volumetric Sun Shafts + Contact AO
@@ -627,8 +688,6 @@ const postMat = new THREE.ShaderMaterial({
     // Cleanroom 10-Blade Optical Sun Starburst Diffraction + Dual Lens Ghost Rings
     vec3 evalPiscineSunStarburst(vec2 uv) {
       if (uPiscineSunVis < 0.01) return vec3(0.0);
-      // Sample 9 points in an aperture around uPiscineSunUV to detect sky peeking
-      // past the arched window mullion/pilaster edge!
       float skyVis = 0.0;
       for (int i = 0; i < 9; i++) {
         float ang = float(i) * 0.78539816;
@@ -649,7 +708,6 @@ const postMat = new THREE.ShaderMaterial({
       float coreGlow = 0.075 / (r * r * 120.0 + 0.015);
       vec3 col = vec3(1.35, 0.76, 0.26) * (blades + softRays + coreGlow);
 
-      // Subtle opposite-axis optical lens ghost ring & amber flare disc
       vec2 v = (uPiscineSunUV - 0.5) * sc;
       vec2 p = (uv - 0.5) * sc;
       float ringDist = length(p + 0.72 * v);
@@ -664,29 +722,68 @@ const postMat = new THREE.ShaderMaterial({
 
     void main() {
       float uwCam = 1.0 - smoothstep(uWaveHeight - 0.12, uWaveHeight + 0.12, uCamPos.y);
+      vec2 vc = vUv * 2.0 - 1.0;
+      float r2 = dot(vc, vc);
 
-      // Direct un-blurred, un-warped scene sampling so 1.4-pixel sand grains (deformable-sand) remain 100% razor-sharp!
+      // Direct un-blurred center sampling (keeps 1.4-pixel sand grains razor-sharp!),
+      // with subtle waterproof wide-angle housing edge-only chromatic dispersion near outer corners!
       vec3 hdr = texture(uSceneTex, vUv).rgb;
+      if (uOceanCinemaActive > 0.5 && r2 > 0.12) {
+        vec2 fringe = vc * (r2 * r2) * uSceneTexel.x * (1.35 + 0.55 * uwCam);
+        hdr.r = mix(hdr.r, texture(uSceneTex, clamp(vUv + fringe, 0.002, 0.998)).r, 0.62);
+        hdr.b = mix(hdr.b, texture(uSceneTex, clamp(vUv - fringe, 0.002, 0.998)).b, 0.66);
+      }
+
       float sceneDepth = texture(uSceneDepth, vUv).r;
       float farWeight = smoothstep(0.988, 0.9995, sceneDepth);
-
-      vec3 rays = uRaysEnabled > 0.5 ? sampleRaysBilateral(vUv) : vec3(0.0);
-      vec3 bloom = uBloomEnabled > 0.5 ? texture(uBloomTex, vUv).rgb : vec3(0.0);
-
-      // Apply volumetric god rays & bloom across open ocean AND dark cave interiors while preserving dynamic range
       float zNdc = sceneDepth * 2.0 - 1.0;
       float linZ = (sceneDepth >= 0.9999) ? 240.0 : (2.0 * 0.25 * 1200.0) / (1200.0 + 0.25 - zNdc * (1200.0 - 0.25));
+
+      // Local micro-contrast sharpening on foreground/midground corals, rocks, wrecks & whales (never blurs or rings sky!)
+      if (uOceanCinemaActive > 0.5 && sceneDepth < 0.999) {
+        vec3 around = 0.25 * (
+          texture(uSceneTex, vUv + vec2(uSceneTexel.x, 0.0)).rgb +
+          texture(uSceneTex, vUv - vec2(uSceneTexel.x, 0.0)).rgb +
+          texture(uSceneTex, vUv + vec2(0.0, uSceneTexel.y)).rgb +
+          texture(uSceneTex, vUv - vec2(0.0, uSceneTexel.y)).rgb
+        );
+        vec3 hi = hdr - around;
+        float sharpW = (1.0 - smoothstep(38.0, 120.0, linZ)) * 0.28;
+        hdr += clamp(hi * sharpW, -hdr * 0.14, hdr * 0.20);
+      }
+
+      // Apply Temporally-Stabilized Contact Horizon AO (GTAO) + Silky God Rays + Dive-Torch Volumetric Cone!
+      vec3 rays = vec3(0.0);
+      if (uOceanCinemaActive > 0.5) {
+        vec4 oceanAtmo = sampleOceanAtmoBilateral(vUv);
+        rays = oceanAtmo.rgb;
+        // Ground every reef rock, coral base, shipwreck plank, fighter wing & cliff with Contact Horizon AO!
+        float aoMask = (1.0 - step(0.999, sceneDepth)) * (1.0 - uPiscineInside);
+        float aoFactor = clamp(oceanAtmo.a, 0.36, 1.0);
+        hdr *= mix(1.0, aoFactor, aoMask);
+      } else {
+        rays = uRaysEnabled > 0.5 ? sampleRaysBilateral(vUv) : vec3(0.0);
+      }
+
+      vec3 bloom = uBloomEnabled > 0.5 ? texture(uBloomTex, vUv).rgb : vec3(0.0);
       float rayRangeWeight = smoothstep(2.5, 13.0, linZ);
       float bhCamPost = blueHoleFactor(uCamPos);
       float rayVis = mix(0.14 + 0.86 * farWeight, rayRangeWeight * 0.85, sat(bhCamPost * 0.95 + smoothstep(10.0, 28.0, linZ) * 0.45));
-      float bloomGain = mix(0.045 + 0.075 * farWeight, 0.145 + 0.085 * farWeight, uPiscineInside);
-      hdr += rays * uwCam * rayVis + bloom * bloomGain;
+      float bloomGain = mix(0.055 + 0.085 * farWeight, 0.145 + 0.085 * farWeight, uPiscineInside);
+      // Underwater Dive-Torch volumetric cone stays visible at all ranges when Key F is active!
+      float rayApply = uDiveTorchOn > 0.5 ? max(rayVis, 0.65) : rayVis;
+      hdr += rays * uwCam * rayApply + bloom * bloomGain;
 
-      // Cleanroom Afterlight Piscine des Ormes Atmosphere:
-      //  - Screen-Space Contact Horizon AO (grounds handrails, duffel bag, crates, rubble & columns!)
-      //  - Shadow-Marched Volumetric Sun Shafts + Mie Phase Scattering
-      //  - Warm Golden Coastal Window Sky Scattering + 10-Blade Sun Starburst + Micro-Contrast Sharpen
-      // Strictly gated by uPiscineInside (0.0 everywhere in Ocean / Island / CyberCreekDive!)
+      // GPU Auto-Exposure Iris Adaptation + 10-Blade Underwater Snell / Tropical Sun Starburst!
+      float autoExpMult = 1.0;
+      if (uOceanCinemaActive > 0.5 && uPiscineInside < 0.3) {
+        vec3 meter = texture(uOceanMeterTex, vec2(0.5)).rgb;
+        float overshoot = clamp((meter.r - meter.b) / max(0.25, meter.r), -0.25, 0.32);
+        autoExpMult = mix(1.0, clamp(meter.r * (1.0 + 0.18 * overshoot), 0.84, 1.32), 0.72);
+        hdr += evalOceanSunStarburst(vUv, meter.g, uwCam) * (1.0 - uPiscineInside);
+      }
+
+      // Cleanroom Afterlight Piscine des Ormes exterior-threshold atmosphere
       if (uPiscineInside > 0.005) {
         vec2 ndc = vUv * 2.0 - 1.0;
         vec3 rd = normalize(
@@ -695,68 +792,49 @@ const postMat = new THREE.ShaderMaterial({
           uCamUp * (ndc.y * uPiscineTanHalfFov)
         );
         float scatter = dot(rd, uPiscineSunW);
-
-        // Warm golden late-afternoon backlit sky glow seen through the 8 arched windows & broken skylights
         if (sceneDepth >= 0.9992) {
           float sunWide = pow(max(0.0, scatter), 2.4);
           float sunTight = pow(max(0.0, scatter), 11.0);
           vec3 goldenSky = vec3(2.35, 1.62, 0.78) * sunWide + vec3(4.2, 2.75, 1.2) * sunTight;
-          // Soft warm backlit wash along horizon line through arches
           float horizWarm = (1.0 - smoothstep(0.0, 0.48, abs(rd.y - 0.12))) * max(0.0, scatter * 0.5 + 0.5);
           hdr += (goldenSky + vec3(0.68, 0.52, 0.30) * horizWarm) * uPiscineInside;
-        } else if (uPiscineAtmoActive > 0.5) {
-          // Subtle unsharp-mask crisp surface detail on weathered tiles, plaster & rubble
-          vec3 around = 0.25 * (
-            texture(uSceneTex, vUv + vec2(uSceneTexel.x, 0.0)).rgb +
-            texture(uSceneTex, vUv - vec2(uSceneTexel.x, 0.0)).rgb +
-            texture(uSceneTex, vUv + vec2(0.0, uSceneTexel.y)).rgb +
-            texture(uSceneTex, vUv - vec2(0.0, uSceneTexel.y)).rgb
-          );
-          vec3 hi = hdr - around;
-          hdr += clamp(hi * 0.32 * uPiscineInside, -hdr * 0.18, hdr * 0.24);
         }
-
         if (uPiscineAtmoActive > 0.5) {
           vec3 atmo = samplePiscineAtmoBilateral(vUv, linZ);
-          // Apply Contact AO to interior surfaces (not sky!)
           float aoWeight = uPiscineInside * (1.0 - step(0.9992, sceneDepth));
           hdr *= mix(1.0, clamp(atmo.g, 0.30, 1.0), aoWeight);
-
-          // Mie forward-scattering golden volumetric sun shafts sliced by real 2048x2048 window shadows
           float phase = 0.26 + 0.68 * pow(max(0.0, scatter), 1.6) + 0.85 * pow(max(0.0, scatter), 6.5);
-          float airOpt = min(linZ, 38.0) * 0.011;
-          vec3 airExt = exp(-vec3(0.0055, 0.0068, 0.0085) * min(linZ, 36.0));
-          hdr = mix(hdr, hdr * airExt + vec3(0.022, 0.026, 0.030) * (1.0 - airExt), uPiscineInside * 0.72);
           hdr += vec3(0.034, 0.020, 0.0085) * phase * atmo.r * uPiscineInside;
           hdr += vec3(0.28, 0.24, 0.17) * atmo.b * uPiscineInside;
         }
-
-        // 10-Blade Optical Sun Starburst peeking past arched window mullion/pilaster!
         hdr += evalPiscineSunStarburst(vUv) * uPiscineInside;
       }
 
-      // Soft photographic lens vignette (slightly deeper dramatic framing inside Afterlight hall)
-      vec2 vc = vUv * 2.0 - 1.0;
-      float vigStrength = mix(0.12, 0.26, uPiscineInside);
-      hdr *= 1.0 - vigStrength * dot(vc, vc);
+      // Soft waterproof housing optical vignette
+      float vigStrength = mix(mix(0.12, 0.17, uOceanCinemaActive), 0.26, uPiscineInside);
+      hdr *= 1.0 - vigStrength * r2;
 
-      // Depth-adaptive exposure + subtle Afterlight cool-shadow / warm-highlight balance
+      // Depth-adaptive + iris-adapted exposure + documentary filmic color balance
       float ek = smoothstep(1.5, 26.0, max(0.0, uWaveHeight - uCamPos.y));
-      float expo = mix(mix(1.04, 1.12, uPiscineInside), 1.12 * (0.86 + 0.14 * ek), uwCam);
-      vec3 expHdr = hdr * expo;
-      if (uPiscineInside > 0.005) {
-        float lum = dot(expHdr, vec3(0.2126, 0.7152, 0.0722));
-        float shadowToe = 1.0 - smoothstep(0.04, 0.42, lum);
-        vec3 grade = mix(vec3(1.02, 1.00, 0.98), vec3(0.86, 0.99, 1.14), shadowToe);
-        expHdr = mix(expHdr, max(vec3(0.0), mix(vec3(lum), expHdr, 1.06) * grade), uPiscineInside * 0.75);
+      float baseExpo = mix(mix(1.04, 1.12, uPiscineInside), 1.10 * (0.88 + 0.12 * ek), uwCam);
+      vec3 expHdr = hdr * baseExpo * autoExpMult;
+
+      if (uOceanCinemaActive > 0.5 && uPiscineInside < 0.5) {
+        // Documentary underwater filmic curve: crisp chiaroscuro toe + vibrant clean coral/aqua highlights
+        float lum = dot(max(expHdr, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+        float shadowToe = 1.0 - smoothstep(0.02, 0.34, lum);
+        vec3 uwBalance = mix(vec3(1.03, 1.01, 0.98), vec3(0.82, 1.00, 1.12), shadowToe * uwCam);
+        vec3 contrasted = max(vec3(0.0), expHdr - vec3(0.008 * uwCam * shadowToe));
+        expHdr = max(vec3(0.0), mix(vec3(lum), contrasted, 1.08) * uwBalance);
       }
 
       vec3 mapped = acesFilmic(expHdr);
 
-      // Output gamma 1/2.2 + 2-tap IGN dithering
+      // Output gamma 1/2.2 + subtle organic sensor micro-grain (in deep shadows) + IGN dithering
       vec3 srgb = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
-      float dither = (ign(gl_FragCoord.xy) - 0.5) * (1.2 / 255.0);
-      fragColor = vec4(clamp(srgb + dither, 0.0, 1.0), 1.0);
+      float dither = (ign(gl_FragCoord.xy + fract(uTime * 17.3) * 13.0) - 0.5);
+      float grainAmp = mix(1.2 / 255.0, 2.6 / 255.0 * (1.0 - 0.65 * dot(srgb, vec3(0.3, 0.6, 0.1))), uOceanCinemaActive);
+      fragColor = vec4(clamp(srgb + dither * grainAmp, 0.0, 1.0), 1.0);
     }
   `,
   glslVersion: THREE.GLSL3,
@@ -1031,6 +1109,9 @@ function applyPerfSettings() {
 
   if (okinawaCreek?.setQuality) okinawaCreek.setQuality(perfState.quality);
   if (piscineDesOrmes?.setQuality) piscineDesOrmes.setQuality(perfState.quality);
+  if (oceanCinema) oceanCinema.setQuality(perfState.quality);
+  if (seabedDetritus) seabedDetritus.setQuality(perfState.quality);
+  if (marineSnow) marineSnow.setQuality(perfState.quality);
   if (cyberCreek) {
     cyberCreek.setQuality(perfState.quality);
     cyberCreek.setScaleOverride(perfState.manualScale > 0 ? perfState.manualScale : null);
@@ -1136,6 +1217,7 @@ async function flyToAquariumModel(id, instant = false) {
     pitch = pose.pitch;
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
     flyBlend = null;
+    if (oceanCinema) oceanCinema.resetHistory();
   } else {
     flyBlend = {
       startPos: camera.position.clone(),
@@ -1344,6 +1426,7 @@ function closeAfterlight({ returnToPromenade = false } = {}) {
     pitch = pose.pitch;
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
     flyBlend = null;
+    if (oceanCinema) oceanCinema.resetHistory();
     activeVp = 12;
     vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 12));
   }
@@ -1402,6 +1485,7 @@ function setViewpoint(index, instant = false) {
     pitch = vp.pitch;
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
     flyBlend = null;
+    if (oceanCinema) oceanCinema.resetHistory();
   } else {
     let dyaw = vp.yaw - yaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
@@ -1813,6 +1897,50 @@ window.addEventListener('blur', () => {
   keys.clear();
 });
 
+const perfCinemaBtn = document.getElementById('perf-cinema-btn');
+const perfTorchBtn = document.getElementById('perf-torch-btn');
+const perfCinemaDescEl = document.getElementById('perf-cinema-desc');
+
+function setCinemaEnabled(on) {
+  cinemaEnabled = !!on;
+  oceanCinema.enabled = cinemaEnabled;
+  sharedUniforms.uOceanGI.value = cinemaEnabled ? 1.0 : 0.0;
+  oceanCinema.resetHistory();
+  perfCinemaBtn?.classList.toggle('active', cinemaEnabled);
+  if (perfCinemaDescEl) {
+    perfCinemaDescEl.textContent = cinemaEnabled ? 'GTAO · 海床GI · 星芒' : '標準模式';
+  }
+}
+
+function setDiveTorch(on) {
+  diveTorchOn = !!on;
+  sharedUniforms.uDiveTorchOn.value = diveTorchOn ? 1.0 : 0.0;
+  if (piscineDesOrmes) piscineDesOrmes.setTorch(diveTorchOn);
+  perfTorchBtn?.classList.toggle('active', diveTorchOn);
+}
+
+perfCinemaBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setCinemaEnabled(!cinemaEnabled);
+});
+perfTorchBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setDiveTorch(!diveTorchOn);
+});
+
+window.__oceanCinema = {
+  setCinema: setCinemaEnabled,
+  setDiveTorch,
+  setOceanGI: (on) => {
+    sharedUniforms.uOceanGI.value = on ? 1.0 : 0.0;
+  },
+  getState: () => ({
+    cinemaEnabled,
+    diveTorchOn,
+    oceanGI: sharedUniforms.uOceanGI.value,
+  }),
+};
+
 window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
     if (e.code === 'Escape') {
@@ -1836,9 +1964,12 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyP') {
     setPerfPanelOpen(!perfPanelOpen);
   }
-  if (e.code === 'KeyF' && piscineDesOrmes) {
-    piscineDesOrmes.setTorch(!piscineDesOrmes.getTorch());
+  if (e.code === 'KeyF') {
+    setDiveTorch(!diveTorchOn);
     syncPiscineBarUI();
+  }
+  if (e.code === 'KeyC') {
+    setCinemaEnabled(!cinemaEnabled);
   }
   if (e.code === 'KeyB' && piscineDesOrmes) {
     piscineDesOrmes.setGIBounce(!piscineDesOrmes.getGIBounce());
@@ -2110,7 +2241,7 @@ function updateCameraAndUniforms(dt, elapsed) {
       else if (Math.hypot(p.x + 60, p.z) < 22) zName = 'Sponge Canyon';
       else if (Math.hypot(p.x - 1, p.z + 14) < 14) zName = 'Cathedral Arch';
       else if (Math.abs(p.x) < 16 && Math.abs(p.z) < 24) zName = 'Coral Canyon';
-      zoneValEl.textContent = zName;
+      zoneValEl.textContent = diveTorchOn && p.y < 0.2 ? `${zName} 🔦` : zName;
     }
     updateAudioBadge();
   }
@@ -2311,6 +2442,7 @@ function animate(now = performance.now()) {
     }
   }
   if (aquariumManager) aquariumManager.update(dt, camera.position);
+  if (marineSnow) marineSnow.update();
   waterHeightfield.update(dt, camera.position, whalePod);
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
   const causticInterval = perfState.quality === 'tv' ? 1 / 15 : perfState.quality === 'low' ? 1 / 30 : 0;
@@ -2389,8 +2521,9 @@ function animate(now = performance.now()) {
   renderPass(refractCopyMat, sceneTarget);
   renderer.render(oceanScene, camera);
 
-  // 4. Half-Res Volumetric God Rays + Cleanroom Piscine Sun Shafts/Contact AO + Bloom (skipped in ultra-light TV tier)
+  // 4. Half-Res Volumetric God Rays + Underwater Cinema Pipeline (GTAO + Temporal Accum + Auto-Exposure) + Bloom
   let piscineAtmoActive = 0.0;
+  let oceanCinemaActive = 0.0;
   if (perfState.quality !== 'tv') {
     raysMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
     renderPass(raysMat, tRaysRaw);
@@ -2399,6 +2532,18 @@ function animate(now = performance.now()) {
     raysBlurMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
     raysBlurMat.uniforms.uTexel.value.set(1.0 / tRaysRaw.width, 1.0 / tRaysRaw.height);
     renderPass(raysBlurMat, tRaysBlur);
+
+    if (oceanCinema && oceanCinema.render(
+      renderPass,
+      camera,
+      sceneTarget.texture,
+      sceneTarget.depthTexture,
+      tRaysBlur.texture,
+      dt,
+      postMat.uniforms.uRaysEnabled.value > 0.5
+    )) {
+      oceanCinemaActive = 1.0;
+    }
 
     if (piscineDesOrmes && tPiscineAtmo && tPiscineAtmoBlur) {
       if (piscineDesOrmes.renderAtmospherePass(renderPass, sceneTarget.depthTexture, camera, tPiscineAtmo, tPiscineAtmoBlur, elapsed)) {
@@ -2432,12 +2577,16 @@ function animate(now = performance.now()) {
     }
   }
 
-  // 6. Final ACES + Gamma + IGN Dithering Composite to Screen
+  // 6. Final Optical Housing Camera + ACES + Gamma + IGN Dithering Composite to Screen
   postMat.uniforms.uSceneTex.value = sceneTarget.texture;
   postMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
   postMat.uniforms.uRaysTex.value = tRaysBlur.texture;
   postMat.uniforms.uBloomTex.value = bloomUp[0].texture;
   postMat.uniforms.uPiscineAtmoTex.value = tPiscineAtmoBlur ? tPiscineAtmoBlur.texture : null;
+  postMat.uniforms.uOceanAtmoTex.value = oceanCinema.atmoTexture;
+  postMat.uniforms.uOceanMeterTex.value = oceanCinema.meterTexture;
+  postMat.uniforms.uOceanCinemaActive.value = oceanCinemaActive;
+  postMat.uniforms.uOceanSunUV.value.copy(oceanCinema.sunScreenUV);
   postMat.uniforms.uRaysTexel.value.set(1.0 / tRaysBlur.width, 1.0 / tRaysBlur.height);
   postMat.uniforms.uSceneTexel.value.set(1.0 / renderW, 1.0 / renderH);
   postMat.uniforms.uPiscineInside.value = piscineDesOrmes ? piscineDesOrmes.getInteriorWeight() : 0.0;
@@ -2516,6 +2665,15 @@ async function boot() {
     const terrainShadowMesh = new THREE.Mesh(terrain.geometry, terrainShadowMat);
     terrainShadowMesh.frustumCulled = false;
     shadowScene.add(terrainShadowMesh);
+
+    // Wave 2: Non-blocking Background Web Worker Seabed Micro-Detritus (~8,600 shells, coral twigs & pebbles)
+    // + 3,000 Volumetric Optical-Bokeh Marine Snow Particles!
+    seabedDetritus = spawnSeabedDetritusAsync(scene, terrain, sharedUniforms, isMobileDevice);
+    seabedDetritus.setQuality(perfState.quality);
+    marineSnow = createMarineSnowSystem(sharedUniforms, isMobileDevice);
+    marineSnow.setQuality(perfState.quality);
+    oceanScene.add(marineSnow.points);
+    oceanCinema.setQuality(perfState.quality);
 
     const { compileOkinawaCreek } = creekMod;
     okinawaCreek = compileOkinawaCreek(sharedUniforms);

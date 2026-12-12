@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MEDIUM_GLSL } from './env/medium.js';
+import { MEDIUM_GLSL, FRAG_TOKSVIG_GLSL } from './env/medium.js';
 import { bindSharedUniforms, rseed, rnd, rr } from './env/terrain.js';
 
 // ============================================================================
@@ -666,6 +666,7 @@ function createSharkMaterial(sharedUniforms, sharkUniforms) {
     precision highp sampler3D;
 
     ${MEDIUM_GLSL}
+    ${FRAG_TOKSVIG_GLSL}
     ${SURFACE_GRADIENT_BUMP_GLSL}
 
     in vec3 vWPos;
@@ -858,8 +859,9 @@ function createSharkMaterial(sharedUniforms, sharkUniforms) {
       vec3 bellyBounce = vec3(0.24, 0.28, 0.26) * max(-N.y, 0.0) * (1.25 - bellyToFlank * 0.58);
       vec3 ambient = amb(vWPos, N) + sideLight(vWPos, N) + bellyBounce;
 
-      // 3. Dual-Lobe GGX: Satin Metallic Dermal Denticles + Mirror-Wet Seawater Clearcoat
-      float alphaSq = pow(roughness, 4.0);
+      // 3. Dual-Lobe GGX with Toksvig Specular AA: Satin Metallic Dermal Denticles + Mirror-Wet Seawater Clearcoat
+      float aaRough = toksvigRoughness(N, roughness);
+      float alphaSq = pow(aaRough, 4.0);
       float denom = ndh * ndh * (alphaSq - 1.0) + 1.0;
       float D_ggx = alphaSq / max(3.14159 * denom * denom, 1e-4);
       float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
@@ -869,9 +871,9 @@ function createSharkMaterial(sharedUniforms, sharkUniforms) {
       float denticleSheen = pow(1.0 - ndv, 3.2) * (0.30 + 0.70 * ndl) * 0.22 * (1.0 - eyeMask) * (1.0 - gillCleft);
 
       // 4. Translucent Thin Fin-Edge Subsurface Scattering (SSS) when Backlit
-      float finThin = clamp(finEdgeW * 0.90 + finDist * 0.35, 0.0, 1.0) * skinOnly;
-      float backLight = pow(clamp(dot(-V, L + N * 0.42), 0.0, 1.0), 2.6);
-      vec3 sssCol = vec3(0.30, 0.54, 0.50) * sunIrr * backLight * finThin * (0.45 + 0.55 * sh) * 0.58;
+      float finThin = clamp(finEdgeW * 0.92 + finDist * 0.38, 0.0, 1.0) * skinOnly;
+      float backLight = pow(clamp(dot(-V, L + N * 0.42), 0.0, 1.0), 2.5);
+      vec3 sssCol = vec3(0.32, 0.58, 0.54) * sunIrr * backLight * finThin * (0.45 + 0.55 * sh) * 0.72;
 
       vec3 lit = skinCol * (direct + ambient)
         + sunIrr * (0.38 + ca * 1.05) * (wetSpec + coatGlint)
@@ -1927,6 +1929,7 @@ function createWhaleMaterial(sharedUniforms, whaleUniforms) {
     uniform float uWhaleAge; // 1.0 = weathered veteran Mother, 0.28 = sleeker younger Calf
 
     ${MEDIUM_GLSL}
+    ${FRAG_TOKSVIG_GLSL}
     ${SURFACE_GRADIENT_BUMP_GLSL}
 
     in vec3 vWPos;
@@ -2138,10 +2141,11 @@ function createWhaleMaterial(sharedUniforms, whaleUniforms) {
       vec3 bellyBounce = vec3(0.14, 0.21, 0.23) * max(-N.y, 0.0);
       vec3 ambientUW = amb(vWPos, N) + sideLight(vWPos, N) + bellyBounce;
 
-      // Dual-lobe wet cetacean specular: oily dermal satin + tight mirror seawater clearcoat
+      // Dual-lobe wet cetacean specular with Toksvig AA: oily dermal satin + tight mirror seawater clearcoat
       vec3 H_uw = normalize(V + uSunDir);
       float ndh_uw = max(dot(N, H_uw), 0.0);
-      float alphaSq = pow(roughness, 4.0);
+      float aaRoughUW = toksvigRoughness(N, roughness);
+      float alphaSq = pow(aaRoughUW, 4.0);
       float denom = ndh_uw * ndh_uw * (alphaSq - 1.0) + 1.0;
       float D_ggx = alphaSq / max(3.14159 * denom * denom, 1e-4);
       float fresnelUW = 0.028 + 0.972 * pow(1.0 - max(dot(H_uw, V), 0.0), 5.0);
@@ -2150,11 +2154,11 @@ function createWhaleMaterial(sharedUniforms, whaleUniforms) {
       float specUW = (D_ggx * fresnelUW * specStr + coatGlint + rimSheen) * sh;
 
       // Cetacean Dermal & Thin Fluke-Edge Subsurface Scattering (SSS)
-      float backLight = pow(clamp(dot(-V, uSunDir + N * 0.40), 0.0, 1.0), 2.6);
+      float backLight = pow(clamp(dot(-V, uSunDir + N * 0.40), 0.0, 1.0), 2.5);
       float terminatorSSS = smoothstep(-0.22, 0.14, dot(N, uSunDir)) * (1.0 - smoothstep(0.14, 0.50, dot(N, uSunDir)));
       vec3 sssUW = sunIrr * (
-        vec3(0.22, 0.44, 0.48) * backLight * (0.18 + 0.72 * finEdgeW) * 0.46 +
-        vec3(0.22, 0.10, 0.09) * terminatorSSS * 0.18
+        vec3(0.24, 0.48, 0.52) * backLight * (0.20 + 0.78 * finEdgeW) * 0.58 +
+        vec3(0.24, 0.11, 0.10) * terminatorSSS * 0.22
       ) * (0.35 + 0.65 * sh) * hideOnly;
 
       vec3 uwRawLit = skinCol * (directUW + ambientUW) + sunIrr * (0.28 + ca * 0.78) * specUW + sssUW;
@@ -4545,6 +4549,7 @@ export function compileMarineLife(terrain, sharedUniforms, anemoneAnchors = []) 
     precision highp float;
     precision highp sampler3D;
     ${MEDIUM_GLSL}
+    ${FRAG_TOKSVIG_GLSL}
     ${SURFACE_GRADIENT_BUMP_GLSL}
     in vec3 vWPos;
     in vec3 vWNorm;
