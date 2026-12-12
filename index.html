@@ -113,7 +113,7 @@
         </aside>
         <div class="instructions" id="hud-help">
           <h1>ABYSSAL REEF · WHALES & SHARK</h1>
-          <p class="kbd-hint">Click scene to lock pointer (or drag to look) · M Mute · F Flashlight · P Quality · H Hide HUD</p>
+          <p class="kbd-hint">Click scene to lock pointer (or drag to look) · M Mute · B GI Bounce · F Flashlight · P Quality · H Hide HUD</p>
           <p class="kbd-hint">W A S D Swim · Space / E Ascend · Shift / Q Dive · 1–9 Vistas</p>
           <p class="touch-hint">左下搖桿游動 · 滑動畫面轉視角（或按住畫面單指前進）</p>
           <p class="touch-hint">右側 ▲上浮 / ▼下潛 / ⚡加速 · 輕點水面波紋 / 海床雕沙</p>
@@ -128,6 +128,13 @@
             <button id="btn-up" class="mobile-btn" type="button" aria-label="Ascend">▲<span>上浮</span></button>
             <button id="btn-down" class="mobile-btn" type="button" aria-label="Dive">▼<span>下潛</span></button>
           </div>
+        </div>
+        <div id="piscine-bar" class="ccd-bar piscine-bar" aria-hidden="true">
+          <span class="ccd-tag">🏛️ Afterlight GI</span>
+          <button id="piscine-gi-btn" class="ccd-btn ccd-accent" type="button" title="切換 3D 多重彈射全域光照 (Key B)">☀️ GI 彈射 [B]</button>
+          <button id="piscine-shafts-btn" class="ccd-btn ccd-accent" type="button" title="切換陰影追蹤體積光束與接觸 AO">🌫️ 體積光束</button>
+          <button id="piscine-refl-btn" class="ccd-btn ccd-accent" type="button" title="切換積水即時平面鏡面反射">🪞 鏡面反射</button>
+          <button id="piscine-torch-btn" class="ccd-btn" type="button" title="切換手電筒與即時動態彈射 GI (Key F)">🔦 手電筒 [F]</button>
         </div>
         <div id="ccd-bar" class="ccd-bar" aria-hidden="true">
           <span class="ccd-tag">💧 溪流</span>

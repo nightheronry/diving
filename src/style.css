@@ -846,6 +846,21 @@ body.has-touch .mobile-controls {
   padding-right: 4px;
 }
 
+.piscine-bar {
+  background: rgba(24, 18, 12, 0.76);
+  border-color: rgba(244, 188, 102, 0.42);
+}
+
+.piscine-bar .ccd-tag {
+  color: #f6c978;
+}
+
+.piscine-bar .ccd-btn.ccd-accent {
+  background: rgba(235, 162, 66, 0.28);
+  border-color: rgba(246, 198, 114, 0.58);
+  color: #fff2d6;
+}
+
 .ccd-btn {
   flex-shrink: 0;
   background: rgba(5, 36, 46, 0.75);

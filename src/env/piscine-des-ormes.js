@@ -1,73 +1,44 @@
 import * as THREE from 'three';
 import { MEDIUM_GLSL } from './medium.js';
+import {
+  PISCINE_TRANSFORM,
+  PISCINE_SUN_LOCAL,
+  PISCINE_SUN_WORLD,
+  POOL_BOUNDS,
+  WINDOW_Z_CENTERS,
+  SKYLIGHT_Z_RANGES,
+  worldToPiscineLocal,
+  piscineLocalToWorld,
+  getPoolFloorY,
+  getVaultCeilingY,
+  bakeCleanroomGIVolumes,
+  traceTorchBounceHit,
+  createPiscineShadowSystem,
+  createPiscineMirrorSystem,
+  createPiscineAtmospherePass,
+  createPiscineAtmoBlurPass,
+  PISCINE_GI_GLSL,
+} from './piscine-gi.js';
+
+export { PISCINE_TRANSFORM, worldToPiscineLocal, piscineLocalToWorld, PISCINE_SUN_WORLD };
 
 // ============================================================================
 // Afterlight · Piscine des Ormes — Coastal Historic Arched Bathhouse Pavilion
+// Cleanroom Global Illumination, Dedicated Shadow Map & Planar Mirror Edition
 // ============================================================================
 // Perched on the sunlit Eastern Beach Headland of our volcanic tropical island
 // (world center x = +56, y = +2.55, z = -130, rotY = +1.45 rad) so its 8 tall
 // arched sunburst windows open directly onto the turquoise coral bay & ocean
-// while the two-story arched colonnade nestles into the mossy volcanic cliffs.
-//
-// Features:
-//  - High-res procedural canvas PBR textures (aged jade/cream ceramic pool tiles,
-//    racing lanes, puddle gloss mask, damp French limestone plaster, Art-Deco
-//    Twin-Dolphin Rising-Sun Mosaic Mural, enamel signs & graffiti).
-//  - Analytic real-time GLSL3 window-mullion & skylight sunlight projection
-//    casting razor-sharp sunburst arch shadows across the entire interior, plus
-//    wet puddle Fresnel mirror reflections & interactive flashlight cone (Key F).
-//  - Full architectural kit: coastal seawall & ocean steps, recessed sloped
-//    tiled pool basin, shallow entry stairs & rusted handrails, 4 ladders,
-//    two-tier Art-Deco concrete diving tower + 4 starting blocks, 8 arched
-//    sunburst windows, barrel vault with 9 riveted steel trusses & broken
-//    skylights, two-story colonnade & mezzanine stairs, lifeguard chair,
-//    tattered vintage bunting pennants, water-polo goal, debris, climbing vines,
-//    volumetric golden sunbeams & 1,800 GPU floating dust motes.
+// while its two-story arched colonnade nestles into the mossy volcanic cliffs.
 
-export const PISCINE_TRANSFORM = {
-  x: 56.0,
-  y: 2.55,
-  z: -130.0,
-  rotY: 1.45,
-};
-
-const COS_R = Math.cos(PISCINE_TRANSFORM.rotY);
-const SIN_R = Math.sin(PISCINE_TRANSFORM.rotY);
-
-/**
- * Transform world (x, z) -> bathhouse local (lx, lz).
- * Local axes:
- *   -lx = South (8 Arched Sunburst Windows facing the sunlit turquoise ocean bay!)
- *   +lx = North (Two-Story Arched Colonnade & Mezzanine nested against the cliff)
- *   -lz = West  (Deep End: Art-Deco Diving Tower + Twin-Dolphin Mosaic Mural)
- *   +lz = East  (Shallow End: Tiled Entry Stairs, Handrails, Hero Entrance)
- */
-export function worldToPiscineLocal(wx, wz) {
-  const dx = wx - PISCINE_TRANSFORM.x;
-  const dz = wz - PISCINE_TRANSFORM.z;
-  return {
-    lx: dx * COS_R - dz * SIN_R,
-    lz: dx * SIN_R + dz * COS_R,
-  };
-}
-
-export function piscineLocalToWorld(lx, ly, lz) {
-  return new THREE.Vector3(
-    PISCINE_TRANSFORM.x + lx * COS_R + lz * SIN_R,
-    PISCINE_TRANSFORM.y + ly,
-    PISCINE_TRANSFORM.z - lx * SIN_R + lz * COS_R
-  );
-}
-
-/**
- * Hero entrance viewpoint matching the iconic Afterlight · Piscine des Ormes framing
- * (shallow tiled steps & rusted rails in foreground, 8 blazing arched sunburst windows
- * + lifeguard chair on the left, tiled pool with mirror puddles in center, Art-Deco
- * diving tower + dolphin mosaic mural at far end, shadowed colonnade on the right).
- */
 export function getPiscineHeroViewpoint() {
-  const camW = piscineLocalToWorld(2.2, 2.35, 13.6);
-  const lookW = piscineLocalToWorld(-2.4, 1.55, -12.5);
+  // Iconic Afterlight entrance framing: foreground sunlit deck, vintage red duffel bag,
+  // colorful float rope, drain grate & curved rusted handrails at bottom; all 8 semicircular
+  // sunburst arches + lifeguard chair + golden 10-blade starburst on left; deep recessed
+  // tiled pool with dark glassy mirror puddles, diving tower & dolphin mural center;
+  // two-story sunlit colonnade right!
+  const camW = piscineLocalToWorld(1.72, 2.24, 14.65);
+  const lookW = piscineLocalToWorld(-3.55, 0.92, -11.4);
   const dx = lookW.x - camW.x;
   const dy = lookW.y - camW.y;
   const dz = lookW.z - camW.z;
@@ -95,7 +66,7 @@ function createRng(seed = 19340714) {
 }
 
 // ============================================================================
-// 1. Procedural High-Resolution Canvas PBR Textures
+// 1. Procedural High-Resolution Canvas & Data PBR Textures
 // ============================================================================
 function makeCanvasTex(w, h, drawFn, repeat = true) {
   const c = document.createElement('canvas');
@@ -114,10 +85,91 @@ function makeCanvasTex(w, h, drawFn, repeat = true) {
   return tex;
 }
 
+/**
+ * Seamless 256×256 4-channel tileable multi-octave noise texture (R,G,B,A)
+ * Drives world-space dampness, peeling plaster, puddle edges, rust mottling,
+ * surface micro-bump, and tile scuff variation without any tiling seams.
+ */
+function createSeamlessNoiseTexture() {
+  const N = 256;
+  const data = new Uint8Array(N * N * 4);
+  const makeGrid = (size, seed) => {
+    const rng = createRng(seed);
+    const g = new Float32Array(size * size);
+    for (let i = 0; i < g.length; i++) g[i] = rng();
+    return g;
+  };
+  const samplePeriodic = (g, size, u, v) => {
+    const x = ((u % 1) + 1) % 1 * size;
+    const y = ((v % 1) + 1) % 1 * size;
+    const x0 = Math.floor(x) % size;
+    const y0 = Math.floor(y) % size;
+    const x1 = (x0 + 1) % size;
+    const y1 = (y0 + 1) % size;
+    const fx = x - Math.floor(x);
+    const fy = y - Math.floor(y);
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const a = g[x0 + y0 * size];
+    const b = g[x1 + y0 * size];
+    const c = g[x0 + y1 * size];
+    const d = g[x1 + y1 * size];
+    return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+  };
+
+  const g4 = makeGrid(4, 101);
+  const g8 = makeGrid(8, 202);
+  const g16 = makeGrid(16, 303);
+  const g32 = makeGrid(32, 404);
+  const g64 = makeGrid(64, 505);
+  const g128 = makeGrid(128, 606);
+
+  for (let y = 0; y < N; y++) {
+    const v = y / N;
+    for (let x = 0; x < N; x++) {
+      const u = x / N;
+      // R: coarse organic blotch (puddles & damp zones)
+      const r =
+        samplePeriodic(g4, 4, u, v) * 0.55 +
+        samplePeriodic(g8, 8, u, v) * 0.30 +
+        samplePeriodic(g16, 16, u, v) * 0.15;
+      // G: mid-scale mottling (plaster weathering & moss)
+      const g =
+        samplePeriodic(g8, 8, u + 0.37, v + 0.19) * 0.45 +
+        samplePeriodic(g16, 16, u, v) * 0.35 +
+        samplePeriodic(g32, 32, u, v) * 0.20;
+      // B: medium-fine flaking & stains
+      const b =
+        samplePeriodic(g16, 16, u + 0.61, v + 0.43) * 0.40 +
+        samplePeriodic(g32, 32, u, v) * 0.38 +
+        samplePeriodic(g64, 64, u, v) * 0.22;
+      // A: crisp high-frequency grit & grain
+      const a =
+        samplePeriodic(g32, 32, u + 0.23, v + 0.77) * 0.35 +
+        samplePeriodic(g64, 64, u, v) * 0.35 +
+        samplePeriodic(g128, 128, u, v) * 0.30;
+
+      const idx = (x + y * N) * 4;
+      data[idx + 0] = Math.min(255, Math.max(0, (r * 255) | 0));
+      data[idx + 1] = Math.min(255, Math.max(0, (g * 255) | 0));
+      data[idx + 2] = Math.min(255, Math.max(0, (b * 255) | 0));
+      data[idx + 3] = Math.min(255, Math.max(0, (a * 255) | 0));
+    }
+  }
+  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createPoolWallTileTexture() {
   return makeCanvasTex(1024, 1024, (ctx, w, h) => {
     const rng = createRng(7011);
-    ctx.fillStyle = '#2c3330';
+    ctx.fillStyle = '#202623';
     ctx.fillRect(0, 0, w, h);
 
     const cols = 16;
@@ -127,99 +179,122 @@ function createPoolWallTileTexture() {
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        // Classic French municipal seafoam-jade / aged celadon tiles with subtle upper cream band
-        const isTrim = r === 0 || r === 1;
-        const missing = rng() < 0.045;
+        const isCreamBand = r === 0 || r === 1;
+        const isAccentRow = r === 2;
+        const missing = rng() < 0.055;
         if (missing) {
-          ctx.fillStyle = `rgb(${52 + (rng() * 18) | 0}, ${48 + (rng() * 16) | 0}, ${42 + (rng() * 14) | 0})`;
-        } else if (isTrim) {
-          const v = 185 + (rng() * 28) | 0;
-          ctx.fillStyle = `rgb(${v}, ${v - 4}, ${v - 14})`;
+          const m = 42 + ((rng() * 18) | 0);
+          ctx.fillStyle = `rgb(${m + 6},${m + 2},${m - 4})`;
+        } else if (isCreamBand) {
+          const v = 192 + ((rng() * 28) | 0);
+          ctx.fillStyle = `rgb(${v},${v - 5},${v - 16})`;
+        } else if (isAccentRow) {
+          const v = 58 + ((rng() * 24) | 0);
+          ctx.fillStyle = `rgb(${v - 10},${v + 42},${v + 36})`;
         } else {
-          const rv = 112 + (rng() * 38) | 0;
-          const gv = 152 + (rng() * 38) | 0;
-          const bv = 142 + (rng() * 34) | 0;
-          ctx.fillStyle = `rgb(${rv}, ${gv}, ${bv})`;
+          // Authentic French municipal glazed celadon/seafoam-jade tiles with slight ivory wear
+          const pale = rng() < 0.25 ? 28 : 0;
+          const rv = 104 + pale + ((rng() * 36) | 0);
+          const gv = 148 + pale + ((rng() * 34) | 0);
+          const bv = 138 + pale + ((rng() * 30) | 0);
+          ctx.fillStyle = `rgb(${rv},${gv},${bv})`;
         }
-        ctx.fillRect(c * cw + 2.2, r * ch + 2.2, cw - 4.4, ch - 4.4);
+        ctx.fillRect(c * cw + 2.4, r * ch + 2.4, cw - 4.8, ch - 4.8);
 
-        // Subtle glaze highlight on intact tiles
         if (!missing) {
-          ctx.fillStyle = `rgba(255,255,245,${0.05 + rng() * 0.07})`;
+          // Fired glaze bevel highlight along top edge & subtle darkening along bottom
+          ctx.fillStyle = `rgba(255,252,240,${0.08 + rng() * 0.08})`;
           ctx.fillRect(c * cw + 3, r * ch + 3, cw - 6, 4);
+          ctx.fillStyle = `rgba(18,28,24,${0.12 + rng() * 0.08})`;
+          ctx.fillRect(c * cw + 3, (r + 1) * ch - 6, cw - 6, 3.5);
         }
       }
     }
 
-    // Horizontal mineral waterline band & rust drips from coping/ladders
-    const wlGrad = ctx.createLinearGradient(0, h * 0.14, 0, h * 0.42);
-    wlGrad.addColorStop(0, 'rgba(62, 76, 52, 0.42)');
-    wlGrad.addColorStop(0.45, 'rgba(116, 72, 34, 0.30)');
-    wlGrad.addColorStop(1, 'rgba(30, 42, 34, 0.0)');
-    ctx.fillStyle = wlGrad;
-    ctx.fillRect(0, h * 0.12, w, h * 0.35);
+    // Horizontal mineral lime-scale & waterline band
+    const wl = ctx.createLinearGradient(0, h * 0.14, 0, h * 0.48);
+    wl.addColorStop(0, 'rgba(68,84,56,0.45)');
+    wl.addColorStop(0.45, 'rgba(136,78,34,0.38)');
+    wl.addColorStop(1, 'rgba(28,38,32,0.0)');
+    ctx.fillStyle = wl;
+    ctx.fillRect(0, h * 0.14, w, h * 0.36);
 
-    // Rust & damp vertical drip streaks
-    for (let i = 0; i < 65; i++) {
+    // Rich vertical rust & damp moss drip streaks
+    for (let i = 0; i < 85; i++) {
       const x = rng() * w;
-      const y0 = rng() * h * 0.45;
-      const len = 120 + rng() * 480;
-      const rw = 4 + rng() * 16;
+      const y0 = rng() * h * 0.4;
+      const len = 140 + rng() * 560;
+      const rw = 3 + rng() * 18;
       const g = ctx.createLinearGradient(x, y0, x, y0 + len);
-      const rusty = rng() < 0.55;
-      g.addColorStop(0, rusty ? 'rgba(128, 66, 26, 0.42)' : 'rgba(32, 52, 34, 0.40)');
-      g.addColorStop(1, 'rgba(40, 34, 24, 0.0)');
+      const rusty = rng() < 0.6;
+      g.addColorStop(0, rusty ? 'rgba(138,68,24,0.48)' : 'rgba(26,48,30,0.44)');
+      g.addColorStop(1, 'rgba(35,30,22,0.0)');
       ctx.fillStyle = g;
       ctx.fillRect(x, y0, rw, len);
     }
 
-    // Damp algae/moss bottom grime
-    const botGrad = ctx.createLinearGradient(0, h * 0.68, 0, h);
-    botGrad.addColorStop(0, 'rgba(26, 44, 24, 0.0)');
-    botGrad.addColorStop(1, 'rgba(18, 36, 18, 0.65)');
-    ctx.fillStyle = botGrad;
-    ctx.fillRect(0, h * 0.68, w, h * 0.32);
+    // Deep damp bottom moss/silt stain
+    const bot = ctx.createLinearGradient(0, h * 0.65, 0, h);
+    bot.addColorStop(0, 'rgba(20,34,20,0.0)');
+    bot.addColorStop(1, 'rgba(16,28,18,0.72)');
+    ctx.fillStyle = bot;
+    ctx.fillRect(0, h * 0.65, w, h * 0.35);
   }, true);
 }
 
 function createPoolFloorTileTexture() {
   return makeCanvasTex(1024, 1024, (ctx, w, h) => {
     const rng = createRng(8022);
-    ctx.fillStyle = '#333633';
+    ctx.fillStyle = '#252725';
     ctx.fillRect(0, 0, w, h);
 
-    const cols = 20;
-    const rows = 20;
+    const cols = 16;
+    const rows = 16;
     const cw = w / cols;
     const ch = h / rows;
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        // Aged cream-white & pale grey floor mosaic tiles with subtle soot/grime
-        const missing = rng() < 0.035;
+        const missing = rng() < 0.045;
         if (missing) {
-          ctx.fillStyle = `rgb(${56 + (rng() * 18) | 0}, ${52 + (rng() * 16) | 0}, ${46 + (rng() * 14) | 0})`;
+          const m = 48 + ((rng() * 18) | 0);
+          ctx.fillStyle = `rgb(${m + 8},${m + 4},${m - 4})`;
         } else {
-          const base = 178 + (rng() * 38) | 0;
-          ctx.fillStyle = `rgb(${base}, ${base - 3}, ${base - 11})`;
+          const base = 174 + ((rng() * 44) | 0);
+          const warm = ((rng() * 14) | 0) - 4;
+          ctx.fillStyle = `rgb(${base + warm},${base - 2},${base - 14})`;
         }
-        ctx.fillRect(c * cw + 1.8, r * ch + 1.8, cw - 3.6, ch - 3.6);
+        ctx.fillRect(c * cw + 2.2, r * ch + 2.2, cw - 4.4, ch - 4.4);
+        if (!missing && rng() < 0.14) {
+          // Hairline crack across tile
+          ctx.strokeStyle = 'rgba(36,34,30,0.42)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(c * cw + 4, r * ch + rng() * ch);
+          ctx.lineTo((c + 1) * cw - 4, r * ch + rng() * ch);
+          ctx.stroke();
+        }
       }
     }
 
-    // Scattered organic silt, grime, and damp moss patches
-    for (let i = 0; i < 95; i++) {
+    // Wraparound silt, dark soot & ochre sediment patches (seamless!)
+    for (let i = 0; i < 85; i++) {
       const cx = rng() * w;
       const cy = rng() * h;
-      const rad = 22 + rng() * 90;
-      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
-      const dark = rng() < 0.6;
-      g.addColorStop(0, dark ? 'rgba(34, 38, 32, 0.44)' : 'rgba(98, 76, 48, 0.28)');
-      g.addColorStop(1, 'rgba(34, 38, 32, 0.0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-      ctx.fill();
+      const rad = 24 + rng() * 96;
+      const dark = rng() < 0.62;
+      for (const ox of [-w, 0, w]) {
+        for (const oy of [-h, 0, h]) {
+          if (cx + ox + rad < 0 || cx + ox - rad > w || cy + oy + rad < 0 || cy + oy - rad > h) continue;
+          const g = ctx.createRadialGradient(cx + ox, cy + oy, 3, cx + ox, cy + oy, rad);
+          g.addColorStop(0, dark ? 'rgba(26,30,26,0.46)' : 'rgba(116,86,52,0.32)');
+          g.addColorStop(1, 'rgba(26,30,26,0.0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
     }
   }, true);
 }
@@ -227,11 +302,11 @@ function createPoolFloorTileTexture() {
 function createPlasterWallTexture() {
   return makeCanvasTex(1024, 1024, (ctx, w, h) => {
     const rng = createRng(9033);
-    // Seamless wraparound aged Mediterranean/French limestone plaster base
-    ctx.fillStyle = '#8b8374';
+    // Warm aged Mediterranean French limestone plaster base (seamless, zero polka dots!)
+    ctx.fillStyle = '#9b917f';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle seamless ashlar stone courses (16 rows × 8 columns)
+    // Classic horizontal ashlar limestone block courses (16 rows × 8 columns, seamless)
     const rows = 16;
     const cols = 8;
     const rh = h / rows;
@@ -239,51 +314,62 @@ function createPlasterWallTexture() {
     for (let r = 0; r < rows; r++) {
       const shift = (r % 2) * (cw * 0.5);
       for (let c = -1; c <= cols; c++) {
-        const lum = 128 + (rng() * 24) | 0;
-        ctx.fillStyle = `rgba(${lum + 8}, ${lum + 2}, ${lum - 8}, 0.34)`;
+        const lum = 138 + ((rng() * 24) | 0);
+        const warm = ((rng() * 10) | 0) - 3;
+        ctx.fillStyle = `rgba(${lum + 10 + warm},${lum + 3},${lum - 11},0.36)`;
         ctx.fillRect(c * cw + shift + 2, r * rh + 2, cw - 4, rh - 4);
       }
-      ctx.fillStyle = 'rgba(42, 38, 32, 0.24)';
-      ctx.fillRect(0, r * rh, w, 2);
+      ctx.fillStyle = 'rgba(48,43,36,0.22)';
+      ctx.fillRect(0, r * rh, w, 2.2);
     }
 
-    // Wraparound blotchy damp lime-wash patina (draws at ±w, ±h so ZERO tiling seams ever!)
-    for (let i = 0; i < 160; i++) {
-      const x = rng() * w;
-      const y = rng() * h;
-      const rad = 36 + rng() * 115;
+    // Broad wraparound lime-wash patina, soft coastal salt-air mottling & damp stains
+    for (let i = 0; i < 95; i++) {
+      const cx = rng() * w;
+      const cy = rng() * h;
+      const rad = 45 + rng() * 145;
       const pick = rng();
-      const c0 =
-        pick < 0.36 ? 'rgba(56, 52, 44, 0.22)' :
-        pick < 0.68 ? 'rgba(154, 144, 124, 0.20)' :
-        pick < 0.86 ? 'rgba(64, 78, 48, 0.20)' :
-                      'rgba(124, 78, 44, 0.16)';
+      const col =
+        pick < 0.42
+          ? 'rgba(42,38,32,0.22)'
+          : pick < 0.72
+          ? 'rgba(166,154,132,0.24)'
+          : 'rgba(84,90,68,0.18)';
       for (const ox of [-w, 0, w]) {
-        if (x + ox + rad < 0 || x + ox - rad > w) continue;
         for (const oy of [-h, 0, h]) {
-          if (y + oy + rad < 0 || y + oy - rad > h) continue;
-          const g = ctx.createRadialGradient(x + ox, y + oy, 4, x + ox, y + oy, rad);
-          g.addColorStop(0, c0);
+          if (cx + ox + rad < 0 || cx + ox - rad > w || cy + oy + rad < 0 || cy + oy - rad > h) continue;
+          const g = ctx.createRadialGradient(cx + ox, cy + oy, 6, cx + ox, cy + oy, rad);
+          g.addColorStop(0, col);
           g.addColorStop(1, 'rgba(0,0,0,0)');
           ctx.fillStyle = g;
           ctx.beginPath();
-          ctx.arc(x + ox, y + oy, rad, 0, Math.PI * 2);
+          ctx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     }
 
-    // Fine hairline plaster cracks & subtle rain streaks
-    ctx.strokeStyle = 'rgba(38, 35, 30, 0.22)';
+    // Subtle vertical rain/moisture drip streaks & fine weathered plaster cracks
+    for (let i = 0; i < 65; i++) {
+      const x = rng() * w;
+      const y0 = rng() * h * 0.55;
+      const len = 120 + rng() * 380;
+      const g = ctx.createLinearGradient(x, y0, x, y0 + len);
+      g.addColorStop(0, 'rgba(44,40,34,0.26)');
+      g.addColorStop(1, 'rgba(44,40,34,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y0, 3 + rng() * 11, len);
+    }
+    ctx.strokeStyle = 'rgba(42,38,32,0.24)';
     ctx.lineWidth = 1.4;
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 28; i++) {
       let x = rng() * w;
       let y = rng() * h;
       ctx.beginPath();
       ctx.moveTo(x, y);
-      for (let s = 0; s < 6; s++) {
-        x += (rng() - 0.5) * 28;
-        y += 10 + rng() * 22;
+      for (let s = 0; s < 5; s++) {
+        x += (rng() - 0.5) * 42;
+        y += 12 + rng() * 28;
         ctx.lineTo(x, y);
       }
       ctx.stroke();
@@ -291,185 +377,219 @@ function createPlasterWallTexture() {
   }, true);
 }
 
-function createStoneDeckTexture() {
+function createDeckConcreteTexture() {
   return makeCanvasTex(1024, 1024, (ctx, w, h) => {
-    const rng = createRng(4044);
-    ctx.fillStyle = '#756c5d';
+    const rng = createRng(6619);
+    ctx.fillStyle = '#928876';
     ctx.fillRect(0, 0, w, h);
 
-    // Flagstone slab joints
-    const cols = 8;
-    const rows = 8;
-    const cw = w / cols;
-    const ch = h / rows;
-    for (let r = 0; r < rows; r++) {
-      const shift = (r % 2) * (cw * 0.5);
-      for (let c = -1; c <= cols; c++) {
-        const lum = 128 + (rng() * 34) | 0;
-        ctx.fillStyle = `rgb(${lum + 10}, ${lum + 3}, ${lum - 10})`;
-        ctx.fillRect(c * cw + shift + 2.5, r * ch + 2.5, cw - 5, ch - 5);
+    // Large weathered stone/concrete promenade slabs with mortar expansion seams
+    const n = 4;
+    const sz = w / n;
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const v = 134 + ((rng() * 24) | 0);
+        ctx.fillStyle = `rgb(${v + 8},${v + 1},${v - 11})`;
+        ctx.fillRect(c * sz + 4, r * sz + 4, sz - 8, sz - 8);
       }
     }
+    ctx.strokeStyle = 'rgba(38,35,30,0.58)';
+    ctx.lineWidth = 4;
+    for (let k = 0; k <= n; k++) {
+      ctx.beginPath();
+      ctx.moveTo(k * sz, 0);
+      ctx.lineTo(k * sz, h);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, k * sz);
+      ctx.lineTo(w, k * sz);
+      ctx.stroke();
+    }
 
-    // Sun-baked sand grit & leaf/debris dust speckles
-    for (let i = 0; i < 320; i++) {
+    // Seamless dust, sandy grit, dark oil/damp patches & fine aggregate speckles
+    for (let i = 0; i < 120; i++) {
+      const cx = rng() * w;
+      const cy = rng() * h;
+      const rad = 24 + rng() * 110;
+      const dark = rng() < 0.52;
+      for (const ox of [-w, 0, w]) {
+        for (const oy of [-h, 0, h]) {
+          if (cx + ox + rad < 0 || cx + ox - rad > w || cy + oy + rad < 0 || cy + oy - rad > h) continue;
+          const g = ctx.createRadialGradient(cx + ox, cy + oy, 2, cx + ox, cy + oy, rad);
+          g.addColorStop(0, dark ? 'rgba(36,34,28,0.36)' : 'rgba(172,150,114,0.28)');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    for (let i = 0; i < 4200; i++) {
       const x = rng() * w;
       const y = rng() * h;
-      const rad = 14 + rng() * 64;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, rad);
-      g.addColorStop(0, rng() < 0.55 ? 'rgba(54, 48, 38, 0.28)' : 'rgba(176, 158, 124, 0.22)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
+      const l = rng() < 0.5 ? 40 : 195;
+      ctx.fillStyle = `rgba(${l},${l - 4},${l - 12},0.22)`;
+      ctx.fillRect(x, y, 2.2, 2.2);
+    }
+  }, true);
+}
+
+function createRustMetalTexture() {
+  return makeCanvasTex(512, 512, (ctx, w, h) => {
+    const rng = createRng(4411);
+    // Aged industrial painted iron base peeling into rich burnt-orange rust
+    ctx.fillStyle = '#5c412c';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 180; i++) {
+      const x = rng() * w;
+      const y = rng() * h;
+      const r = 10 + rng() * 48;
+      const pick = rng();
+      ctx.fillStyle =
+        pick < 0.42
+          ? `rgba(${132 + ((rng() * 44) | 0)}, ${64 + ((rng() * 26) | 0)}, ${24 + ((rng() * 16) | 0)}, 0.55)`
+          : pick < 0.72
+          ? `rgba(${46 + ((rng() * 20) | 0)}, ${36 + ((rng() * 16) | 0)}, ${28 + ((rng() * 14) | 0)}, 0.58)`
+          : `rgba(${138 + ((rng() * 34) | 0)}, ${150 + ((rng() * 24) | 0)}, ${132 + ((rng() * 22) | 0)}, 0.42)`;
       ctx.beginPath();
-      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
     }
   }, true);
 }
 
-/**
- * Iconic Afterlight · Piscine des Ormes Art-Deco Twin-Dolphin Rising-Sun Mosaic Mural!
- */
+function createWoodTexture() {
+  return makeCanvasTex(512, 512, (ctx, w, h) => {
+    const rng = createRng(3319);
+    ctx.fillStyle = '#6c5840';
+    ctx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 3) {
+      const n = Math.sin(y * 0.08 + rng() * 0.5) * 16;
+      const r = Math.max(25, Math.min(180, (108 + n + (rng() - 0.5) * 18) | 0));
+      const g = Math.max(20, Math.min(155, (86 + n * 0.8 + (rng() - 0.5) * 14) | 0));
+      const b = Math.max(14, Math.min(120, (60 + n * 0.6 + (rng() - 0.5) * 12) | 0));
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(0, y, w, 3.2);
+    }
+    // Plank gaps
+    ctx.fillStyle = 'rgba(20,16,12,0.58)';
+    for (let p = 1; p < 6; p++) {
+      ctx.fillRect(0, (p * h) / 6, w, 3);
+    }
+  }, true);
+}
+
 function createDolphinMuralTexture() {
   return makeCanvasTex(1024, 512, (ctx, w, h) => {
-    const rng = createRng(1928);
-    // Warm aged terracotta-ochre & faded cream background
+    const rng = createRng(1934);
+    // Warm faded Mediterranean ochre & cream mosaic sky
     const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, '#9a8468');
-    bg.addColorStop(0.55, '#b28f66');
-    bg.addColorStop(1, '#58696c');
+    bg.addColorStop(0, '#968872');
+    bg.addColorStop(0.56, '#a99574');
+    bg.addColorStop(1, '#586a6b');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // Rising Art-Deco Sun & radial golden rays
+    // Rising terracotta-gold Art-Deco sun & sunbeams
     const sx = w * 0.5;
-    const sy = h * 0.66;
-    ctx.save();
+    const sy = h * 0.64;
     for (let i = 0; i < 15; i++) {
       const a0 = Math.PI + (i / 15) * Math.PI;
-      const a1 = a0 + (0.48 / 15) * Math.PI;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(196, 134, 72, 0.42)' : 'rgba(176, 118, 66, 0.22)';
+      const a1 = a0 + Math.PI / 30;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(182,116,58,0.40)' : 'rgba(210,168,108,0.22)';
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.arc(sx, sy, w * 0.52, a0, a1);
+      ctx.arc(sx, sy, w * 0.54, a0, a1);
       ctx.closePath();
       ctx.fill();
     }
-    ctx.fillStyle = '#c46c44';
+    ctx.fillStyle = '#bd6e40';
     ctx.beginPath();
-    ctx.arc(sx, sy, 108, Math.PI, 0);
+    ctx.arc(sx, sy, 118, Math.PI, 0);
     ctx.fill();
-    ctx.strokeStyle = '#d8b684';
-    ctx.lineWidth = 7;
+    ctx.strokeStyle = '#d7b57c';
+    ctx.lineWidth = 6;
     ctx.beginPath();
-    ctx.arc(sx, sy, 124, Math.PI, 0);
+    ctx.arc(sx, sy, 134, Math.PI, 0);
     ctx.stroke();
-    ctx.restore();
 
-    // Stylized Art-Deco curling waves along lower third
-    const drawWaveBand = (yBase, amp, col, lw) => {
+    // Stylized Art-Deco cresting waves
+    const drawWaveBand = (yBase, amp, col, strokeCol) => {
       ctx.fillStyle = col;
       ctx.beginPath();
       ctx.moveTo(0, h);
-      for (let x = 0; x <= w; x += 16) {
-        const y = yBase + Math.sin(x * 0.028) * amp + Math.cos(x * 0.056) * amp * 0.35;
+      for (let x = 0; x <= w; x += 14) {
+        const y =
+          yBase +
+          Math.sin(x * 0.025) * amp -
+          Math.abs(Math.cos(x * 0.0125)) * amp * 0.55;
         ctx.lineTo(x, y);
       }
       ctx.lineTo(w, h);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#cbb99a';
-      ctx.lineWidth = lw;
-      ctx.beginPath();
-      for (let x = 0; x <= w; x += 16) {
-        const y = yBase + Math.sin(x * 0.028) * amp + Math.cos(x * 0.056) * amp * 0.35;
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 5;
       ctx.stroke();
     };
-    drawWaveBand(h * 0.68, 22, '#3a6672', 5);
-    drawWaveBand(h * 0.78, 18, '#284a56', 4);
-    drawWaveBand(h * 0.88, 14, '#1d3640', 3);
+    drawWaveBand(h * 0.64, 24, '#365862', '#cbbba0');
+    drawWaveBand(h * 0.76, 20, '#2a4752', '#9fb6b0');
+    drawWaveBand(h * 0.87, 16, '#1f3640', '#799392');
 
-    // Symmetrical Twin Leaping Art-Deco Dolphins (left & right!)
-    const drawDolphin = (mirror) => {
+    // Symmetrical Leaping Art-Deco Dolphins flanking the rising sun
+    const drawDolphin = (flip) => {
       ctx.save();
-      ctx.translate(w * 0.5, 0);
-      ctx.scale(mirror ? -1 : 1, 1);
-      // Graceful arching dolphin body leaping inward toward the sun
-      ctx.fillStyle = '#2d5764';
-      ctx.strokeStyle = '#d8c5a0';
-      ctx.lineWidth = 5;
+      ctx.translate(w * 0.5 + flip * 225, h * 0.43);
+      ctx.scale(flip, 1);
+      ctx.rotate(-0.22);
+      ctx.fillStyle = '#2d525c';
+      ctx.strokeStyle = '#d2c09d';
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(310, 290); // tail base
-      ctx.bezierCurveTo(295, 165, 195, 115, 118, 178); // dorsal arch to head
-      ctx.bezierCurveTo(96, 196, 74, 212, 62, 224); // rostrum snout
-      ctx.bezierCurveTo(92, 232, 128, 218, 152, 206); // jaw & throat
-      ctx.bezierCurveTo(192, 192, 248, 216, 272, 300); // belly curve to tail
+      ctx.moveTo(-125, 38);
+      ctx.bezierCurveTo(-92, -55, 42, -74, 122, -2);
+      ctx.bezierCurveTo(148, 12, 145, 25, 116, 22);
+      ctx.bezierCurveTo(60, 12, -22, 16, -98, 66);
+      ctx.lineTo(-142, 86);
+      ctx.lineTo(-120, 52);
+      ctx.lineTo(-148, 36);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Lighter turquoise belly highlight
-      ctx.fillStyle = '#5c8c96';
+      // Dorsal fin & cream belly highlight
       ctx.beginPath();
-      ctx.moveTo(266, 286);
-      ctx.bezierCurveTo(240, 218, 188, 186, 134, 204);
-      ctx.bezierCurveTo(175, 176, 236, 186, 276, 278);
-      ctx.closePath();
+      ctx.moveTo(-16, -45);
+      ctx.quadraticCurveTo(-36, -90, -56, -40);
       ctx.fill();
-
-      // Dorsal fin
-      ctx.fillStyle = '#244752';
+      ctx.fillStyle = '#a8b09a';
       ctx.beginPath();
-      ctx.moveTo(212, 148);
-      ctx.quadraticCurveTo(242, 108, 266, 138);
-      ctx.quadraticCurveTo(246, 150, 238, 164);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Pectoral flipper
-      ctx.beginPath();
-      ctx.moveTo(164, 204);
-      ctx.quadraticCurveTo(176, 244, 208, 250);
-      ctx.quadraticCurveTo(196, 220, 188, 202);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Fluke tail
-      ctx.beginPath();
-      ctx.moveTo(272, 294);
-      ctx.quadraticCurveTo(328, 286, 356, 326);
-      ctx.quadraticCurveTo(314, 324, 294, 314);
-      ctx.quadraticCurveTo(286, 344, 252, 352);
-      ctx.quadraticCurveTo(262, 318, 272, 294);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Eye
-      ctx.fillStyle = '#e2cfa8';
-      ctx.beginPath();
-      ctx.arc(116, 194, 5, 0, Math.PI * 2);
+      ctx.moveTo(-78, 38);
+      ctx.quadraticCurveTo(16, -4, 96, 16);
+      ctx.quadraticCurveTo(18, 22, -78, 38);
       ctx.fill();
       ctx.restore();
     };
-    drawDolphin(false);
-    drawDolphin(true);
+    drawDolphin(-1);
+    drawDolphin(1);
 
-    // Classical Greek-key Art-Deco perimeter border
-    ctx.strokeStyle = '#cbb38a';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(18, 18, w - 36, h - 36);
-    ctx.strokeStyle = '#3a4f52';
+    // Classic Greek-Key Art-Deco Mosaic Border
+    ctx.strokeStyle = '#314548';
+    ctx.lineWidth = 22;
+    ctx.strokeRect(16, 16, w - 32, h - 32);
+    ctx.strokeStyle = '#c8b288';
     ctx.lineWidth = 5;
-    ctx.strokeRect(32, 32, w - 64, h - 64);
+    ctx.strokeRect(30, 30, w - 60, h - 60);
+    ctx.strokeStyle = '#5e4532';
+    ctx.lineWidth = 3;
+    for (let x = 44; x < w - 44; x += 26) {
+      ctx.strokeRect(x, 12, 16, 14);
+      ctx.strokeRect(x, h - 26, 16, 14);
+    }
 
-    // Fine mosaic tesserae tile grid overlay
-    ctx.strokeStyle = 'rgba(28, 24, 20, 0.22)';
+    // Fine mosaic tesserae tile grid lines
+    ctx.strokeStyle = 'rgba(28,24,20,0.22)';
     ctx.lineWidth = 1;
     for (let x = 0; x < w; x += 12) {
       ctx.beginPath();
@@ -484,550 +604,817 @@ function createDolphinMuralTexture() {
       ctx.stroke();
     }
 
-    // Authentic aged dust, damp streaks & faded patina
-    for (let i = 0; i < 85; i++) {
+    // Aged water stains & peeling damp soot
+    for (let i = 0; i < 65; i++) {
       const x = rng() * w;
       const y = rng() * h;
-      const r = 18 + rng() * 88;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-      g.addColorStop(0, rng() < 0.5 ? 'rgba(54, 48, 38, 0.34)' : 'rgba(138, 126, 104, 0.24)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
+      const rad = 28 + rng() * 96;
+      const g = ctx.createRadialGradient(x, y, 4, x, y, rad);
+      g.addColorStop(0, 'rgba(38,34,28,0.38)');
+      g.addColorStop(1, 'rgba(38,34,28,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
       ctx.fill();
     }
   }, false);
 }
 
-function createSignTexture(text, bgCol = '#e6dec8', borderCol = '#2a4658', textCol = '#223848') {
-  return makeCanvasTex(512, 160, (ctx, w, h) => {
-    const rng = createRng(text.length * 919);
-    ctx.fillStyle = bgCol;
+function createFriezeTexture() {
+  return makeCanvasTex(1024, 256, (ctx, w, h) => {
+    const rng = createRng(7721);
+    ctx.fillStyle = '#304346';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = borderCol;
+    ctx.fillStyle = '#9b8d72';
+    ctx.fillRect(0, 0, w, 24);
+    ctx.fillRect(0, h - 24, w, 24);
+
+    // Classic scrolled Art-Deco wave motif
+    ctx.strokeStyle = '#c4ac7e';
     ctx.lineWidth = 10;
-    ctx.strokeRect(10, 10, w - 20, h - 20);
-    ctx.fillStyle = textCol;
-    ctx.font = 'bold 54px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, w * 0.5, h * 0.53);
-    // Rust chips & grime
-    for (let i = 0; i < 45; i++) {
-      ctx.fillStyle = rng() < 0.55 ? 'rgba(104, 54, 24, 0.35)' : 'rgba(42, 38, 32, 0.25)';
+    for (let x = -32; x < w + 64; x += 96) {
       ctx.beginPath();
-      ctx.arc(rng() * w, rng() * h, 4 + rng() * 18, 0, Math.PI * 2);
+      ctx.arc(x + 48, h * 0.5, 34, Math.PI * 0.2, Math.PI * 1.65);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x + 48, h * 0.5, 16, Math.PI * 0.5, Math.PI * 2.1);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 42; i++) {
+      const x = rng() * w;
+      const y = rng() * h;
+      const rad = 18 + rng() * 64;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, rad);
+      g.addColorStop(0, 'rgba(32,28,22,0.52)');
+      g.addColorStop(1, 'rgba(32,28,22,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
       ctx.fill();
     }
-  }, false);
-}
-
-function createArtDecoFriezeTexture() {
-  return makeCanvasTex(512, 128, (ctx, w, h) => {
-    ctx.fillStyle = '#3d4846';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#2d4b52';
-    ctx.fillRect(0, 18, w, h - 36);
-    // Repeating Art-Deco wave scrolls
-    ctx.strokeStyle = '#c5aa7c';
-    ctx.lineWidth = 7;
-    for (let x = 0; x < w; x += 64) {
-      ctx.beginPath();
-      ctx.arc(x + 32, 64, 22, Math.PI * 0.15, Math.PI * 1.45);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(x + 32, 64, 10, 0, Math.PI * 1.6);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#9a8c72';
-    ctx.fillRect(0, 0, w, 14);
-    ctx.fillRect(0, h - 14, w, 14);
   }, true);
 }
 
+function createGraffitiDecalTexture() {
+  return makeCanvasTex(1024, 512, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const drawTag = (text, x, y, size, fill, stroke, rot) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.font = `900 ${size}px Impact, "Arial Black", sans-serif`;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = size * 0.14;
+      ctx.strokeStyle = stroke;
+      ctx.strokeText(text, 0, 0);
+      ctx.fillStyle = fill;
+      ctx.fillText(text, 0, 0);
+      ctx.restore();
+    };
+    drawTag('ORMES', 52, 230, 128, 'rgba(176,58,42,0.72)', 'rgba(26,22,20,0.82)', -0.05);
+    drawTag('BZ·94', 520, 295, 118, 'rgba(196,184,152,0.68)', 'rgba(34,42,46,0.78)', 0.04);
+    drawTag('KRS', 250, 415, 92, 'rgba(66,134,126,0.65)', 'rgba(22,24,22,0.75)', -0.08);
+    drawTag('V2', 780, 190, 98, 'rgba(182,118,46,0.66)', 'rgba(28,22,18,0.80)', 0.07);
+    // Subtle paint drips
+    const rng = createRng(9912);
+    for (let i = 0; i < 45; i++) {
+      const x = 40 + rng() * (w - 80);
+      const y = 140 + rng() * 240;
+      ctx.fillStyle = rng() < 0.5 ? 'rgba(148,48,36,0.34)' : 'rgba(32,30,28,0.36)';
+      ctx.fillRect(x, y, 2 + rng() * 4, 18 + rng() * 68);
+    }
+  }, false);
+}
+
+function createSignTexture(text, subText = '', bgHex = '#233a4e', textHex = '#e6decb') {
+  return makeCanvasTex(512, 160, (ctx, w, h) => {
+    const rng = createRng(text.length * 913 + 77);
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = textHex;
+    ctx.lineWidth = 7;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.fillStyle = textHex;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = subText
+      ? 'bold 54px Georgia, serif'
+      : 'bold 64px "Trebuchet MS", Georgia, serif';
+    ctx.fillText(text, w * 0.5, subText ? h * 0.42 : h * 0.52);
+    if (subText) {
+      ctx.font = 'bold 28px "Trebuchet MS", sans-serif';
+      ctx.fillText(subText, w * 0.5, h * 0.77);
+    }
+    // Weathered rust chips on enamel plate corners
+    for (let i = 0; i < 16; i++) {
+      ctx.fillStyle = `rgba(96,52,26,${0.4 + rng() * 0.4})`;
+      ctx.beginPath();
+      ctx.arc(rng() * w, rng() * h, 4 + rng() * 16, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, false);
+}
+
+function createNaturalFoliageTexture() {
+  return makeCanvasTex(512, 512, (ctx, w, h) => {
+    const rng = createRng(8842);
+    ctx.clearRect(0, 0, w, h);
+
+    // Woody dark olive trailing stems
+    ctx.strokeStyle = '#383222';
+    ctx.lineWidth = 4.5;
+    for (let s = 0; s < 5; s++) {
+      ctx.beginPath();
+      let sx = 75 + s * 90 + (rng() - 0.5) * 28;
+      ctx.moveTo(sx, 0);
+      for (let y = 24; y <= h; y += 26) {
+        sx += Math.sin(y * 0.03 + s * 1.4) * 9 + (rng() - 0.5) * 6;
+        ctx.lineTo(sx, y);
+      }
+      ctx.stroke();
+    }
+
+    // Authentic muted Mediterranean dark-olive / deep moss ivy leaves (NOT neon green!)
+    for (let i = 0; i < 165; i++) {
+      const lx = 26 + rng() * (w - 52);
+      const ly = 14 + rng() * (h - 28);
+      const sz = 16 + rng() * 24;
+      const ang = (rng() - 0.5) * 2.2;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      const r = (42 + rng() * 34) | 0;
+      const g = (56 + rng() * 36) | 0;
+      const b = (24 + rng() * 18) | 0;
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.beginPath();
+      ctx.moveTo(0, -sz * 0.85);
+      ctx.quadraticCurveTo(sz * 0.72, -sz * 0.34, sz * 0.82, sz * 0.16);
+      ctx.quadraticCurveTo(sz * 0.34, sz * 0.28, 0, sz * 0.84);
+      ctx.quadraticCurveTo(-sz * 0.34, sz * 0.28, -sz * 0.82, sz * 0.16);
+      ctx.quadraticCurveTo(-sz * 0.72, -sz * 0.34, 0, -sz * 0.85);
+      ctx.closePath();
+      ctx.fill();
+      // Subtle center vein
+      ctx.strokeStyle = `rgba(${r + 22},${g + 24},${b + 8},0.45)`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -sz * 0.65);
+      ctx.lineTo(0, sz * 0.68);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }, false);
+}
+
+function createBrokenGlassTexture() {
+  return makeCanvasTex(512, 512, (ctx, w, h) => {
+    const rng = createRng(5577);
+    ctx.clearRect(0, 0, w, h);
+    // Jagged broken edge panes around window borders + dusty soot streaks
+    ctx.fillStyle = 'rgba(180,192,182,0.52)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(w, 0);
+    ctx.lineTo(w, h * 0.32);
+    ctx.lineTo(w * 0.74, h * 0.22);
+    ctx.lineTo(w * 0.56, h * 0.44);
+    ctx.lineTo(w * 0.36, h * 0.18);
+    ctx.lineTo(w * 0.14, h * 0.48);
+    ctx.lineTo(0, h * 0.35);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lower shattered corner shards
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.lineTo(w * 0.42, h);
+    ctx.lineTo(w * 0.22, h * 0.78);
+    ctx.lineTo(0, h * 0.62);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(w, h);
+    ctx.lineTo(w * 0.64, h);
+    ctx.lineTo(w * 0.84, h * 0.72);
+    ctx.lineTo(w, h * 0.58);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dusty mineral film & spiderweb cracks
+    for (let i = 0; i < 40; i++) {
+      ctx.fillStyle = `rgba(110,114,98,${0.12 + rng() * 0.2})`;
+      ctx.beginPath();
+      ctx.arc(rng() * w, rng() * h, 18 + rng() * 55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, false);
+}
+
 // ============================================================================
-// 2. Custom GLSL3 Afterlight Atmospheric PBR Shader
-//    (Analytic Sunburst-Window & Skylight Light Projection + Puddle Mirror + Torch!)
+// 2. Unified Cleanroom GI + Shadow + Mirror + Weathering PBR Material Factory
 // ============================================================================
-function createAfterlightMaterial(sharedUniforms, {
-  map = null,
-  tint = [1, 1, 1],
-  uvScale = [1, 1],
-  roughness = 0.72,
-  metalness = 0.0,
-  puddleFloor = false,
-  exteriorOnly = false,
-  doubleSide = false,
-  invPoolMat,
-  torchUniform,
-}) {
+function createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, opts = {}) {
+  const {
+    map = null,
+    tint = 0xffffff,
+    matKind = 0, // 0=plaster/stone, 1=poolFloor+puddles, 2=poolWallTile, 3=deckConcrete, 4=rustedMetal, 5=deepWater, 6=brokenGlass, 7=foliage, 8=decal
+    roughness = 0.74,
+    metalness = 0.04,
+    bumpStrength = 0.32,
+    doubleSide = false,
+    transparent = false,
+    alphaTest = 0.0,
+    depthWrite = true,
+    exterior = false,
+    emissive = 0x000000,
+    uvScale = [1, 1],
+  } = opts;
+
+  const tintCol = new THREE.Color(tint);
+  const emisCol = new THREE.Color(emissive);
+
   const mat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+    transparent,
+    depthWrite,
     uniforms: {
-      uAlbedoMap: { value: map },
+      ...giUniforms,
+      uMap: { value: map },
+      uNoiseMap: { value: noiseTex },
       uHasMap: { value: map ? 1.0 : 0.0 },
-      uTint: { value: new THREE.Vector3(tint[0], tint[1], tint[2]) },
+      uTint: { value: tintCol },
+      uEmissive: { value: emisCol },
+      uMatKind: { value: matKind },
+      uRoughness: { value: roughness },
+      uMetalness: { value: metalness },
+      uBumpStrength: { value: bumpStrength },
+      uAlphaTest: { value: alphaTest },
+      uExterior: { value: exterior ? 1.0 : 0.0 },
       uUvScale: { value: new THREE.Vector2(uvScale[0], uvScale[1]) },
-      uRough: { value: roughness },
-      uMetal: { value: metalness },
-      uPuddleFloor: { value: puddleFloor ? 1.0 : 0.0 },
-      uExteriorOnly: { value: exteriorOnly ? 1.0 : 0.0 },
-      uInvPoolMat: { value: invPoolMat },
-      uTorchOn: torchUniform,
     },
     vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uMatKind;
       out vec3 vWPos;
-      out vec3 vNorm;
+      out vec3 vLPos;
+      out vec3 vWNorm;
       out vec2 vUv;
+      out vec3 vVCol;
       void main() {
+        vec3 pos = position;
+        // Subtle coastal breeze sway for foliage leaves (matKind == 7)
+        if (uMatKind > 6.5 && uMatKind < 7.5) {
+          float swaySeed = 0.0;
+          #ifdef USE_INSTANCING
+            swaySeed = instanceMatrix[3].x * 0.5 + instanceMatrix[3].z * 0.7;
+          #endif
+          pos.x += sin(uTime * 1.45 + swaySeed + position.y * 1.2) * 0.045 * (1.0 - uv.y);
+        }
+        vec4 localP = vec4(pos, 1.0);
+        vec3 n = normal;
         #ifdef USE_INSTANCING
-          vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-          vNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-        #else
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vNorm = normalize(mat3(modelMatrix) * normal);
+          localP = instanceMatrix * localP;
+          n = mat3(instanceMatrix) * n;
         #endif
+        vLPos = localP.xyz;
+        vec4 wp = modelMatrix * localP;
         vWPos = wp.xyz;
+        vWNorm = normalize(mat3(modelMatrix) * n);
         vUv = uv;
+        #ifdef USE_COLOR
+          vVCol = color;
+        #else
+          vVCol = vec3(1.0);
+        #endif
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
       precision highp float;
-      ${MEDIUM_GLSL}
+      precision highp sampler3D;
 
-      uniform sampler2D uAlbedoMap;
+      ${MEDIUM_GLSL}
+      ${PISCINE_GI_GLSL}
+
+      uniform sampler2D uMap;
+      uniform sampler2D uNoiseMap;
       uniform float uHasMap;
       uniform vec3 uTint;
+      uniform vec3 uEmissive;
+      uniform float uMatKind;
+      uniform float uRoughness;
+      uniform float uMetalness;
+      uniform float uBumpStrength;
+      uniform float uAlphaTest;
+      uniform float uExterior;
       uniform vec2 uUvScale;
-      uniform float uRough;
-      uniform float uMetal;
-      uniform float uPuddleFloor;
-      uniform float uExteriorOnly;
-      uniform mat4 uInvPoolMat;
-      uniform float uTorchOn;
 
       in vec3 vWPos;
-      in vec3 vNorm;
+      in vec3 vLPos;
+      in vec3 vWNorm;
       in vec2 vUv;
+      in vec3 vVCol;
+
       layout(location = 0) out vec4 fragColor;
 
-      // Golden Afterlight coastal sun direction in bathhouse local frame:
-      // Streams diagonally from the sunny south-west ocean through ALL 8 arched sunburst windows!
-      const vec3 SUN_LOCAL = normalize(vec3(-0.72, 0.54, -0.43));
-      const vec3 SUN_WARM = vec3(3.55, 2.34, 1.28);
-      const vec3 SKY_COOL = vec3(0.20, 0.36, 0.52);
-
-      float hash21p(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
+      // Screen-space derivative cotangent perturbation (requires no precomputed tangent stream)
+      vec3 perturbNormal(vec3 N, vec3 dpdx, vec3 dpdy, vec2 dUvX, vec2 dUvY, vec2 slope) {
+        vec3 c1 = cross(dpdy, N);
+        vec3 c2 = cross(N, dpdx);
+        vec3 T = c1 * dUvX.x + c2 * dUvY.x;
+        vec3 B = c1 * dUvX.y + c2 * dUvY.y;
+        float invMax = inversesqrt(max(1e-20, max(dot(T, T), dot(B, B))));
+        return normalize(N + (T * slope.x + B * slope.y) * invMax);
       }
 
-      float vnoiseP(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash21p(i), hash21p(i + vec2(1.0, 0.0)), u.x),
-          mix(hash21p(i + vec2(0.0, 1.0)), hash21p(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
+      // Triplanar face coords in local bathhouse meters for seamless procedural micro-detail
+      vec2 faceCoords(vec3 p, vec3 n) {
+        vec3 an = abs(n);
+        if (an.y > an.x && an.y > an.z) return p.xz;
+        if (an.x > an.z) return p.zy;
+        return p.xy;
       }
 
-      float fbmP(vec2 p) {
-        float s = 0.0;
-        float a = 0.5;
-        for (int i = 0; i < 4; i++) {
-          s += a * vnoiseP(p);
-          p *= 2.05;
-          a *= 0.5;
-        }
-        return s;
+      float basinEllipse(vec2 p, vec2 c, vec2 rad) {
+        vec2 q = (p - c) / rad;
+        return 1.0 - dot(q, q);
       }
 
-      // Analytic real-time ray test through the 8 arched sunburst windows (lx = -9.6)
-      // and 4 jagged broken roof skylights -> razor-sharp Afterlight window light shafts!
-      float evalAfterlightSun(vec3 lp) {
-        // Exterior walls, promenade, roof outside -> full golden daylight
-        if (uExteriorOnly > 0.5 || lp.x < -9.45 || lp.y > 12.1 || abs(lp.z) > 16.95 || lp.x > 10.6) {
-          return 1.0;
+      // Organic standing wet puddles on pool floor & coping (concentrated in the
+      // shadowed left-shallow/mid pool floor so arched window reflections gleam!)
+      vec2 computeWetPatch(vec3 lp, vec3 alb, vec4 nCoarse, vec4 nBreak, vec4 nStain) {
+        vec2 xz = lp.xz;
+        float p = -1.0;
+        if (uMatKind > 0.5 && uMatKind < 1.5) {
+          // Iconic left-center shadowed pool floor mirror puddles
+          p = max(p, basinEllipse(xz, vec2(-2.25, 5.2), vec2(2.35, 3.45)));
+          p = max(p, basinEllipse(xz, vec2(-3.55, 8.1), vec2(1.45, 2.05)));
+          p = max(p, basinEllipse(xz, vec2(0.15, 2.4), vec2(1.75, 2.35)));
+          p = max(p, basinEllipse(xz, vec2(-2.85, -1.6), vec2(2.15, 2.85)));
+          p = max(p, basinEllipse(xz, vec2(2.35, 6.8), vec2(1.15, 1.55)));
+        } else if (uMatKind > 2.5 && uMatKind < 3.5) {
+          // Subtle rainwater puddles near windows & shallow entrance deck
+          p = max(p, basinEllipse(xz, vec2(-7.8, 7.6), vec2(1.35, 2.65)));
+          p = max(p, basinEllipse(xz, vec2(-7.5, -1.2), vec2(1.25, 3.10)));
+          p = max(p, basinEllipse(xz, vec2(0.6, 12.6), vec2(1.65, 0.95)));
+          p = max(p, basinEllipse(xz, vec2(7.6, 4.2), vec2(1.15, 2.25)));
         }
+        float hollow = p * 0.44 + (nCoarse.r - 0.5) * 0.88 + (nBreak.g - 0.5) * 0.72 + (nStain.b - 0.5) * 0.28;
+        hollow -= max(0.0, dot(alb, vec3(0.21, 0.71, 0.07)) - 0.20) * 0.16;
+        float dampFilm = ss(-0.46, 0.10, hollow);
+        float mirrorLake = ss(0.085, 0.145, hollow);
+        return vec2(dampFilm, mirrorLake);
+      }
 
-        float lit = 0.0;
-
-        // 1. Intersect sun ray with South Arched Window Wall at lx = -9.6
-        float tWin = (-9.6 - lp.x) / SUN_LOCAL.x;
-        if (tWin > 0.0) {
-          vec3 hw = lp + SUN_LOCAL * tWin;
-          if (abs(hw.z) < 16.0 && hw.y > 1.85 && hw.y < 8.45) {
-            // 8 arched windows spaced every 4.0m: centers at z = -14, -10, -6, -2, +2, +6, +10, +14
-            float bayIdx = floor((hw.z + 16.0) / 4.0);
-            float bayZ = hw.z - (-14.0 + bayIdx * 4.0); // [-2..+2]
-            float halfW = 1.48;
-            float archSpringY = 6.65;
-            float inRect = (1.0 - ss(halfW - 0.06, halfW + 0.06, abs(bayZ))) * ss(1.90, 2.04, hw.y);
-            float inArch = 1.0;
-            if (hw.y > archSpringY) {
-              float rr = length(vec2(bayZ, hw.y - archSpringY));
-              inArch = 1.0 - ss(halfW - 0.05, halfW + 0.05, rr);
-            }
-            float winOpen = inRect * inArch;
-            if (winOpen > 0.01) {
-              // Crisp cast shadows of iron mullion grid + radial sunburst fanlight spokes!
-              float mullion = 1.0;
-              if (hw.y <= archSpringY) {
-                float gx = abs(fract((bayZ + halfW) / 0.59) - 0.5);
-                float gy = abs(fract((hw.y - 1.95) / 0.78) - 0.5);
-                mullion *= ss(0.035, 0.075, gx) * ss(0.035, 0.075, gy);
-              } else {
-                vec2 av = vec2(bayZ, hw.y - archSpringY);
-                float ang = atan(av.y, av.x);
-                float spoke = abs(fract(ang / (3.14159 / 8.0)) - 0.5);
-                float ring = abs(length(av) - halfW * 0.48);
-                mullion *= ss(0.04, 0.09, spoke) * ss(0.035, 0.075, ring);
-              }
-              // Bay 7 (first window) has broken wooden boards casting partial shadows
-              if (bayIdx > 6.5 && hw.y < 4.2) {
-                float board = step(0.45, fract(hw.y * 3.1));
-                mullion *= mix(1.0, 0.15, board * 0.75);
-              }
-              // Subtle exterior coastal foliage dapple
-              float dapple = 0.76 + 0.24 * vnoiseP(hw.zy * 1.45 + 2.3);
-              lit = max(lit, winOpen * (0.22 + 0.78 * mullion) * dapple);
-            }
-          }
+      // Analytic architectural cavity / contact ambient occlusion for crisp grounded corners
+      float architecturalAO(vec3 lp, vec3 ln) {
+        float ao = 1.0;
+        // Pool basin floor-to-wall corner darkening
+        if (abs(lp.x) < 5.35 && lp.z > -12.6 && lp.z < 10.8 && lp.y < 0.1) {
+          float dWallX = 5.15 - abs(lp.x);
+          float dWallZ = min(lp.z - (-12.4), 10.6 - lp.z);
+          ao *= 0.58 + 0.42 * ss(0.0, 0.72, min(dWallX, dWallZ));
         }
-
-        // 2. Intersect sun ray with the 4 jagged broken roof skylights (y ≈ 11.4)
-        float tSky = (11.4 - lp.y) / SUN_LOCAL.y;
-        if (tSky > 0.0) {
-          vec3 hs = lp + SUN_LOCAL * tSky;
-          // 4 broken skylight rectangles along the sunlit side of the barrel vault
-          vec4 holes[4];
-          holes[0] = vec4(-3.6, -10.0, 1.8, 2.2);
-          holes[1] = vec4(-2.8,  -2.2, 2.1, 2.5);
-          holes[2] = vec4(-3.4,   5.8, 1.7, 2.1);
-          holes[3] = vec4( 2.4,  -6.0, 1.4, 1.9);
-          for (int i = 0; i < 4; i++) {
-            vec2 d = abs(hs.xz - holes[i].xy) / holes[i].zw;
-            float n = (vnoiseP(hs.xz * 1.7 + float(i) * 3.1) - 0.5) * 0.35;
-            float inside = (1.0 - ss(0.82, 1.05, max(d.x, d.y) + n));
-            lit = max(lit, inside * 0.92);
-          }
+        // Deck-to-wall & colonnade base contact darkening
+        if (lp.y >= -0.08 && lp.y < 1.2) {
+          float floorProx = ss(0.0, 0.55, max(lp.y, 0.0));
+          float nearWall = 1.0 - ss(0.0, 0.75, min(abs(lp.x + 10.05), abs(lp.x - 10.05)));
+          ao *= mix(1.0, 0.52 + 0.48 * floorProx, nearWall);
         }
-
-        // 3. Soft sunlit bleed near open shallow East seaside doorway (lz > 15.6)
-        float doorGlow = ss(13.5, 16.8, lp.z) * (1.0 - ss(3.2, 6.2, abs(lp.x + 1.5))) * (1.0 - ss(4.5, 6.5, lp.y));
-        lit = max(lit, doorGlow * 0.75);
-
-        // Shadowed under the North colonnade mezzanine ceiling (lx > 6.3, ly < 4.5)
-        if (lp.x > 6.35 && lp.y < 4.45) {
-          lit *= 0.28 + 0.72 * ss(8.8, 6.4, lp.x);
+        // Under-mezzanine ceiling & colonnade back wall atmospheric depth
+        if (lp.x > 5.45 && lp.y < 4.55) {
+          float depthIn = ss(5.5, 10.0, lp.x);
+          float ceilProx = ss(3.3, 4.35, lp.y);
+          ao *= 1.0 - 0.34 * depthIn * ceilProx;
         }
-        // Pool basin self-shadowing near the sunny south pool wall (lp.y < 0, lp.x < -1.0)
-        if (lp.y < -0.05 && lp.x < -5.2 + (-lp.y) * 1.32 && abs(lp.z + 0.8) < 11.2) {
-          float rimEdge = -5.2 + (-lp.y) * 1.32;
-          lit *= ss(rimEdge - 0.35, rimEdge + 0.18, lp.x);
+        // Deep-end corner under the diving tower
+        if (lp.z < -11.5 && lp.y < 1.2) {
+          ao *= 0.72 + 0.28 * ss(-15.5, -11.0, lp.z);
         }
-
-        return clamp(lit, 0.0, 1.0);
+        return clamp(ao, 0.28, 1.0);
       }
 
       void main() {
-        vec3 p = vWPos;
-        vec3 n = normalize(vNorm);
-        vec3 lp = (uInvPoolMat * vec4(p, 1.0)).xyz;
-        vec3 ln = normalize(mat3(uInvPoolMat) * n);
-        float dist = length(uCamPos - p);
+        vec3 lp = (uInvPoolMat * vec4(vWPos, 1.0)).xyz;
+        // Clean planar mirror clipping during reflected camera pass
+        if (uMirrorPass > 0.5 && lp.y < uMirrorClipY) discard;
 
-        // Base albedo from procedural PBR texture + seamless world-space stone/moss weathering!
-        vec2 uvT = vUv * uUvScale;
-        vec3 alb = uTint;
-        if (uHasMap > 0.5) {
-          vec3 tx = pow(texture(uAlbedoMap, uvT).rgb, vec3(2.2));
-          alb *= tx;
-        }
-        float grime = fbmP(lp.xz * 0.28 + lp.y * 0.22);
-        float grimeFine = fbmP((lp.xz + lp.y * 0.65) * 1.45);
-        alb *= (0.72 + 0.48 * grime) * (0.86 + 0.26 * grimeFine);
-        // Subtle coastal sea-spray moss along exterior waterline & damp masonry ledges
-        float coastMoss = ss(1.4, -0.2, p.y) * ss(0.42, 0.78, grimeFine) * uExteriorOnly;
-        alb = mix(alb, vec3(0.055, 0.105, 0.035), coastMoss * 0.62);
-        // Damp vertical rain stain under exterior cornice
-        float eaveStain = ss(7.2, 9.6, lp.y) * ss(0.45, 0.85, fbmP(vec2(lp.z * 0.6 + lp.x * 0.6, lp.y * 0.18))) * uExteriorOnly;
-        alb *= (1.0 - eaveStain * 0.32);
+        vec2 uvScaled = vUv * uUvScale;
+        vec4 texel = uHasMap > 0.5 ? texture(uMap, uvScaled) : vec4(1.0);
+        if (uAlphaTest > 0.001 && texel.a < uAlphaTest) discard;
 
-        // Subtle micro surface roughness bump
-        float b1 = fbmP((lp.xz + lp.y * 0.8) * 3.2);
-        float b2 = fbmP((lp.xz - lp.y * 0.8) * 3.2 + vec2(0.12, 0.08));
-        vec3 bn = normalize(n + vec3(b1 - b2, 0.0, (b2 - 0.5) * 0.5) * 0.22);
-        vec3 bln = normalize(mat3(uInvPoolMat) * bn);
+        vec3 dpdx = dFdx(vWPos);
+        vec3 dpdy = dFdy(vWPos);
+        vec3 N = normalize(vWNorm);
+        if (!gl_FrontFacing) N = -N;
+        vec3 ln = normalize(mat3(uInvPoolMat) * N);
+        vec3 V = normalize(uCamPos - vWPos);
+        float camDist = length(uCamPos - vWPos);
 
-        // Underwater submerged seawall footings -> exact MEDIUM_GLSL ocean scattering & caustics!
-        if (p.y < -0.06 && uExteriorOnly > 0.5) {
-          vec3 caus = causRGB(p, dist);
-          float ndlU = max(dot(bn, uSunDir), 0.0);
-          vec3 colU = alb * (sunE(p) * (0.28 + 0.90 * ndlU) * (0.38 + 0.96 * caus) + amb(p, bn) + sideLight(p, bn) * 0.4);
-          colU = fog(colU, p);
-          fragColor = vec4(colU, 1.0);
+        // Linearize canvas sRGB albedo
+        vec3 alb = pow(max(texel.rgb, vec3(0.0005)), vec3(2.2)) * uTint * vVCol;
+        float alpha = texel.a;
+
+        // ------------------------------------------------------------------
+        // Special Material: Dusty Shattered Window Glass (matKind == 6)
+        // ------------------------------------------------------------------
+        if (uMatKind > 5.5 && uMatKind < 6.5) {
+          float dirt = sqrt(dot(texel.rgb, vec3(0.3, 0.59, 0.11)));
+          if (texel.a < 0.08) discard;
+          float fres = pow(sat(1.0 - abs(dot(N, V))), 3.5);
+          float fwdSun = pow(sat(dot(-V, uPiscineSunW)), 9.0);
+          vec3 col = mix(vec3(0.06, 0.08, 0.09), vec3(0.42, 0.44, 0.38), dirt) + vec3(2.8, 1.65, 0.65) * fwdSun;
+          fragColor = vec4(col, clamp(0.18 + dirt * 0.56 + fres * 0.34, 0.0, 0.88));
           return;
         }
 
-        // Direct golden sun + razor-sharp sunburst window/skylight light projection!
-        float sunVis = evalAfterlightSun(lp);
-        float ndl = max(dot(bln, SUN_LOCAL), 0.0);
-        // Subtle architectural cavity AO (darker in upper vault corners & deep basin corners)
-        float insideHall = (1.0 - uExteriorOnly) * ss(-9.8, -8.8, lp.x) * (1.0 - ss(16.5, 17.5, abs(lp.z)));
-        float cornerAO = clamp(0.42 + 0.58 * (1.0 - 0.35 * ss(4.5, 9.6, lp.x)) * (0.68 + 0.32 * bln.y), 0.24, 1.0);
-        float ao = mix(0.85, cornerAO, insideHall);
+        // Seamless world-space weathering & micro-noise samples
+        vec2 fc = faceCoords(lp, ln);
+        vec4 nCoarse = texture(uNoiseMap, fc * 0.115);
+        vec4 nMid = texture(uNoiseMap, fc * 0.34 + vec2(0.31, 0.77));
+        vec4 nFine = texture(uNoiseMap, fc * 1.15 + vec2(0.17, 0.53));
+        vec2 dFcX = dFdx(fc);
+        vec2 dFcY = dFdy(fc);
 
-        // Warm interior bounce GI from the sunlit pool floor + deep moody Afterlight shadows!
-        vec3 skyFill = mix(vec3(0.028, 0.042, 0.056), SKY_COOL * 0.58, bln.y * 0.5 + 0.5);
-        vec3 warmBounce = vec3(0.18, 0.125, 0.068) * (0.42 + 0.58 * clamp(-bln.y * 0.5 + 0.5, 0.0, 1.0)) * insideHall;
-        // Exterior gets crisp coastal sky fill
-        vec3 ambCol = mix(
-          mix(vec3(0.11, 0.15, 0.16), vec3(0.32, 0.54, 0.78), bn.y * 0.5 + 0.5),
-          (skyFill * 0.58 + warmBounce * 0.68) * ao,
-          insideHall
-        );
+        float rough = uRoughness;
+        float metal = uMetalness;
+        float glaze = 0.0;
+        vec2 water = vec2(0.0); // x = wet film, y = standing mirror lake
+        vec2 bumpSlope = vec2(
+          (nMid.g - 0.5) * 0.65 + (nFine.a - 0.5) * 0.55,
+          (nMid.b - 0.5) * 0.65 + (nFine.r - 0.5) * 0.55
+        ) * uBumpStrength;
 
-        vec3 col = alb * (SUN_WARM * sunVis * (0.12 + 0.88 * ndl) + ambCol);
+        // ------------------------------------------------------------------
+        // Ceramic Pool Floor Tiles + Racing Lanes + Mirror Wet Puddles (matKind == 1)
+        // ------------------------------------------------------------------
+        if (uMatKind > 0.5 && uMatKind < 1.5) {
+          // Procedural crisp tile bevels & recessed mortar grout (0.28m tile pitch)
+          vec2 tileUv = lp.xz / 0.28;
+          vec2 tf = fract(tileUv);
+          vec2 edgeDist = min(tf, 1.0 - tf);
+          float grout = 1.0 - ss(0.025, 0.075, min(edgeDist.x, edgeDist.y));
+          vec2 bevelSlope = vec2(
+            (1.0 - ss(0.03, 0.12, tf.x)) - ss(0.88, 0.97, tf.x),
+            (1.0 - ss(0.03, 0.12, tf.y)) - ss(0.88, 0.97, tf.y)
+          );
+          bumpSlope = bevelSlope * 0.65 + (nFine.ra - 0.5) * 0.24;
 
-        // Specular & Wet Puddle Mirror Reflections (Iconic Afterlight Floor Sheen!)
-        vec3 V = normalize(uCamPos - p);
-        vec3 VL = normalize(mat3(uInvPoolMat) * V);
-        vec3 HL = normalize(VL + SUN_LOCAL);
-        float rough = uRough;
+          // Classic black ceramic racing lane lines & T-bars
+          float laneX = min(min(abs(lp.x), abs(lp.x - 2.65)), abs(lp.x + 2.65));
+          float inLaneZ = ss(-10.8, -10.55, lp.z) * (1.0 - ss(8.75, 9.0, lp.z));
+          float laneBar = (1.0 - ss(0.11, 0.145, laneX)) * inLaneZ;
+          float tEnd = (1.0 - ss(0.55, 0.62, laneX)) *
+            ((1.0 - ss(0.12, 0.16, abs(lp.z - 8.85))) + (1.0 - ss(0.12, 0.16, abs(lp.z + 10.65))));
+          float racingMask = clamp(laneBar + tEnd, 0.0, 1.0);
+          alb = mix(alb, vec3(0.032, 0.036, 0.038), racingMask * 0.92);
 
-        if (uPuddleFloor > 0.5) {
-          // Organic shallow rainwater & tidal seawater puddles across the central pool floor!
-          float pNoise = fbmP(lp.xz * 0.28 + vec2(1.7, -0.9));
-          float centerBias = (1.0 - ss(1.5, 5.1, abs(lp.x))) * (1.0 - ss(4.0, 10.6, abs(lp.z + 1.0)));
-          float puddle = ss(0.38, 0.54, pNoise * 0.75 + centerBias * 0.42);
-          // Darken wet tiles slightly & make puddle glass-smooth!
-          alb *= mix(1.0, 0.56, puddle);
-          col *= mix(1.0, 0.58, puddle);
-          rough = mix(uRough, 0.045, puddle);
+          // Organic silt & soot darkening in shallow shadows & near deep end
+          float grime = 0.68 + 0.42 * nCoarse.b;
+          alb *= grime * mix(1.0, 0.28, grout);
+          glaze = (1.0 - grout) * (0.85 - 0.45 * nMid.r);
+          rough = mix(0.68, 0.18 + 0.16 * nMid.r, glaze);
 
-          if (puddle > 0.02) {
-            // Subtle ripple normal perturbation in puddles
-            float rip = sin(lp.x * 11.0 + uTime * 1.4) * cos(lp.z * 9.0 - uTime * 1.1) * 0.006;
-            vec3 rn = normalize(vec3(rip, 1.0, -rip));
-            vec3 refl = reflect(-VL, rn);
-            float fres = 0.04 + 0.92 * pow(1.0 - max(dot(rn, VL), 0.0), 4.0);
-            // Analytically reflect the blazing golden arched sunburst windows & ceiling skylights!
-            vec3 envRefl = vec3(0.06, 0.08, 0.10);
-            if (refl.x < -0.02) {
-              float tr = (-9.6 - lp.x) / refl.x;
-              if (tr > 0.0) {
-                vec3 hw = lp + refl * tr;
-                if (abs(hw.z) < 16.0 && hw.y > 1.8 && hw.y < 8.6) {
-                  float bIdx = floor((hw.z + 16.0) / 4.0);
-                  float bZ = hw.z - (-14.0 + bIdx * 4.0);
-                  float wOpen = (1.0 - ss(1.42, 1.54, abs(bZ))) * ss(1.9, 2.1, hw.y);
-                  if (hw.y > 6.65) wOpen *= (1.0 - ss(1.42, 1.54, length(vec2(bZ, hw.y - 6.65))));
-                  float bar = ss(0.04, 0.10, abs(fract((bZ + 1.48) / 0.59) - 0.5)) * ss(0.04, 0.10, abs(fract((hw.y - 1.95) / 0.78) - 0.5));
-                  envRefl = mix(envRefl, vec3(1.95, 1.62, 1.15) * (0.35 + 0.65 * bar), wOpen);
-                }
-              }
-            }
-            if (refl.y > 0.12) {
-              float ts = (11.4 - lp.y) / refl.y;
-              vec3 hs = lp + refl * ts;
-              float skyPatch = ss(0.58, 0.78, vnoiseP(hs.xz * 0.35)) * (1.0 - ss(3.0, 7.5, abs(hs.x + 2.5)));
-              envRefl = mix(envRefl, vec3(1.15, 1.38, 1.58), skyPatch * 0.65);
-            }
-            col = mix(col, envRefl, puddle * fres * 0.88);
+          // Standing mirror puddles (shallow/mid floor) + damp water edge toward deep end
+          water = computeWetPatch(lp, alb, nCoarse, nMid, nFine);
+          float deepSlopeDamp = 1.0 - ss(-6.2, -3.2, lp.z);
+          water.x = max(water.x, deepSlopeDamp * 0.92);
+          alb *= mix(1.0, 0.34, water.x);
+          rough = mix(rough, min(rough, 0.17), water.x);
+          rough = mix(rough, 0.032, water.y);
+          // Flat glass-smooth water normal on mirror lakes with tiny gentle air ripples
+          vec2 puddleRipple = (texture(uNoiseMap, lp.xz * 0.72 + vec2(uTime * 0.012, -uTime * 0.008)).rg - 0.5) * 0.025;
+          bumpSlope = mix(bumpSlope, puddleRipple, water.y);
+        }
+
+        // ------------------------------------------------------------------
+        // Ceramic Pool Wall Seafoam-Jade Glazed Tiles (matKind == 2)
+        // ------------------------------------------------------------------
+        if (uMatKind > 1.5 && uMatKind < 2.5) {
+          vec2 tileUv = fc / 0.24;
+          vec2 tf = fract(tileUv);
+          vec2 edgeDist = min(tf, 1.0 - tf);
+          float grout = 1.0 - ss(0.03, 0.08, min(edgeDist.x, edgeDist.y));
+          vec2 bevelSlope = vec2(
+            (1.0 - ss(0.03, 0.12, tf.x)) - ss(0.88, 0.97, tf.x),
+            (1.0 - ss(0.03, 0.12, tf.y)) - ss(0.88, 0.97, tf.y)
+          );
+          bumpSlope = bevelSlope * 0.55 + (nFine.gb - 0.5) * 0.22;
+          float waterLine = 1.0 - ss(-1.65, -0.35, lp.y);
+          alb *= (0.76 + 0.34 * nCoarse.g) * mix(1.0, 0.32, grout) * mix(1.0, 0.56, waterLine * nMid.r);
+          glaze = (1.0 - grout) * (0.88 - 0.38 * nMid.b);
+          rough = mix(0.64, 0.14 + 0.14 * nMid.b, glaze);
+        }
+
+        // ------------------------------------------------------------------
+        // Poolside Concrete Deck & Coping Stones (matKind == 3)
+        // ------------------------------------------------------------------
+        if (uMatKind > 2.5 && uMatKind < 3.5) {
+          float mottle = 0.66 + 0.44 * nCoarse.r + 0.18 * (nMid.g - 0.5);
+          alb *= mottle;
+          if (ln.y > 0.78) {
+            water = computeWetPatch(lp, alb, nCoarse, nMid, nFine);
+            alb *= mix(1.0, 0.40, water.x);
+            rough = mix(rough, 0.20, water.x);
+            rough = mix(rough, 0.045, water.y);
+            bumpSlope = mix(bumpSlope, vec2(0.0), water.y * 0.95);
           }
         }
 
-        float specPow = mix(180.0, 14.0, rough * rough);
-        float specStr = mix(0.45, 0.04, rough) * (1.0 + uMetal * 1.4);
-        col += SUN_WARM * sunVis * pow(max(dot(bln, HL), 0.0), specPow) * specStr;
-
-        // Interactive Afterlight Flashlight Beam (Key F)
-        if (uTorchOn > 0.5) {
-          vec3 toP = p - uCamPos;
-          float td = length(toP);
-          vec3 tDir = toP / max(td, 1e-4);
-          float spotCos = dot(tDir, normalize(uCamFwd));
-          float cone = ss(0.84, 0.965, spotCos);
-          float core = ss(0.955, 0.996, spotCos) * 0.85;
-          float atten = 1.0 / (1.0 + 0.018 * td * td);
-          float ndlT = max(dot(bn, -tDir), 0.0);
-          vec3 torchCol = vec3(2.8, 2.38, 1.82) * (cone + core) * atten;
-          col += alb * torchCol * (0.25 + 0.75 * ndlT);
-          vec3 HT = normalize(V - tDir);
-          col += torchCol * pow(max(dot(bn, HT), 0.0), specPow) * specStr * 0.65;
+        // ------------------------------------------------------------------
+        // Weathered Limestone Plaster & Exposed Brick Walls (matKind == 0)
+        // ------------------------------------------------------------------
+        if (uMatKind < 0.5) {
+          float mottle = 0.72 + 0.38 * nCoarse.g + 0.18 * (nMid.b - 0.5);
+          // Rising ground dampness & soot near vaulted ceiling
+          float riseDamp = (1.0 - ss(0.0, 1.35, lp.y)) * (0.45 + 0.55 * nCoarse.r);
+          float ceilSoot = ss(7.2, 11.0, lp.y) * 0.32;
+          alb *= mottle * (1.0 - 0.34 * riseDamp) * (1.0 - ceilSoot);
+          rough = clamp(rough + (nMid.r - 0.5) * 0.18 - riseDamp * 0.14, 0.32, 0.96);
         }
 
-        // Subtle golden dusty air scatter inside the hall
-        float airDust = insideHall * (1.0 - exp(-dist * 0.016)) * 0.32;
-        col = mix(col, vec3(0.42, 0.34, 0.22), airDust);
-
-        // Match coastal sky aerial horizon perspective when viewed from afar over the ocean
-        vec3 viewDir = normalize(p - uCamPos);
-        vec3 skyHorizon = mix(vec3(0.18, 0.52, 0.86), vec3(0.045, 0.24, 0.68), ss(0.0, 0.18, max(viewDir.y, 0.0)));
-        float farHaze = clamp((1.0 - exp(-dist * 0.0020)) * 0.68 + ss(460.0, 880.0, dist) * 0.96, 0.0, 1.0);
-        col = mix(col, skyHorizon, farHaze * (1.0 - insideHall * 0.85));
-
-        if (uCamPos.y < uWaveHeight - 0.05) {
-          col = fog(col, p);
+        // ------------------------------------------------------------------
+        // Corroded Rusted Iron / Flaking Paint (matKind == 4)
+        // ------------------------------------------------------------------
+        if (uMatKind > 3.5 && uMatKind < 4.5) {
+          float rustMask = ss(0.32, 0.68, nMid.r * 0.65 + nFine.g * 0.35);
+          alb *= 0.78 + 0.36 * nMid.b;
+          rough = mix(0.28, 0.84, rustMask);
+          metal = mix(0.72, 0.12, rustMask);
         }
 
-        fragColor = vec4(col, 1.0);
+        // ------------------------------------------------------------------
+        // Deep Stagnant Algae-Stained Pool Water (matKind == 5)
+        // ------------------------------------------------------------------
+        if (uMatKind > 4.5 && uMatKind < 5.5) {
+          float wDepth = clamp((-4.35 - lp.z) / 8.0, 0.0, 1.0);
+          float algae = ss(0.30, 0.78, nCoarse.g * 0.65 + nMid.r * 0.35);
+          alb = mix(vec3(0.014, 0.032, 0.026), vec3(0.038, 0.044, 0.018), algae);
+          rough = 0.035 + 0.055 * algae;
+          water = vec2(1.0, 1.0);
+          vec2 rip1 = texture(uNoiseMap, lp.xz * 0.42 + vec2(uTime * 0.018, uTime * 0.011)).rg - 0.5;
+          vec2 rip2 = texture(uNoiseMap, lp.xz * 0.85 - vec2(uTime * 0.013, -uTime * 0.017)).ba - 0.5;
+          bumpSlope = (rip1 * 0.045 + rip2 * 0.028);
+          alpha = mix(0.22, 0.78, ss(0.0, 0.55, wDepth)) * ss(0.0, 0.06, wDepth);
+        }
+
+        // Compute perturbed world shading normal & apply Toksvig roughness anti-aliasing
+        vec3 detailN = perturbNormal(N, dpdx, dpdy, dFcX, dFcY, bumpSlope);
+        vec3 dxN = dFdx(detailN);
+        vec3 dyN = dFdy(detailN);
+        float normVar = 0.075 * (dot(dxN, dxN) + dot(dyN, dyN));
+        rough = sqrt(sqrt(min(1.0, rough * rough * rough * rough + min(0.022, normVar))));
+
+        vec3 detailL = normalize(mat3(uInvPoolMat) * detailN);
+
+        // ------------------------------------------------------------------
+        // 1. Direct Sunlight with 2048x2048 PCF Shadow Map!
+        // ------------------------------------------------------------------
+        float geoNdl = dot(N, uPiscineSunW);
+        float shNdl = max(dot(detailN, uPiscineSunW), 0.0);
+        float shadow = 0.0;
+        vec3 sunRadiance = vec3(7.4, 4.95, 2.45);
+        vec3 directDiff = vec3(0.0);
+        vec3 directSpec = vec3(0.0);
+
+        if (uMatKind > 6.5 && uMatKind < 7.5) {
+          // Foliage: backlit golden-amber leaf transmission where sunlight hits!
+          shadow = samplePiscineShadow(vWPos, N * (geoNdl >= 0.0 ? 1.0 : -1.0), abs(geoNdl));
+          float leafDiff = 0.16 + 0.64 * abs(dot(detailN, uPiscineSunW));
+          float backlit = pow(sat(dot(-V, uPiscineSunW)), 4.5);
+          vec3 leafCol = alb * vec3(1.05, 1.0, 0.72) * (1.0 + 2.4 * backlit);
+          directDiff = leafCol * sunRadiance * shadow * leafDiff * 0.62;
+        } else {
+          if (geoNdl > -0.03) {
+            shadow = samplePiscineShadow(vWPos, N, max(geoNdl, 0.0));
+          }
+          float wrap = ss(-0.04, 0.09, geoNdl);
+          directDiff = sunRadiance * shadow * shNdl * wrap;
+        }
+
+        // ------------------------------------------------------------------
+        // 2. Cleanroom 6-Lobe Ambient-Cube Multi-Bounce Global Illumination!
+        // ------------------------------------------------------------------
+        vec4 giSample;
+        if (uExterior > 0.5) {
+          // Exterior coastal surfaces blend sunlit turquoise sky + GI portal glow near windows
+          vec3 skyHem = mix(vec3(0.18, 0.21, 0.18), vec3(0.55, 0.72, 0.96), detailN.y * 0.5 + 0.5);
+          vec3 warmSunFill = vec3(0.32, 0.24, 0.14) * max(dot(detailN, -uPiscineSunW), 0.0);
+          giSample = vec4(skyHem * 0.85 + warmSunFill, 1.0);
+        } else {
+          vec3 sampleLP = lp + ln * 0.14;
+          giSample = sampleCleanroomGI(sampleLP, detailL);
+        }
+        float archAO = uExterior > 0.5 ? 1.0 : architecturalAO(lp, ln);
+        vec3 indirectIrr = giSample.rgb * (0.64 + 0.48 * giSample.a) * archAO;
+
+        // ------------------------------------------------------------------
+        // 3. Physical Dielectric Glaze / Water Fresnel + GGX Specular + Planar Mirror!
+        // ------------------------------------------------------------------
+        float dielectricF0 = mix(mix(0.034, 0.0426, glaze), 0.0201, water.y);
+        vec3 F0 = mix(vec3(dielectricF0), alb, metal);
+        float ndv = sat(dot(detailN, V));
+        vec3 fresnel = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - ndv, 5.0);
+
+        vec3 diffAlb = alb * (1.0 - metal * 0.90) * (1.0 - fresnel * max(glaze, water.x));
+
+        vec3 color = vec3(0.0);
+        if (uMatKind > 6.5 && uMatKind < 7.5) {
+          color = directDiff + alb * indirectIrr * 0.92;
+        } else {
+          vec3 H = normalize(V + uPiscineSunW);
+          directSpec = piscineGGX(F0, detailN, H, V, max(shNdl, 0.001), max(0.06, rough)) *
+            sunRadiance * shadow * shNdl * ss(-0.04, 0.09, geoNdl);
+          color = diffAlb * (indirectIrr + directDiff) + directSpec;
+
+          // Real-Time Planar Mirror Reflection on Standing Pool Puddles (matKind == 1) & Deep Water (matKind == 5)!
+          // Note: Upper deck (matKind == 3) sits 1.14m above the pool mirror plane, so it uses
+          // physically-consistent directional glossy Fresnel rather than pool-plane projection!
+          vec3 R = reflect(-V, detailN);
+          vec3 RL = normalize(mat3(uInvPoolMat) * R);
+          float winDir = ss(-0.12, 0.82, -RL.x) * ss(-0.08, 0.62, RL.y);
+          vec3 envRefl = mix(indirectIrr * 0.58, vec3(1.65, 1.35, 0.92), winDir * (1.0 - rough));
+
+          bool isPoolMirrorSurface = (uMatKind > 0.5 && uMatKind < 1.5) || (uMatKind > 4.5 && uMatKind < 5.5);
+          if (uMirrorPass < 0.5 && uReflectionsOn > 0.5 && isPoolMirrorSurface && water.y > 0.01) {
+            vec4 mClip = uMirrorVP * vec4(vWPos, 1.0);
+            if (mClip.w > 0.05) {
+              vec2 mUv = mClip.xy / mClip.w * 0.5 + 0.5;
+              mUv += bumpSlope * 0.05;
+              if (mUv.x > 0.004 && mUv.x < 0.996 && mUv.y > 0.004 && mUv.y < 0.996) {
+                vec3 mirrorCol = texture(uMirrorMap, mUv).rgb;
+                // Convert raw cerulean sky dome pixels inside uMirrorMap into authentic
+                // dark-vault moody reflection with gleaming pearl-gold arched window reflections!
+                float mLuma = dot(mirrorCol, vec3(0.21, 0.71, 0.07));
+                float skyBlueRatio = mirrorCol.b / max(mirrorCol.r + 0.015, 0.015);
+                float isSkyPixel = ss(1.32, 2.15, skyBlueRatio) * ss(0.06, 0.25, mirrorCol.b);
+                float towardWin = ss(0.08, 0.78, -RL.x);
+                vec3 pearlWindowSky = mix(vec3(0.16, 0.20, 0.22), vec3(1.32, 1.08, 0.74), towardWin);
+                mirrorCol = mix(mirrorCol, pearlWindowSky * (0.45 + 0.65 * clamp(mLuma, 0.15, 1.35)), isSkyPixel * 0.94);
+                float reflW = clamp(water.y, 0.0, 1.0) * (1.0 - rough * 1.6);
+                envRefl = mix(envRefl, mirrorCol, clamp(reflW, 0.0, 1.0));
+              }
+            }
+          }
+          // Physical water Fresnel: dark glassy ink-black puddles & deep emerald stagnant water
+          // with crisp gleaming window/mullion reflections (matching Afterlight!)
+          float specWeight = mix(0.32, 1.0, max(glaze, max(water.x, metal)));
+          float puddleFresnel = (uMatKind > 4.5 && uMatKind < 5.5)
+            ? 0.58
+            : (isPoolMirrorSurface ? mix(1.0, 0.88, water.y) : 1.0);
+          color += envRefl * fresnel * specWeight * puddleFresnel * (0.52 + 0.48 * archAO);
+        }
+
+        // ------------------------------------------------------------------
+        // 4. Real-Time Flashlight + Dynamic Flashlight Bounce GI (Key F)
+        // ------------------------------------------------------------------
+        color += evalPiscineTorch(vWPos, detailN, alb);
+        color += uEmissive;
+
+        // ------------------------------------------------------------------
+        // 5. Seamless Coastal Aerial Perspective (when viewing from Ocean / Sea)
+        // ------------------------------------------------------------------
+        float farHaze = ss(75.0, 320.0, camDist) * 0.58;
+        color = mix(color, vec3(0.46, 0.66, 0.84), farHaze);
+
+        // If camera dives underwater while looking up at coastal seawall, apply ocean water fog
+        if (uCamPos.y < uWaveHeight - 0.15 && vWPos.y < uWaveHeight + 0.2) {
+          float uwFade = ss(2.0, 48.0, camDist);
+          color = mix(color, vec3(0.015, 0.14, 0.24), uwFade * 0.85);
+        }
+
+        fragColor = vec4(max(color, vec3(0.0)), alpha);
       }
     `,
   });
+
   attachSharedUniforms(mat, sharedUniforms);
   return mat;
 }
 
 // ============================================================================
-// 3. Architectural Geometry Helpers
+// 3. Geometry Helper Utilities
 // ============================================================================
-function addBox(parent, w, h, d, x, y, z, mat, rx = 0, ry = 0, rz = 0) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-  mesh.position.set(x, y, z);
-  if (rx || ry || rz) mesh.rotation.set(rx, ry, rz);
-  parent.add(mesh);
-  return mesh;
-}
-
-function addCyl(parent, rt, rb, h, segs, x, y, z, mat, rx = 0, ry = 0, rz = 0) {
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, segs), mat);
-  mesh.position.set(x, y, z);
-  if (rx || ry || rz) mesh.rotation.set(rx, ry, rz);
-  parent.add(mesh);
-  return mesh;
-}
-
-function buildArchedWallBay(bayWidth, baseH, springY, archR, topY, thickness, mat) {
-  // Extruded masonry arch spandrel from springY to topY with clean semicircular cutout!
+function createArchedWallGeometry(totalLen, totalH, thickness, archCenters, archW, sillY, archSpringY) {
+  const halfLen = totalLen * 0.5;
   const shape = new THREE.Shape();
-  const hw = bayWidth * 0.5;
-  shape.moveTo(-hw, springY);
-  shape.lineTo(-hw, topY);
-  shape.lineTo(hw, topY);
-  shape.lineTo(hw, springY);
-  shape.lineTo(archR, springY);
-  // Semicircular arch cutout from +archR -> -archR
-  const segs = 16;
-  for (let i = 1; i <= segs; i++) {
-    const a = (i / segs) * Math.PI;
-    shape.lineTo(Math.cos(a) * archR, springY + Math.sin(a) * archR);
-  }
+  shape.moveTo(-halfLen, 0);
+  shape.lineTo(halfLen, 0);
+  shape.lineTo(halfLen, totalH);
+  shape.lineTo(-halfLen, totalH);
   shape.closePath();
 
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
-  geo.translate(0, 0, -thickness * 0.5);
-  // Rotate so shape width runs along local Z and extrusion thickness along local X
+  const r = archW * 0.5;
+  for (let i = 0; i < archCenters.length; i++) {
+    const cz = archCenters[i];
+    const hole = new THREE.Path();
+    hole.moveTo(cz - r, sillY);
+    hole.lineTo(cz + r, sillY);
+    hole.lineTo(cz + r, archSpringY);
+    hole.absarc(cz, archSpringY, r, 0, Math.PI, false);
+    hole.lineTo(cz - r, sillY);
+    shape.holes.push(hole);
+  }
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: false,
+    curveSegments: 22,
+  });
+  // Map shape X->Z, shape Y->Y, extrude Z->X so wall lies in YZ plane centered at X=0
   geo.rotateY(Math.PI * 0.5);
-  return new THREE.Mesh(geo, mat);
+  geo.translate(-thickness * 0.5, 0, 0);
+
+  // Clean world-meter UVs for crisp plaster & brick tiling
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = Math.abs(norm.getX(i));
+    if (nx > 0.5) {
+      uv.setXY(i, z * 0.24, y * 0.24);
+    } else {
+      uv.setXY(i, x * 0.24, y * 0.24);
+    }
+  }
+  uv.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createColonnadeArchFasciaGeometry(totalLen, bottomY, topY, thickness, archCenters, archW) {
+  const halfLen = totalLen * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-halfLen, bottomY);
+  shape.lineTo(halfLen, bottomY);
+  shape.lineTo(halfLen, topY);
+  shape.lineTo(-halfLen, topY);
+  shape.closePath();
+
+  const r = archW * 0.5;
+  const springY = bottomY + 0.05;
+  for (let i = 0; i < archCenters.length; i++) {
+    const cz = archCenters[i];
+    const hole = new THREE.Path();
+    hole.moveTo(cz - r, bottomY - 0.02);
+    hole.lineTo(cz + r, bottomY - 0.02);
+    hole.lineTo(cz + r, springY);
+    hole.absarc(cz, springY, r, 0, Math.PI, false);
+    hole.lineTo(cz - r, bottomY - 0.02);
+    shape.holes.push(hole);
+  }
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: false,
+    curveSegments: 18,
+  });
+  geo.rotateY(Math.PI * 0.5);
+  geo.translate(-thickness * 0.5, 0, 0);
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, pos.getZ(i) * 0.25, pos.getY(i) * 0.25);
+  }
+  uv.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createCurvedTubeGeo(points, radius = 0.036, tubularSegs = 28, radialSegs = 8) {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+  return new THREE.TubeGeometry(curve, tubularSegs, radius, radialSegs, false);
 }
 
 // ============================================================================
-// 4. Volumetric Golden Sunbeams + 1,800 GPU Sunlit Dust Motes
+// 4. Floating Golden Sunlit Dust Motes inside the Bathhouse Hall
 // ============================================================================
-function buildVolumetricSunbeams(sharedUniforms, poolGroup) {
-  const mat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    uniforms: {},
-    vertexShader: /* glsl */ `
-      out vec2 vUv;
-      out vec3 vWPos;
-      out vec3 vNorm;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWPos = wp.xyz;
-        vNorm = normalize(mat3(modelMatrix) * normal);
-        vUv = uv;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      ${MEDIUM_GLSL}
-      in vec2 vUv;
-      in vec3 vWPos;
-      in vec3 vNorm;
-      layout(location = 0) out vec4 fragColor;
-      void main() {
-        if (uCamPos.y < -0.2) discard;
-        vec3 V = normalize(uCamPos - vWPos);
-        // Edge-softening Fresnel so crossed planes look purely volumetric (zero hard card edges!)
-        float facing = pow(abs(dot(normalize(vNorm), V)), 0.75);
-        float along = (1.0 - vUv.y) * ss(0.0, 0.14, vUv.y);
-        float across = sin(vUv.x * 3.14159);
-        across = pow(max(across, 0.0), 1.45);
-        // Subtle moving dust-mote shimmer streaks inside the sunbeams
-        float streak = 0.72 + 0.28 * sin(vUv.x * 24.0 + sin(uTime * 0.35 + vUv.y * 5.0));
-        float distFade = 1.0 - ss(55.0, 125.0, length(uCamPos - vWPos));
-        float alpha = facing * along * across * streak * distFade * 0.145;
-        if (alpha < 0.002) discard;
-        vec3 beamCol = mix(vec3(1.22, 0.88, 0.44), vec3(1.45, 1.18, 0.76), vUv.y);
-        fragColor = vec4(beamCol * alpha, alpha);
-      }
-    `,
-  });
-  attachSharedUniforms(mat, sharedUniforms);
+function buildSunlitDustMotes(sharedUniforms, giUniforms, root) {
+  const maxMotes = 2200;
+  const rng = createRng(4117);
+  const pos = new Float32Array(maxMotes * 3);
+  const phase = new Float32Array(maxMotes);
+  const size = new Float32Array(maxMotes);
 
-  const beamGroup = new THREE.Group();
-  const beamGeo = new THREE.PlaneGeometry(2.75, 18.5, 1, 1);
-  // Shift pivot to top of beam so it slants cleanly from window top down across the pool!
-  beamGeo.translate(0, -9.25, 0);
+  for (let i = 0; i < maxMotes; i++) {
+    // Cluster dust motes heaviest along the sunlit window & diagonal shaft zone!
+    const inShaft = rng() < 0.72;
+    pos[i * 3 + 0] = inShaft ? -9.4 + rng() * 14.5 : -9.4 + rng() * 19.0;
+    pos[i * 3 + 1] = -1.6 + rng() * 11.8;
+    pos[i * 3 + 2] = -14.8 + rng() * 29.4;
+    phase[i] = rng() * Math.PI * 2;
+    size[i] = 0.55 + rng() * 1.45;
+  }
 
-  // Slanted golden sunbeams pouring through ALL 8 arched sunburst windows!
-  const sunDir = new THREE.Vector3(0.72, -0.54, 0.43).normalize();
-  const qBeam = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), sunDir);
-  for (let i = 0; i < 8; i++) {
-    const bz = -14.0 + i * 4.0;
-    for (let k = 0; k < 2; k++) {
-      const m = new THREE.Mesh(beamGeo, mat);
-      m.position.set(-9.15, 7.15, bz);
-      m.quaternion.copy(qBeam);
-      m.rotateY((k === 0 ? 0.38 : -0.38));
-      m.renderOrder = 16;
-      beamGroup.add(m);
-    }
-  }
-  // 3 skylight shafts slanting down from the broken barrel-vault roof holes
-  const skyGeo = new THREE.PlaneGeometry(3.2, 14.5, 1, 1);
-  skyGeo.translate(0, -7.25, 0);
-  for (const [sx, sz] of [[-3.6, -10.0], [-2.8, -2.2], [-3.4, 5.8]]) {
-    const m = new THREE.Mesh(skyGeo, mat);
-    m.position.set(sx, 11.4, sz);
-    m.quaternion.copy(qBeam);
-    m.renderOrder = 16;
-    beamGroup.add(m);
-  }
-  poolGroup.add(beamGroup);
-
-  // 1,800 GPU-animated sunlit floating dust motes inside the pool hall!
-  const MAX_MOTES = 1800;
-  const pos = new Float32Array(MAX_MOTES * 3);
-  const seed = new Float32Array(MAX_MOTES * 4);
-  const rng = createRng(6219);
-  for (let i = 0; i < MAX_MOTES; i++) {
-    pos[i * 3 + 0] = -8.5 + rng() * 17.5;
-    pos[i * 3 + 1] = -0.5 + rng() * 9.5;
-    pos[i * 3 + 2] = -15.5 + rng() * 31.0;
-    seed[i * 4 + 0] = rng();
-    seed[i * 4 + 1] = rng();
-    seed[i * 4 + 2] = rng();
-    seed[i * 4 + 3] = 0.6 + rng() * 1.4;
-  }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  moteGeo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
-  moteGeo.setDrawRange(0, MAX_MOTES);
+  moteGeo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+  moteGeo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
 
   const moteMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -1035,30 +1422,49 @@ function buildVolumetricSunbeams(sharedUniforms, poolGroup) {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     uniforms: {
+      uPiscineShadowMap: giUniforms.uPiscineShadowMap,
+      uPiscineShadowMat: giUniforms.uPiscineShadowMat,
+      uPiscineSunW: giUniforms.uPiscineSunW,
       uMoteScale: { value: 380.0 },
+      uShaftsOn: { value: 1.0 },
+      uMirrorPass: giUniforms.uMirrorPass,
     },
     vertexShader: /* glsl */ `
-      in vec4 aSeed;
       uniform float uTime;
-      uniform vec3 uCamPos;
       uniform float uMoteScale;
+      uniform float uShaftsOn;
+      uniform float uMirrorPass;
+      uniform sampler2D uPiscineShadowMap;
+      uniform mat4 uPiscineShadowMat;
+      attribute float aPhase;
+      attribute float aSize;
       out float vAlpha;
       void main() {
-        vec3 lp = position;
-        float t = uTime * (0.28 + 0.25 * aSeed.x);
-        lp.x += sin(t + aSeed.y * 19.0) * 0.55;
-        lp.y += cos(t * 0.8 + aSeed.z * 23.0) * 0.35;
-        lp.z += sin(t * 0.65 + aSeed.x * 17.0) * 0.45;
-        vec4 wp = modelMatrix * vec4(lp, 1.0);
-        vec4 clip = projectionMatrix * viewMatrix * wp;
-        gl_Position = clip;
-        float dist = max(clip.w, 0.4);
-        gl_PointSize = clamp((0.032 * aSeed.w * uMoteScale) / dist, 1.5, 6.5);
-        // Brightest near the sunlit west/south window side!
-        float sunZone = 1.0 - smoothstep(-2.0, 8.5, lp.x);
-        float twinkle = 0.45 + 0.55 * sin(uTime * 2.2 + aSeed.y * 40.0);
-        float nearVis = smoothstep(0.6, 2.4, dist) * (1.0 - smoothstep(26.0, 52.0, dist));
-        vAlpha = (uCamPos.y < -0.2 ? 0.0 : 1.0) * nearVis * (0.18 + 0.82 * sunZone) * twinkle * 0.55;
+        if (uShaftsOn < 0.5 || uMirrorPass > 0.5) {
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          gl_PointSize = 0.0;
+          vAlpha = 0.0;
+          return;
+        }
+        vec3 p = position;
+        p.x += sin(uTime * 0.24 + aPhase) * 0.36;
+        p.y += cos(uTime * 0.19 + aPhase * 1.37) * 0.28 + mod(uTime * 0.04 + aPhase, 1.8) * 0.15;
+        p.z += sin(uTime * 0.21 + aPhase * 0.73) * 0.36;
+        vec4 wp = modelMatrix * vec4(p, 1.0);
+
+        // Only light up motes that actually float inside a real shadowed sunbeam!
+        vec4 sc = uPiscineShadowMat * wp;
+        vec3 q = sc.xyz / max(sc.w, 1e-5);
+        float inSun = 0.2;
+        if (q.x > 0.005 && q.x < 0.995 && q.y > 0.005 && q.y < 0.995 && q.z < 1.0) {
+          inSun = texture(uPiscineShadowMap, q.xy).r > (q.z - 0.002) ? 1.0 : 0.08;
+        }
+        vec4 mv = viewMatrix * wp;
+        float dist = max(-mv.z, 0.6);
+        gl_PointSize = clamp((aSize * 0.022 * uMoteScale) / dist, 1.2, 6.2);
+        float twinkle = 0.52 + 0.48 * sin(uTime * 1.9 + aPhase * 5.0);
+        vAlpha = inSun * twinkle * (1.0 - smoothstep(6.0, 32.0, dist)) * smoothstep(0.6, 2.2, dist) * 0.58;
+        gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -1069,22 +1475,23 @@ function buildVolumetricSunbeams(sharedUniforms, poolGroup) {
         vec2 c = gl_PointCoord * 2.0 - 1.0;
         float r2 = dot(c, c);
         if (r2 > 1.0) discard;
-        float a = pow(1.0 - r2, 2.0) * vAlpha;
-        fragColor = vec4(vec3(1.25, 1.04, 0.68) * a, a);
+        float soft = pow(1.0 - r2, 2.2);
+        fragColor = vec4(vec3(1.85, 1.32, 0.72) * soft * vAlpha, soft * vAlpha);
       }
     `,
   });
   attachSharedUniforms(moteMat, sharedUniforms);
-  const motes = new THREE.Points(moteGeo, moteMat);
-  motes.frustumCulled = false;
-  motes.renderOrder = 17;
-  poolGroup.add(motes);
 
-  return { beamGeo, skyGeo, mat, moteGeo, moteMat, maxMotes: MAX_MOTES };
+  const motes = new THREE.Points(moteGeo, moteMat);
+  motes.userData.noShadow = true;
+  motes.frustumCulled = false;
+  root.add(motes);
+
+  return { moteGeo, moteMat, maxMotes };
 }
 
 // ============================================================================
-// 5. Main Assembly — Complete Afterlight · Piscine des Ormes Coastal Pavilion
+// 5. Main Builder: compilePiscineDesOrmes(sharedUniforms)
 // ============================================================================
 export function compilePiscineDesOrmes(sharedUniforms) {
   const root = new THREE.Group();
@@ -1094,878 +1501,1322 @@ export function compilePiscineDesOrmes(sharedUniforms) {
   root.updateMatrixWorld(true);
 
   const invPoolMat = new THREE.Matrix4().copy(root.matrixWorld).invert();
-  const torchUniform = { value: 0.0 };
 
-  // Procedural Canvas PBR Textures
-  const tileWallTex = createPoolWallTileTexture();
-  const tileFloorTex = createPoolFloorTileTexture();
+  // 1. Bake Cleanroom 2-Bounce 6-Lobe 3D Global Illumination Volumes!
+  const giBaked = bakeCleanroomGIVolumes();
+
+  // 2. Create Dedicated 2048x2048 Bathhouse Shadow Map & Real-Time Planar Mirror System!
+  const shadowSys = createPiscineShadowSystem();
+  const mirrorSys = createPiscineMirrorSystem();
+
+  // Shared GI / Lighting Uniforms passed to every Piscine PBR material & Atmosphere Pass
+  const giUniforms = {
+    uSkyVolume: { value: giBaked.skyVolume },
+    uBounceVolume: { value: giBaked.bounceVolume },
+    uPiscineShadowMap: { value: shadowSys.depthTex },
+    uMirrorMap: { value: mirrorSys.texture },
+    uPiscineShadowMat: { value: shadowSys.shadowMatrix },
+    uMirrorVP: { value: mirrorSys.mirrorVP },
+    uInvPoolMat: { value: invPoolMat },
+    uGiGridOrigin: { value: giBaked.gridOrigin },
+    uGiGridSize: { value: giBaked.gridSize },
+    uGiGridDims: { value: giBaked.gridDims },
+    uPiscineSunW: { value: PISCINE_SUN_WORLD },
+    uPiscineSunL: { value: PISCINE_SUN_LOCAL },
+    uGIBounce: { value: 1.0 },
+    uReflectionsOn: { value: 1.0 },
+    uMirrorPass: { value: 0.0 },
+    uMirrorClipY: { value: -1.16 },
+    uTorchOn: { value: 0.0 },
+    uTorchHitPos: { value: new THREE.Vector3() },
+    uTorchHitNorm: { value: new THREE.Vector3(0, 1, 0) },
+    uTorchHitCol: { value: new THREE.Vector3(0.8, 0.7, 0.5) },
+    uTorchBouncePower: { value: 0.0 },
+  };
+
+  // Half-Res Shadow-Marched Volumetric Sun Shafts + Screen-Space Contact AO + Cross-Bilateral Blur
+  const atmosphereMat = createPiscineAtmospherePass(giUniforms);
+  const atmoBlurMat = createPiscineAtmoBlurPass();
+
+  // 3. Procedural PBR Texture Set
+  const noiseTex = createSeamlessNoiseTexture();
+  const wallTileTex = createPoolWallTileTexture();
+  const floorTileTex = createPoolFloorTileTexture();
   const plasterTex = createPlasterWallTexture();
-  const deckTex = createStoneDeckTexture();
-  const dolphinTex = createDolphinMuralTexture();
-  const friezeTex = createArtDecoFriezeTexture();
-  const signVestTex = createSignTexture('VESTIAIRES');
-  const signDouchTex = createSignTexture('DOUCHES');
-  const signPetitTex = createSignTexture('PETIT BAIN');
-  const signDefTex = createSignTexture('DÉFENSE DE PLONGER', '#d8cfc0', '#843426', '#74281e');
+  const deckTex = createDeckConcreteTexture();
+  const rustTex = createRustMetalTexture();
+  const woodTex = createWoodTexture();
+  const muralTex = createDolphinMuralTexture();
+  const friezeTex = createFriezeTexture();
+  const graffitiTex = createGraffitiDecalTexture();
+  const foliageTex = createNaturalFoliageTexture();
+  const brokenGlassTex = createBrokenGlassTexture();
 
-  // Shared Afterlight PBR Materials
-  const mkMat = (opts) => createAfterlightMaterial(sharedUniforms, { ...opts, invPoolMat, torchUniform });
+  const foliageDepthMat = shadowSys.makeDepthMat(foliageTex, true);
 
-  const wallTileMat = mkMat({ map: tileWallTex, tint: [1.0, 1.0, 1.0], uvScale: [3.2, 1.0], roughness: 0.34 });
-  const floorTileMat = mkMat({ map: tileFloorTex, tint: [1.02, 1.0, 0.96], uvScale: [4.2, 7.6], roughness: 0.36, puddleFloor: true });
-  const laneStripeMat = mkMat({ tint: [0.06, 0.14, 0.22], roughness: 0.26, puddleFloor: true });
-  const copingMat = mkMat({ map: deckTex, tint: [1.18, 1.15, 1.08], uvScale: [2.0, 2.0], roughness: 0.48 });
-  const deckMat = mkMat({ map: deckTex, tint: [0.94, 0.90, 0.82], uvScale: [4.5, 6.5], roughness: 0.68 });
-  const plasterMat = mkMat({ map: plasterTex, tint: [0.96, 0.92, 0.84], uvScale: [2.5, 2.0], roughness: 0.84, doubleSide: true });
-  const exteriorStoneMat = mkMat({ map: plasterTex, tint: [0.88, 0.85, 0.78], uvScale: [3.0, 2.2], roughness: 0.82, exteriorOnly: true });
-  const vaultMat = mkMat({ map: plasterTex, tint: [0.46, 0.44, 0.40], uvScale: [4.0, 3.0], roughness: 0.90, doubleSide: true });
-  const ironMat = mkMat({ tint: [0.09, 0.095, 0.10], roughness: 0.55, metalness: 0.65 });
-  const darkRecessMat = mkMat({ tint: [0.025, 0.028, 0.032], roughness: 0.96 });
-  const rustRailMat = mkMat({ tint: [0.58, 0.36, 0.20], roughness: 0.38, metalness: 0.58 });
-  const concreteMat = mkMat({ map: plasterTex, tint: [0.80, 0.78, 0.72], uvScale: [1.5, 1.5], roughness: 0.76 });
-  const woodMat = mkMat({ tint: [0.40, 0.24, 0.13], roughness: 0.84 });
-  const bagRedMat = mkMat({ tint: [0.58, 0.14, 0.10], roughness: 0.76 });
-  const lifeBuoyMat = mkMat({ tint: [0.94, 0.29, 0.11], roughness: 0.44 });
-  const vineMat = mkMat({ tint: [0.13, 0.32, 0.06], roughness: 0.76, doubleSide: true });
-  const muralMat = mkMat({ map: dolphinTex, tint: [1.06, 1.0, 0.92], uvScale: [1, 1], roughness: 0.72 });
-  const friezeMat = mkMat({ map: friezeTex, tint: [1.0, 0.98, 0.92], uvScale: [6.0, 1.0], roughness: 0.68 });
-
-  // --------------------------------------------------------------------------
-  // A. Massive Coastal Seawall Foundation & Sunlit Seaside Promenade Terrace
-  //    (Hollow under the recessed 22m × 10.4m pool basin so tiles & water show!)
-  // --------------------------------------------------------------------------
-  // Solid lower bedrock plinth strictly BELOW the deep pool floor (top at y = -2.65m!)
-  addBox(root, 27.0, 3.6, 39.2, -1.2, -4.45, 0.0, exteriorStoneMat);
-  // 4 Perimeter Seawall Retaining Skirts strictly OUTSIDE lx ∈ [-5.2, +5.2], lz ∈ [-11.8, +10.2]!
-  addBox(root, 9.4, 2.55, 39.2, -9.95, -1.42, 0.0, exteriorStoneMat); // South seaside skirt (lx = -14.65..-5.25)
-  addBox(root, 6.6, 2.55, 39.2, 8.55, -1.42, 0.0, exteriorStoneMat);  // North inland skirt (lx = +5.25..+11.85)
-  addBox(root, 10.6, 2.55, 9.4, 0.0, -1.42, 14.95, exteriorStoneMat); // East shallow end skirt (lz = +10.25..+19.65)
-  addBox(root, 10.6, 2.55, 7.8, 0.0, -1.42, -15.75, exteriorStoneMat);// West deep end skirt (lz = -19.65..-11.85)
-  // Broad seaside promenade walkway along the sunny South arched windows (lx = -9.6..-14.4)
-  addBox(root, 5.0, 0.45, 39.2, -12.1, -0.18, 0.0, exteriorStoneMat);
-  // Weathered low coastal stone parapet along the ocean promenade (with wide open stair gap in middle!)
-  addBox(root, 0.65, 0.95, 13.5, -14.2, 0.48, -12.6, exteriorStoneMat);
-  addBox(root, 0.65, 0.95, 13.5, -14.2, 0.48, 12.6, exteriorStoneMat);
-  // Broad weathered stone coastal stairs descending straight from promenade into the turquoise bay!
-  for (let s = 0; s < 10; s++) {
-    addBox(root, 1.05, 0.44, 11.2, -14.6 - s * 0.78, -0.22 - s * 0.36, 0.0, exteriorStoneMat);
-  }
-  // Seaside stone retaining terrace flanks on East & West ends
-  addBox(root, 22.0, 0.5, 3.6, 0.0, -0.2, 18.6, exteriorStoneMat);
-  addBox(root, 22.0, 0.5, 3.6, 0.0, -0.2, -18.6, exteriorStoneMat);
-
-  // --------------------------------------------------------------------------
-  // B. Interior Pool Surround Deck (Leaving Recessed 22m × 10.4m Basin Open!)
-  // --------------------------------------------------------------------------
-  // Basin spans lx ∈ [-5.2, +5.2], lz ∈ [-11.8, +10.2]
-  // South (window-side) deck strip: lx ∈ [-9.6, -5.2]
-  addBox(root, 4.4, 0.36, 33.8, -7.4, -0.18, 0.0, deckMat);
-  // North (colonnade-side) deck strip: lx ∈ [+5.2, +10.4]
-  addBox(root, 5.2, 0.36, 33.8, 7.8, -0.18, 0.0, deckMat);
-  // East (shallow entrance) broad deck: lz ∈ [+10.2, +16.9]
-  addBox(root, 10.6, 0.36, 6.7, 0.0, -0.18, 13.55, deckMat);
-  // West (deep diving-tower) deck: lz ∈ [-16.9, -11.8]
-  addBox(root, 10.6, 0.36, 5.1, 0.0, -0.18, -14.35, deckMat);
-
-  // White porcelain bullnose coping stones framing the entire pool perimeter
-  addBox(root, 0.48, 0.14, 22.6, -5.36, 0.04, -0.8, copingMat);
-  addBox(root, 0.48, 0.14, 22.6, 5.36, 0.04, -0.8, copingMat);
-  addBox(root, 11.2, 0.14, 0.48, 0.0, 0.04, 10.36, copingMat);
-  addBox(root, 11.2, 0.14, 0.48, 0.0, 0.04, -11.96, copingMat);
-
-  // --------------------------------------------------------------------------
-  // C. Recessed Tiled Swimming Pool Basin (Sloped Floor + Lanes + Puddles + Stairs)
-  // --------------------------------------------------------------------------
-  // Sloped tiled floor: y = -1.05 at shallow end (lz = +10.2) -> y = -2.35 at deep end (lz = -11.8)
-  const floorGeo = new THREE.PlaneGeometry(10.4, 22.0, 12, 24);
-  floorGeo.rotateX(-Math.PI * 0.5);
-  const flPos = floorGeo.attributes.position;
-  for (let i = 0; i < flPos.count; i++) {
-    const z = flPos.getZ(i) - 0.8; // [-11.8 .. +10.2]
-    const tDeep = THREE.MathUtils.clamp((10.2 - z) / 22.0, 0, 1);
-    const y = -1.05 - Math.pow(tDeep, 1.35) * 1.32;
-    flPos.setZ(i, z);
-    flPos.setY(i, y);
-  }
-  floorGeo.computeVertexNormals();
-  const floorMesh = new THREE.Mesh(floorGeo, floorTileMat);
-  root.add(floorMesh);
-
-  // 3 Dark-Navy Racing Lane Stripes + T-End Turn Marks along the sloped floor
-  for (const laneX of [-2.8, 0.0, 2.8]) {
-    const stripeGeo = new THREE.PlaneGeometry(0.26, 18.6, 1, 20);
-    stripeGeo.rotateX(-Math.PI * 0.5);
-    const sp = stripeGeo.attributes.position;
-    for (let i = 0; i < sp.count; i++) {
-      const z = sp.getZ(i) - 0.8;
-      const tDeep = THREE.MathUtils.clamp((10.2 - z) / 22.0, 0, 1);
-      sp.setZ(i, z);
-      sp.setY(i, -1.035 - Math.pow(tDeep, 1.35) * 1.32);
-    }
-    stripeGeo.computeVertexNormals();
-    const sm = new THREE.Mesh(stripeGeo, laneStripeMat);
-    sm.position.x = laneX;
-    root.add(sm);
-    // Cross-T turn markers at shallow & deep ends
-    addBox(root, 1.15, 0.025, 0.24, laneX, -1.10, 8.5, laneStripeMat);
-    addBox(root, 1.15, 0.025, 0.24, laneX, -2.27, -10.1, laneStripeMat);
-  }
-
-  // 4 Vertical Tiled Pool Basin Walls
-  addBox(root, 0.30, 2.65, 22.1, -5.25, -1.30, -0.8, wallTileMat);
-  addBox(root, 0.30, 2.65, 22.1, 5.25, -1.30, -0.8, wallTileMat);
-  addBox(root, 10.6, 1.25, 0.30, 0.0, -0.60, 10.25, wallTileMat);
-  addBox(root, 10.6, 2.65, 0.30, 0.0, -1.30, -11.85, wallTileMat);
-
-  // Wide Tiled Shallow Entry Steps descending from lz = +10.2 into the pool!
-  for (let st = 0; st < 4; st++) {
-    const stepD = 0.42;
-    const stepH = 0.24;
-    addBox(
-      root,
-      5.2,
-      stepH * (4 - st),
-      stepD,
-      0.0,
-      -1.08 + stepH * (4 - st) * 0.5,
-      10.0 - st * stepD,
-      copingMat
-    );
-  }
-
-  // Deeper Emerald Rainwater / Tidal Seawater Pool shimmering in the deep end (y = -1.78m!)
-  const deepWaterMat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
+  // 4. Cleanroom GI + Shadow + Mirror PBR Materials
+  const matPlaster = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: plasterTex,
+    tint: 0xd4cab8,
+    matKind: 0,
+    roughness: 0.86,
+    bumpStrength: 0.44,
+    doubleSide: true,
+  });
+  const matPlasterDark = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: plasterTex,
+    tint: 0x7b7265,
+    matKind: 0,
+    roughness: 0.90,
+    bumpStrength: 0.46,
+    doubleSide: true,
+  });
+  const matExteriorStone = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: plasterTex,
+    tint: 0xd8cab2,
+    matKind: 0,
+    roughness: 0.84,
+    bumpStrength: 0.42,
+    doubleSide: true,
+    exterior: true,
+  });
+  const matDeck = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: deckTex,
+    tint: 0xd8ceb9,
+    matKind: 3,
+    roughness: 0.78,
+    bumpStrength: 0.36,
+    uvScale: [1, 1],
+  });
+  const matCoping = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: deckTex,
+    tint: 0xe4dccb,
+    matKind: 3,
+    roughness: 0.62,
+    bumpStrength: 0.28,
+  });
+  const matPoolFloor = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: floorTileTex,
+    tint: 0xded9cc,
+    matKind: 1,
+    roughness: 0.34,
+    bumpStrength: 0.48,
+  });
+  const matPoolWall = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: wallTileTex,
+    tint: 0xd4dfd8,
+    matKind: 2,
+    roughness: 0.28,
+    bumpStrength: 0.46,
+    doubleSide: true,
+  });
+  const matIron = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: rustTex,
+    tint: 0x454341,
+    matKind: 4,
+    roughness: 0.66,
+    metalness: 0.62,
+    bumpStrength: 0.36,
+    doubleSide: true,
+  });
+  const matRustRail = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: rustTex,
+    tint: 0xb67746,
+    matKind: 4,
+    roughness: 0.56,
+    metalness: 0.48,
+    bumpStrength: 0.42,
+  });
+  const matWood = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: woodTex,
+    tint: 0xbf9f7b,
+    matKind: 0,
+    roughness: 0.84,
+    bumpStrength: 0.42,
+  });
+  const matMural = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: muralTex,
+    tint: 0xdfd8c8,
+    matKind: 0,
+    roughness: 0.66,
+    bumpStrength: 0.32,
+  });
+  const matFrieze = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: friezeTex,
+    tint: 0xd8d0bc,
+    matKind: 0,
+    roughness: 0.72,
+    bumpStrength: 0.30,
+  });
+  const matDeepWater = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    tint: 0xffffff,
+    matKind: 5,
+    roughness: 0.04,
     transparent: true,
     depthWrite: false,
-    uniforms: {
-      uInvPoolMat: { value: invPoolMat },
-    },
-    vertexShader: /* glsl */ `
-      out vec3 vWPos;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      ${MEDIUM_GLSL}
-      uniform mat4 uInvPoolMat;
-      in vec3 vWPos;
-      layout(location = 0) out vec4 fragColor;
-      void main() {
-        vec3 lp = (uInvPoolMat * vec4(vWPos, 1.0)).xyz;
-        float t = uTime;
-        vec2 n2 = vec2(
-          sin(lp.x * 4.5 + t * 1.1) * cos(lp.z * 3.8 - t * 0.9),
-          cos(lp.x * 3.2 - t * 0.8) * sin(lp.z * 5.1 + t * 1.2)
-        ) * 0.014;
-        vec3 wn = normalize(vec3(n2.x, 1.0, n2.y));
-        vec3 V = normalize(uCamPos - vWPos);
-        vec3 VL = normalize(mat3(uInvPoolMat) * V);
-        float fres = 0.06 + 0.90 * pow(1.0 - max(dot(wn, VL), 0.0), 4.0);
-        vec3 refl = reflect(-VL, wn);
-        vec3 env = vec3(0.06, 0.14, 0.13);
-        if (refl.x < -0.02) {
-          float tr = (-9.6 - lp.x) / refl.x;
-          vec3 hw = lp + refl * tr;
-          if (abs(hw.z) < 16.0 && hw.y > 1.8 && hw.y < 8.5) {
-            float bIdx = floor((hw.z + 16.0) / 4.0);
-            float bZ = hw.z - (-14.0 + bIdx * 4.0);
-            float wOpen = (1.0 - ss(1.42, 1.54, abs(bZ))) * ss(1.9, 2.1, hw.y);
-            env = mix(env, vec3(1.55, 1.25, 0.88), wOpen * 0.85);
-          }
-        }
-        vec3 body = vec3(0.035, 0.115, 0.105);
-        vec3 col = mix(body, env, fres);
-        float edgeFade = ss(-3.4, -5.8, lp.z);
-        fragColor = vec4(col, clamp(0.42 + fres * 0.52, 0.0, 0.92) * edgeFade);
-      }
-    `,
+    doubleSide: true,
   });
-  attachSharedUniforms(deepWaterMat, sharedUniforms);
-  const deepWaterGeo = new THREE.PlaneGeometry(10.2, 8.6);
-  deepWaterGeo.rotateX(-Math.PI * 0.5);
-  const deepWaterMesh = new THREE.Mesh(deepWaterGeo, deepWaterMat);
-  deepWaterMesh.position.set(0.0, -1.78, -7.5);
-  deepWaterMesh.renderOrder = 12;
-  root.add(deepWaterMesh);
+  const matBrokenGlass = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: brokenGlassTex,
+    tint: 0xdce4da,
+    matKind: 6,
+    transparent: true,
+    depthWrite: false,
+    doubleSide: true,
+  });
+  const matFoliage = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: foliageTex,
+    tint: 0xffffff,
+    matKind: 7,
+    roughness: 0.68,
+    bumpStrength: 0.22,
+    doubleSide: true,
+    alphaTest: 0.36,
+  });
+  const matGraffiti = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    map: graffitiTex,
+    tint: 0xd8cfc2,
+    matKind: 0,
+    roughness: 0.88,
+    transparent: true,
+    depthWrite: false,
+  });
+  const matDarkVoid = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    tint: 0x050607,
+    matKind: 0,
+    roughness: 0.98,
+  });
+  const matDuffelRed = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    tint: 0x922a1d,
+    matKind: 0,
+    roughness: 0.86,
+    bumpStrength: 0.38,
+  });
+  const matLeather = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    tint: 0x3b2618,
+    matKind: 0,
+    roughness: 0.58,
+    bumpStrength: 0.30,
+  });
+  const matLifeOrange = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    tint: 0xc65522,
+    matKind: 0,
+    roughness: 0.64,
+    bumpStrength: 0.25,
+  });
+  const matWhitePlastic = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+    tint: 0xd6d1c0,
+    matKind: 0,
+    roughness: 0.42,
+    bumpStrength: 0.16,
+  });
 
-  // Curved Rusted Chrome Handrails descending the shallow entry stairs (signature foreground of 11_view_start.png!)
-  for (const hx of [-2.45, 2.45]) {
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(hx, 0.0, 10.65),
-      new THREE.Vector3(hx, 0.92, 10.62),
-      new THREE.Vector3(hx, 0.90, 9.85),
-      new THREE.Vector3(hx, 0.18, 8.55),
-      new THREE.Vector3(hx, -1.08, 8.50),
-    ]);
-    root.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.036, 8, false), rustRailMat));
-  }
+  // Track floor/water meshes that should be hidden during the planar mirror pass
+  // so the mirror camera underneath the pool floor never gets blocked by the floor!
+  const mirrorHiddenMeshes = [];
 
-  // 4 Vertical Rusted Pool Ladders along the South & North pool walls
-  const addPoolLadder = (sideX, zPos) => {
-    const sgn = sideX < 0 ? 1 : -1; // points inward into pool
-    for (const dz of [-0.26, 0.26]) {
-      const c = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(sideX - sgn * 0.35, 0.0, zPos + dz),
-        new THREE.Vector3(sideX - sgn * 0.35, 0.85, zPos + dz),
-        new THREE.Vector3(sideX + sgn * 0.12, 0.85, zPos + dz),
-        new THREE.Vector3(sideX + sgn * 0.14, -1.55, zPos + dz),
-      ]);
-      root.add(new THREE.Mesh(new THREE.TubeGeometry(c, 18, 0.028, 8, false), rustRailMat));
+  const addBox = (w, h, d, x, y, z, mat, opts = {}) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    if (opts.uvTile) {
+      const pos = geo.attributes.position;
+      const norm = geo.attributes.normal;
+      const uv = geo.attributes.uv;
+      const s = opts.uvTile;
+      for (let i = 0; i < pos.count; i++) {
+        const ax = Math.abs(norm.getX(i));
+        const ay = Math.abs(norm.getY(i));
+        if (ay > 0.5) uv.setXY(i, pos.getX(i) * s, pos.getZ(i) * s);
+        else if (ax > 0.5) uv.setXY(i, pos.getZ(i) * s, pos.getY(i) * s);
+        else uv.setXY(i, pos.getX(i) * s, pos.getY(i) * s);
+      }
+      uv.needsUpdate = true;
     }
-    for (let r = 0; r < 5; r++) {
-      addBox(root, 0.04, 0.03, 0.52, sideX + sgn * 0.14, -0.18 - r * 0.32, zPos, rustRailMat);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    if (opts.rx) mesh.rotation.x = opts.rx;
+    if (opts.ry) mesh.rotation.y = opts.ry;
+    if (opts.rz) mesh.rotation.z = opts.rz;
+    if (opts.noShadow) mesh.userData.noShadow = true;
+    if (opts.hideInMirror) mirrorHiddenMeshes.push(mesh);
+    root.add(mesh);
+    return mesh;
+  };
+
+  // ==========================================================================
+  // A. Coastal Stone Seawall, Perimeter Foundation Skirt & Ocean Promenade Steps
+  //    (CRITICAL: Sub-foundation slab stays at top y = -2.85, strictly BELOW the
+  //     deepest -2.68m pool basin floor, with hollow perimeter seawalls so the
+  //     2.7m-deep recessed ceramic pool basin is 100% open & unburied!)
+  // ==========================================================================
+  // Deep sub-basin seawall base slab (top at y = -2.65, bottom at y = -7.85 -> covers raised y=2.95 seawall!)
+  addBox(27.0, 5.2, 38.0, 0.2, -5.25, -0.2, matExteriorStone, {
+    uvTile: 0.20,
+    hideInMirror: true,
+    noShadow: true,
+  });
+  // 4 Perimeter Seawall Retaining Skirts offset 0.30m OUTSIDE the tiled pool basin walls (ZERO Z-fighting!)
+  addBox(8.0, 2.75, 38.0, -9.65, -1.42, -0.2, matExteriorStone, { uvTile: 0.22, hideInMirror: true });
+  addBox(8.2, 2.75, 38.0, 9.75, -1.42, -0.2, matExteriorStone, { uvTile: 0.22, hideInMirror: true });
+  addBox(11.6, 2.75, 6.4, 0.0, -1.42, -16.1, matExteriorStone, { uvTile: 0.22, hideInMirror: true });
+  addBox(11.6, 2.75, 7.8, 0.0, -1.42, 15.0, matExteriorStone, { uvTile: 0.22, hideInMirror: true });
+
+  // Seaside stone terrace apron & monumental steps leading straight down into the bay
+  addBox(4.2, 2.6, 34.4, -12.3, -1.45, -0.2, matExteriorStone, {
+    uvTile: 0.24,
+    hideInMirror: true,
+  });
+  for (let s = 0; s < 7; s++) {
+    addBox(1.15, 0.42, 16.0, -14.7 - s * 0.92, -0.35 - s * 0.36, 0.0, matExteriorStone, {
+      uvTile: 0.35,
+      hideInMirror: true,
+    });
+  }
+  // Low coastal stone parapet with weathered piers along the ocean promenade
+  addBox(0.55, 0.85, 8.8, -14.1, 0.35, -12.2, matExteriorStone, { uvTile: 0.35 });
+  addBox(0.55, 0.85, 8.8, -14.1, 0.35, 12.2, matExteriorStone, { uvTile: 0.35 });
+
+  // ==========================================================================
+  // B. Recessed Sloped Tiled Pool Basin, Coping Stones, Drain Grate & Shallow Steps
+  // ==========================================================================
+  // Poolside concrete promenade decks (4 slabs framing the recessed basin)
+  addBox(5.1, 0.4, 32.8, -7.68, -0.2, -0.2, matDeck, { uvTile: 0.32, hideInMirror: true }); // South window deck
+  addBox(5.2, 0.4, 32.8, 7.75, -0.2, -0.2, matDeck, { uvTile: 0.32, hideInMirror: true }); // North colonnade deck
+  addBox(10.6, 0.4, 5.4, 0.0, -0.2, 13.3, matDeck, { uvTile: 0.32, hideInMirror: true }); // East shallow hero deck
+  addBox(10.6, 0.4, 4.2, 0.0, -0.2, -14.5, matDeck, { uvTile: 0.32, hideInMirror: true }); // West diving tower deck
+
+  // Sloped ceramic-tiled pool basin floor (custom subdivided grid matching getPoolFloorY)
+  const floorSegX = 20;
+  const floorSegZ = 44;
+  const basinW = POOL_BOUNDS.xMax - POOL_BOUNDS.xMin;
+  const basinL = POOL_BOUNDS.zMax - POOL_BOUNDS.zMin;
+  const floorGeo = new THREE.PlaneGeometry(basinW, basinL, floorSegX, floorSegZ);
+  floorGeo.rotateX(-Math.PI * 0.5);
+  const fPos = floorGeo.attributes.position;
+  const fUv = floorGeo.attributes.uv;
+  const midZ = (POOL_BOUNDS.zMin + POOL_BOUNDS.zMax) * 0.5;
+  for (let i = 0; i < fPos.count; i++) {
+    const lx = fPos.getX(i);
+    const lz = fPos.getZ(i) + midZ;
+    fPos.setZ(i, lz);
+    fPos.setY(i, getPoolFloorY(lz));
+    fUv.setXY(i, lx * 0.42, lz * 0.42);
+  }
+  fPos.needsUpdate = true;
+  fUv.needsUpdate = true;
+  floorGeo.computeVertexNormals();
+  const poolFloorMesh = new THREE.Mesh(floorGeo, matPoolFloor);
+  poolFloorMesh.userData.noShadow = true;
+  mirrorHiddenMeshes.push(poolFloorMesh);
+  root.add(poolFloorMesh);
+
+  // 4 Tiled Pool Basin Walls
+  const buildPoolWall = (x0, z0, x1, z1, normalSign) => {
+    const segs = 28;
+    const verts = [];
+    const uvs = [];
+    const indices = [];
+    const totalD = Math.hypot(x1 - x0, z1 - z0);
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const x = x0 + (x1 - x0) * t;
+      const z = z0 + (z1 - z0) * t;
+      const botY = getPoolFloorY(z) - 0.08;
+      const topY = -0.02;
+      verts.push(x, topY, z, x, botY, z);
+      uvs.push(t * totalD * 0.42, 0.0, t * totalD * 0.42, (topY - botY) * 0.42);
+      if (i < segs) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        if (normalSign > 0) indices.push(a, b, c, b, d, c);
+        else indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, matPoolWall);
+    root.add(m);
+    return m;
+  };
+  buildPoolWall(POOL_BOUNDS.xMin, POOL_BOUNDS.zMin, POOL_BOUNDS.xMin, POOL_BOUNDS.zMax, 1);
+  buildPoolWall(POOL_BOUNDS.xMax, POOL_BOUNDS.zMin, POOL_BOUNDS.xMax, POOL_BOUNDS.zMax, -1);
+  buildPoolWall(POOL_BOUNDS.xMin, POOL_BOUNDS.zMin, POOL_BOUNDS.xMax, POOL_BOUNDS.zMin, -1);
+  buildPoolWall(POOL_BOUNDS.xMin, POOL_BOUNDS.zMax, POOL_BOUNDS.xMax, POOL_BOUNDS.zMax, 1);
+
+  // Beveled Stone Pool Coping Stones + Recessed Metal Drain Grating Channel
+  const copingH = 0.09;
+  const copingW = 0.44;
+  // South & North long coping rails (segmented blocks for architectural realism!)
+  for (let lz = POOL_BOUNDS.zMin; lz < POOL_BOUNDS.zMax; lz += 1.05) {
+    const segL = Math.min(1.01, POOL_BOUNDS.zMax - lz);
+    const cz = lz + segL * 0.5;
+    addBox(copingW, copingH, segL, POOL_BOUNDS.xMin - 0.19, 0.045, cz, matCoping, { uvTile: 0.6 });
+    addBox(copingW, copingH, segL, POOL_BOUNDS.xMax + 0.19, 0.045, cz, matCoping, { uvTile: 0.6 });
+  }
+  // East & West coping rails (leaving gap for shallow entry steps on East!)
+  for (let lx = POOL_BOUNDS.xMin - 0.38; lx < POOL_BOUNDS.xMax + 0.38; lx += 0.96) {
+    const segW = Math.min(0.92, POOL_BOUNDS.xMax + 0.38 - lx);
+    const cx = lx + segW * 0.5;
+    addBox(segW, copingH, copingW, cx, 0.045, POOL_BOUNDS.zMin - 0.19, matCoping, { uvTile: 0.6 });
+    // East shallow coping runs full width right along the top entry step!
+    addBox(segW, copingH, copingW, cx, 0.045, POOL_BOUNDS.zMax + 0.19, matCoping, { uvTile: 0.6 });
+  }
+  // Recessed Rusted Cast-Iron Drain Grating Channel right in front of Hero View!
+  addBox(11.4, 0.025, 0.24, 0.0, 0.008, POOL_BOUNDS.zMax + 0.62, matDarkVoid, { noShadow: true });
+  const grateBarGeo = new THREE.BoxGeometry(0.032, 0.022, 0.22);
+  const grateBars = new THREE.InstancedMesh(grateBarGeo, matIron, 110);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < 110; i++) {
+    dummy.position.set(-5.4 + i * 0.10, 0.022, POOL_BOUNDS.zMax + 0.62);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    grateBars.setMatrixAt(i, dummy.matrix);
+  }
+  grateBars.instanceMatrix.needsUpdate = true;
+  root.add(grateBars);
+
+  // Shallow End Tiled Entry Steps + Iconic Curved Rusted Handrails (Hero Foreground!)
+  for (let s = 0; s < 4; s++) {
+    const stepY = -0.22 - s * 0.23;
+    const stepZ = POOL_BOUNDS.zMax - 0.26 - s * 0.38;
+    addBox(3.8, 0.22, 0.42, -0.95, stepY, stepZ, matPoolWall, { uvTile: 0.65 });
+    addBox(3.84, 0.045, 0.44, -0.95, stepY + 0.115, stepZ, matCoping, { uvTile: 0.8 });
+  }
+  // Left & Right Curved Rusted Shallow Entry Handrails (matches 11_view_start.png!)
+  const addEntryHandrail = (hx) => {
+    const railGeo = createCurvedTubeGeo(
+      [
+        [hx, 0.04, POOL_BOUNDS.zMax + 0.42],
+        [hx, 0.86, POOL_BOUNDS.zMax + 0.36],
+        [hx, 0.82, POOL_BOUNDS.zMax - 0.22],
+        [hx, 0.22, POOL_BOUNDS.zMax - 1.38],
+        [hx, -0.35, POOL_BOUNDS.zMax - 1.72],
+        [hx, -1.06, POOL_BOUNDS.zMax - 1.72],
+      ],
+      0.034,
+      36,
+      10
+    );
+    root.add(new THREE.Mesh(railGeo, matRustRail));
+    // Flange base plate bolted to deck
+    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.03, 12), matIron);
+    flange.position.set(hx, 0.02, POOL_BOUNDS.zMax + 0.42);
+    root.add(flange);
+  };
+  addEntryHandrail(-2.72);
+  addEntryHandrail(0.76);
+
+  // 4 Curved Pool Wall Ladders (2 on South wall, 2 on North wall)
+  const addPoolLadder = (lxSide, lzPos) => {
+    const inward = lxSide < 0 ? 1 : -1;
+    const fx = lxSide;
+    const botY = getPoolFloorY(lzPos);
+    for (const dz of [-0.26, 0.26]) {
+      const geo = createCurvedTubeGeo(
+        [
+          [fx - inward * 0.38, 0.04, lzPos + dz],
+          [fx - inward * 0.35, 0.88, lzPos + dz],
+          [fx + inward * 0.08, 0.88, lzPos + dz],
+          [fx + inward * 0.14, 0.25, lzPos + dz],
+          [fx + inward * 0.14, botY + 0.05, lzPos + dz],
+        ],
+        0.028,
+        28,
+        8
+      );
+      root.add(new THREE.Mesh(geo, matRustRail));
+    }
+    const nRungs = Math.max(3, Math.floor((0.1 - botY) / 0.34));
+    for (let r = 0; r < nRungs; r++) {
+      const ry = -0.24 - r * 0.33;
+      if (ry < botY + 0.15) break;
+      addBox(0.06, 0.032, 0.54, fx + inward * 0.14, ry, lzPos, matRustRail);
     }
   };
-  addPoolLadder(-5.18, 4.2);
-  addPoolLadder(-5.18, -7.8);
-  addPoolLadder(5.18, 4.2);
-  addPoolLadder(5.18, -7.8);
+  addPoolLadder(POOL_BOUNDS.xMin, 6.2);
+  addPoolLadder(POOL_BOUNDS.xMin, -6.4);
+  addPoolLadder(POOL_BOUNDS.xMax, 5.2);
+  addPoolLadder(POOL_BOUNDS.xMax, -7.2);
 
-  // --------------------------------------------------------------------------
-  // D. South Seaside Façade (lx = -9.6) — 8 Towering Arched Sunburst Windows!
-  // --------------------------------------------------------------------------
-  // Lower stone wainscot wall beneath the windows (with open coastal walkthrough gap at bay #7 / East end!)
-  addBox(root, 0.72, 2.0, 28.2, -9.6, 1.0, -2.1, plasterMat);
-  // 9 Monumental Stone Pilasters separating the 8 arched bays
+  // Crisp Ceramic Depth Plaques (1m00, 1m40, 2m80) mounted along pool walls
+  const addWallSign = (text, x, y, z, ry, w = 0.68, h = 0.24) => {
+    const tex = createSignTexture(text, '', '#dcd5c2', '#26343a');
+    const m = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+      map: tex,
+      matKind: 0,
+      roughness: 0.42,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = ry;
+    mesh.userData.noShadow = true;
+    root.add(mesh);
+  };
+  addWallSign('1m00', POOL_BOUNDS.xMin + 0.02, -0.26, 8.2, Math.PI * 0.5, 0.46, 0.18);
+  addWallSign('1m40', POOL_BOUNDS.xMin + 0.02, -0.26, -1.8, Math.PI * 0.5, 0.46, 0.18);
+  addWallSign('1m00', POOL_BOUNDS.xMax - 0.02, -0.26, 7.6, -Math.PI * 0.5, 0.46, 0.18);
+  addWallSign('1m40', POOL_BOUNDS.xMax - 0.02, -0.26, -1.8, -Math.PI * 0.5, 0.46, 0.18);
+  addWallSign('2m80', POOL_BOUNDS.xMax - 0.02, -0.26, -10.4, -Math.PI * 0.5, 0.46, 0.18);
+
+  // Deep-End Shallow Stagnant Emerald Pool Water Surface (with real Planar Mirror reflection!)
+  const waterGeo = new THREE.PlaneGeometry(basinW - 0.06, 8.15);
+  waterGeo.rotateX(-Math.PI * 0.5);
+  const waterMesh = new THREE.Mesh(waterGeo, matDeepWater);
+  waterMesh.position.set(0.0, -1.68, -8.35);
+  waterMesh.userData.noShadow = true;
+  mirrorHiddenMeshes.push(waterMesh);
+  root.add(waterMesh);
+
+  // ==========================================================================
+  // C. South Wall: 8 Towering Semicircular Arched Sunburst Windows, Pilasters,
+  //    Broken Glass, Cast-Iron Radiator & Refined Coastal Exterior Facade
+  // ==========================================================================
+  // Iconic Afterlight proportions: wide 2.76m arches, sill 1.85m, springline 5.55m,
+  // semicircular radial fanlight crown at 6.93m -> ALL 8 arches prominently visible in Hero View!
+  const southWallGeo = createArchedWallGeometry(33.2, 9.5, 0.78, WINDOW_Z_CENTERS, 2.76, 1.85, 5.55);
+  const southWallMesh = new THREE.Mesh(southWallGeo, matPlaster);
+  southWallMesh.position.set(POOL_BOUNDS.windowWallX, 0.0, -0.2);
+  root.add(southWallMesh);
+
+  // Exterior sunlit Mediterranean stone facade skin + classical pilasters & cornice bands
+  const southExtMesh = new THREE.Mesh(southWallGeo, matExteriorStone);
+  southExtMesh.position.set(POOL_BOUNDS.windowWallX - 0.24, 0.0, -0.2);
+  southExtMesh.userData.noShadow = true;
+  root.add(southExtMesh);
+  // Exterior architectural pilasters & stringcourse cornice on West/South/East facades
   for (let i = 0; i <= 8; i++) {
-    const pz = -16.0 + i * 4.0;
-    addBox(root, 0.92, 9.2, 1.02, -9.6, 4.6, pz, plasterMat);
-    // Molded pilaster capital & plinth
-    addBox(root, 1.12, 0.36, 1.24, -9.6, 8.95, pz, concreteMat);
-    addBox(root, 1.08, 0.42, 1.18, -9.6, 0.21, pz, concreteMat);
+    const pz = -14.4 + i * 3.6;
+    addBox(0.32, 9.4, 0.62, -10.58, 4.7, pz, matExteriorStone, { uvTile: 0.34, noShadow: true });
   }
-  // Upper entablature cornice above the 8 arched windows
-  addBox(root, 1.05, 0.65, 34.4, -9.6, 9.35, 0.0, concreteMat);
+  for (const bx of [-8.0, -4.0, 0.0, 4.0, 8.0]) {
+    addBox(0.58, 10.6, 0.32, bx, 5.3, -17.02, matExteriorStone, { uvTile: 0.34, noShadow: true });
+  }
+  addBox(21.8, 0.42, 0.55, 0.1, 9.45, -17.02, matExteriorStone, { uvTile: 0.4, noShadow: true });
+  addBox(21.8, 0.34, 0.48, 0.1, 4.85, -17.00, matExteriorStone, { uvTile: 0.4, noShadow: true });
+  addBox(0.65, 0.42, 33.8, -10.55, 9.45, -0.2, matExteriorStone, { uvTile: 0.4, noShadow: true });
 
-  // Semi-transparent weathered dusty glass material (with open shattered bays!)
-  const glassMat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    uniforms: {},
-    vertexShader: /* glsl */ `
-      out vec2 vUv;
-      out vec3 vWPos;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWPos = wp.xyz;
-        vUv = uv;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      ${MEDIUM_GLSL}
-      in vec2 vUv;
-      in vec3 vWPos;
-      layout(location = 0) out vec4 fragColor;
-      void main() {
-        // Align 1:1 with the 5x6 iron window mullion grid!
-        vec2 cell = floor(vUv * vec2(5.0, 6.0));
-        float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
-        // ~45% of panes shattered/open so crystal blue sky & ocean show cleanly through!
-        if (h < 0.45) discard;
-        // Subtle translucent sunlit dusty vintage glass (never opaque white boxes!)
-        vec2 f = fract(vUv * vec2(5.0, 6.0));
-        float rimDust = ss(0.32, 0.50, max(abs(f.x - 0.5), abs(f.y - 0.5)));
-        vec3 col = mix(vec3(1.05, 0.94, 0.74), vec3(0.75, 0.84, 0.88), vUv.y);
-        fragColor = vec4(col, 0.06 + 0.14 * rimDust + 0.06 * (1.0 - vUv.y));
-      }
-    `,
-  });
-  attachSharedUniforms(glassMat, sharedUniforms);
+  // 9 Heavy Chamfered Limestone Interior Pilasters with Capitals & Bases (slimmed depth so arches stay wide open!)
+  for (let i = 0; i <= 8; i++) {
+    const pz = -14.4 + i * 3.6;
+    addBox(0.46, 9.0, 0.56, -9.56, 4.5, pz, matPlaster, { uvTile: 0.34 });
+    addBox(0.62, 0.30, 0.72, -9.54, 8.78, pz, matCoping, { uvTile: 0.45 });
+    addBox(0.60, 0.44, 0.70, -9.54, 0.22, pz, matCoping, { uvTile: 0.45 });
+  }
+  // Moulded Stone Window Sills & Cornice
+  addBox(0.95, 0.22, 33.4, -9.85, 1.78, -0.2, matCoping, { uvTile: 0.42 });
+  addBox(0.75, 0.32, 33.4, -9.66, 9.18, -0.2, matCoping, { uvTile: 0.42 });
 
-  for (let i = 0; i < 8; i++) {
-    const bz = -14.0 + i * 4.0;
-    // Extruded semicircular masonry arch spandrel
-    const spandrel = buildArchedWallBay(4.0, 2.0, 6.65, 1.48, 9.15, 0.72, plasterMat);
-    spandrel.position.set(-9.6, 0, bz);
-    root.add(spandrel);
-
-    // Window sill ledge
-    if (i < 7) {
-      addBox(root, 0.96, 0.16, 3.15, -9.6, 2.02, bz, concreteMat);
+  // Intricate Industrial Steel Window Mullions + Radial Sunburst Fanlights + Jagged Broken Glass
+  const archR = 1.38;
+  const winGlassGeo = new THREE.PlaneGeometry(2.68, 3.68);
+  for (let w = 0; w < WINDOW_Z_CENTERS.length; w++) {
+    const wz = WINDOW_Z_CENTERS[w];
+    const wx = POOL_BOUNDS.windowWallX + 0.04;
+    // Outer vertical frame bars
+    addBox(0.07, 3.72, 0.07, wx, 3.70, wz - archR + 0.03, matIron);
+    addBox(0.07, 3.72, 0.07, wx, 3.70, wz + archR - 0.03, matIron);
+    // 3 interior vertical mullions
+    for (const dz of [-0.68, 0.0, 0.68]) {
+      addBox(0.055, 3.72, 0.042, wx, 3.70, wz + dz, matIron);
     }
-
-    // Iron frame perimeter + fine rectangular mullion grid (leave bay #7 lower half open as coastal entrance!)
-    const gridBottom = i === 7 ? 4.35 : 2.08;
-    for (let gx = -2; gx <= 2; gx++) {
-      addBox(root, 0.06, 6.65 - gridBottom, 0.045, -9.6, (6.65 + gridBottom) * 0.5, bz + gx * 0.59, ironMat);
+    // 4 horizontal transoms (cast crisp rectangular grid shadows across the pool!)
+    for (const ty of [2.62, 3.55, 4.55, 5.55]) {
+      addBox(0.065, 0.05, 2.76, wx, ty, wz, matIron);
     }
-    for (let gy = 0; gy <= 6; gy++) {
-      const yRow = 2.08 + gy * 0.76;
-      if (yRow < gridBottom) continue;
-      addBox(root, 0.06, 0.045, 2.98, -9.6, yRow, bz, ironMat);
-    }
+    // Semicircular fanlight arch rim + inner concentric ring
+    const ringOuter = new THREE.Mesh(new THREE.TorusGeometry(archR - 0.03, 0.042, 8, 26, Math.PI), matIron);
+    ringOuter.rotation.y = Math.PI * 0.5;
+    ringOuter.position.set(wx, 5.55, wz);
+    root.add(ringOuter);
 
-    // Iconic Semicircular Radial Sunburst Fanlight Spokes!
-    for (let sp = 1; sp <= 7; sp++) {
-      const ang = (sp / 8) * Math.PI;
-      const len = 1.46;
-      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.055, len, 0.042), ironMat);
-      spoke.position.set(-9.6, 6.65 + Math.sin(ang) * len * 0.5, bz + Math.cos(ang) * len * 0.5);
-      spoke.rotation.x = -(Math.PI * 0.5 - ang);
+    const ringInner = new THREE.Mesh(new THREE.TorusGeometry(archR * 0.44, 0.030, 6, 18, Math.PI), matIron);
+    ringInner.rotation.y = Math.PI * 0.5;
+    ringInner.position.set(wx, 5.55, wz);
+    root.add(ringInner);
+
+    // 7 Radial Sunburst Fanlight Spokes (iconic Afterlight radial arch silhouette!)
+    for (let k = 1; k <= 7; k++) {
+      const a = (k / 8) * Math.PI;
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.045, archR, 0.034), matIron);
+      spoke.position.set(wx, 5.55 + Math.sin(a) * archR * 0.5, wz + Math.cos(a) * archR * 0.5);
+      spoke.rotation.x = a - Math.PI * 0.5;
       root.add(spoke);
     }
-    // Inner semicircular sunburst iron ring (Torus half-arc)
-    const innerArcGeo = new THREE.TorusGeometry(0.74, 0.032, 6, 18, Math.PI);
-    innerArcGeo.rotateY(Math.PI * 0.5);
-    const innerArc = new THREE.Mesh(innerArcGeo, ironMat);
-    innerArc.position.set(-9.6, 6.65, bz);
-    root.add(innerArc);
-    const outerArcGeo = new THREE.TorusGeometry(1.48, 0.045, 6, 22, Math.PI);
-    outerArcGeo.rotateY(Math.PI * 0.5);
-    const outerArc = new THREE.Mesh(outerArcGeo, ironMat);
-    outerArc.position.set(-9.6, 6.65, bz);
-    root.add(outerArc);
 
-    // Translucent weathered glass pane sheet (skip bay #7 walk-through!)
-    if (i < 7) {
-      const gp = new THREE.Mesh(new THREE.PlaneGeometry(2.94, 4.55), glassMat);
-      gp.rotation.y = Math.PI * 0.5;
-      gp.position.set(-9.6, 4.35, bz);
-      root.add(gp);
-    }
-
-    // Weathered boarded wooden planks on bay #6 (like 14_look_left.png!)
-    if (i === 6) {
-      for (let b = 0; b < 5; b++) {
-        addBox(root, 0.07, 0.26, 2.92, -9.35, 2.42 + b * 0.38, bz, woodMat, (b % 2 - 0.5) * 0.04, 0, 0);
-      }
-    }
+    // Broken dusty glass pane silhouette (noShadow so crisp mullion shadows shine through)
+    const glass = new THREE.Mesh(winGlassGeo, matBrokenGlass);
+    glass.position.set(wx - 0.04, 3.70, wz);
+    glass.rotation.y = Math.PI * 0.5;
+    glass.userData.noShadow = true;
+    root.add(glass);
   }
 
-  // --------------------------------------------------------------------------
-  // E. North Inland Façade (lx = +6.6..+10.4) — Two-Story Arched Colonnade & Mezzanine!
-  // --------------------------------------------------------------------------
-  // Rear interior changing-room wall (lx = +10.2)
-  addBox(root, 0.72, 9.6, 34.0, 10.2, 4.8, 0.0, plasterMat);
-  // Mezzanine balcony floor slab (y = 4.65m, lx = 6.5..10.2)
-  addBox(root, 3.8, 0.42, 33.6, 8.35, 4.65, 0.0, concreteMat);
-  // Sculpted Art-Deco wave-scroll frieze fascia along the mezzanine edge!
-  addBox(root, 0.22, 0.62, 33.4, 6.45, 4.68, 0.0, friezeMat);
-  // Upper mezzanine wrought-iron balustrade (y = 4.9..6.0m)
-  addBox(root, 0.08, 0.08, 33.4, 6.52, 5.92, 0.0, ironMat);
-  addBox(root, 0.08, 0.08, 33.4, 6.52, 5.02, 0.0, ironMat);
-  for (let b = -16.0; b <= 16.0; b += 0.65) {
-    addBox(root, 0.045, 0.92, 0.045, 6.52, 5.47, b, ironMat);
+  // Vintage Cast-Iron Radiator tucked under Window #8 (foreground left!)
+  for (let r = 0; r < 11; r++) {
+    addBox(0.24, 0.78, 0.065, -9.42, 0.48, 11.75 + r * 0.11, matIron);
   }
-  // 9 Monumental Ground-Floor & Upper Colonnade Columns + Semicircular Arches
+  addBox(0.14, 0.06, 1.32, -9.42, 0.82, 12.3, matIron);
+  addBox(0.14, 0.06, 1.32, -9.42, 0.14, 12.3, matIron);
+
+  // ==========================================================================
+  // D. West End: Monumental Twin-Dolphin Mosaic Mural & Sculpted Art-Deco Diving Tower
+  // ==========================================================================
+  addBox(21.2, 11.6, 0.85, 0.1, 5.8, -16.4, matPlaster, { uvTile: 0.24 });
+  addBox(21.4, 11.8, 0.32, 0.1, 5.8, -16.85, matExteriorStone, { uvTile: 0.24, noShadow: true });
+
+  // Grand Twin-Dolphin Rising-Sun Mosaic Mural (framed in beveled stone)
+  const muralFrame = addBox(10.8, 5.15, 0.18, 0.0, 6.75, -15.88, matCoping, { uvTile: 0.5 });
+  const muralPlane = new THREE.Mesh(new THREE.PlaneGeometry(10.3, 4.75), matMural);
+  muralPlane.position.set(0.0, 6.75, -15.77);
+  muralPlane.userData.noShadow = true;
+  root.add(muralPlane);
+
+  // Recessed Dark Exit Portal under the right side of the mural (with SORTIE plaque)
+  addBox(2.2, 2.95, 0.24, 2.95, 1.48, -15.92, matDarkVoid, { noShadow: true });
+  addBox(2.45, 0.22, 0.34, 2.95, 3.02, -15.86, matCoping);
+  addWallSign('SORTIE →', 2.95, 3.24, -15.80, 0, 0.88, 0.24);
+
+  // Sculpted Two-Tier Art-Deco Concrete Diving Tower (flared corbelled pedestal!)
+  const towerZ = -13.35;
+  addBox(1.45, 0.55, 1.55, 0.0, 0.28, towerZ, matCoping, { uvTile: 0.6 }); // plinth
+  addBox(0.92, 3.85, 1.08, 0.0, 2.25, towerZ - 0.12, matPlaster, { uvTile: 0.45 }); // main fluted shaft
+  // Lower 1.8m flared cantilever platform
+  addBox(1.85, 0.24, 2.55, 0.0, 2.15, towerZ + 0.45, matCoping, { uvTile: 0.6 });
+  addBox(1.32, 0.38, 1.45, 0.0, 1.88, towerZ + 0.12, matPlaster, { uvTile: 0.5 }); // corbel bracket
+  // Upper 3.85m flared cantilever platform
+  addBox(2.15, 0.26, 2.85, 0.0, 3.92, towerZ + 0.58, matCoping, { uvTile: 0.6 });
+  addBox(1.42, 0.42, 1.55, 0.0, 3.62, towerZ + 0.18, matPlaster, { uvTile: 0.5 }); // upper corbel
+  // Textured weathered springboard plank jutting over the deep water
+  addBox(0.56, 0.07, 3.15, 0.0, 4.10, towerZ + 1.45, matWood, { uvTile: 0.8 });
+  // Rusted iron safety railings around upper & lower diving decks + rear ladder
+  for (const sx of [-0.98, 0.98]) {
+    addBox(0.045, 0.96, 0.045, sx, 4.52, towerZ - 0.65, matRustRail);
+    addBox(0.045, 0.96, 0.045, sx, 4.52, towerZ + 1.25, matRustRail);
+    addBox(0.045, 0.045, 1.95, sx, 4.98, towerZ + 0.30, matRustRail);
+    addBox(0.045, 0.045, 1.95, sx, 4.52, towerZ + 0.30, matRustRail);
+  }
+  for (const lx of [-0.28, 0.28]) {
+    addBox(0.04, 4.25, 0.04, lx, 2.15, towerZ - 0.78, matRustRail);
+  }
+  for (let r = 0; r < 11; r++) {
+    addBox(0.58, 0.032, 0.032, 0.0, 0.35 + r * 0.35, towerZ - 0.78, matRustRail);
+  }
+
+  // 4 Numbered Art-Deco Starting Blocks along the Deep-End Coping (1, 2, 3, 4)
+  const blockXs = [-3.4, -1.25, 1.25, 3.4];
+  for (let i = 0; i < 4; i++) {
+    const bx = blockXs[i];
+    addBox(0.58, 0.52, 0.62, bx, 0.26, POOL_BOUNDS.zMin - 0.45, matCoping, { uvTile: 0.8 });
+    addBox(0.62, 0.08, 0.66, bx, 0.55, POOL_BOUNDS.zMin - 0.42, matPlasterDark, { rx: 0.12 });
+    addWallSign(`${i + 1}`, bx, 0.28, POOL_BOUNDS.zMin - 0.13, 0, 0.26, 0.22);
+  }
+
+  // ==========================================================================
+  // E. North Wing: Two-Story Arched Colonnade, Art-Deco Wave Frieze, Ornate Balustrade,
+  //    VESTIAIRES / DOUCHES Doorways & Grand Mezzanine Staircase (matches 13_look_right.png!)
+  // ==========================================================================
+  // North Back Wall (with dark recessed doorway alcoves)
+  addBox(0.85, 10.6, 33.4, 10.35, 5.3, -0.2, matPlaster, { uvTile: 0.24 });
+  addBox(0.32, 10.8, 33.6, 10.82, 5.3, -0.2, matExteriorStone, { uvTile: 0.24, noShadow: true });
+
+  // Mezzanine Floor Slab & Ceilings
+  addBox(4.95, 0.46, 32.8, 7.95, POOL_BOUNDS.mezzY, -0.2, matPlasterDark, { uvTile: 0.3 });
+
+  // 9 Heavy Chamfered Limestone Colonnade Piers (lower & upper stories)
   for (let i = 0; i <= 8; i++) {
-    const cz = -16.0 + i * 4.0;
-    // Lower column (ground to mezzanine)
-    addBox(root, 0.76, 4.45, 0.76, 6.65, 2.22, cz, plasterMat);
-    addBox(root, 0.96, 0.30, 0.96, 6.65, 4.30, cz, concreteMat);
-    addBox(root, 0.94, 0.34, 0.94, 6.65, 0.17, cz, concreteMat);
-    // Upper gallery column (mezzanine to vault)
-    addBox(root, 0.58, 4.55, 0.58, 6.65, 7.05, cz, plasterMat);
-    addBox(root, 0.76, 0.28, 0.76, 6.65, 9.15, cz, concreteMat);
-    if (i < 8) {
-      const arch = buildArchedWallBay(4.0, 0.0, 3.15, 1.56, 4.55, 0.55, plasterMat);
-      arch.position.set(6.65, 0, cz + 2.0);
-      root.add(arch);
-      const upperArch = buildArchedWallBay(4.0, 4.65, 7.65, 1.56, 9.35, 0.45, plasterMat);
-      upperArch.position.set(6.65, 0, cz + 2.0);
-      root.add(upperArch);
-    }
+    const pz = -14.4 + i * 3.6;
+    // Lower pier plinth, shaft & molded capital
+    addBox(0.86, 0.38, 0.86, POOL_BOUNDS.colonnadeX, 0.19, pz, matCoping, { uvTile: 0.5 });
+    addBox(0.68, 3.65, 0.68, POOL_BOUNDS.colonnadeX, 2.15, pz, matPlaster, { uvTile: 0.38 });
+    addBox(0.92, 0.28, 0.92, POOL_BOUNDS.colonnadeX, 4.02, pz, matCoping, { uvTile: 0.5 });
+    // Upper mezzanine pier rising to the vault springline
+    addBox(0.56, 4.55, 0.56, POOL_BOUNDS.colonnadeX, 6.95, pz, matPlasterDark, { uvTile: 0.38 });
   }
-  // Changing-room dark recessed doorways + stone architrave frames + vintage enamel signs!
-  for (const dz of [-4.0, 4.0]) {
-    addBox(root, 0.22, 2.75, 1.85, 9.84, 1.38, dz, darkRecessMat);
-    addBox(root, 0.32, 0.22, 2.25, 9.76, 2.82, dz, concreteMat);
-    addBox(root, 0.32, 2.85, 0.22, 9.76, 1.42, dz - 1.02, concreteMat);
-    addBox(root, 0.32, 2.85, 0.22, 9.76, 1.42, dz + 1.02, concreteMat);
-  }
-  const addEnamelSign = (tex, x, y, z, w, h, ry) => {
-    const sm = mkMat({ map: tex, tint: [1.0, 1.0, 1.0], roughness: 0.45 });
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), sm);
-    m.position.set(x, y, z);
-    m.rotation.y = ry;
-    root.add(m);
-  };
-  addEnamelSign(signVestTex, 9.78, 3.12, 4.0, 1.65, 0.52, -Math.PI * 0.5);
-  addEnamelSign(signDouchTex, 9.78, 3.12, -4.0, 1.50, 0.48, -Math.PI * 0.5);
-  addEnamelSign(signPetitTex, -7.8, 3.25, 16.42, 1.55, 0.48, Math.PI);
-  addEnamelSign(signDefTex, -5.2, 2.65, 16.42, 1.45, 0.56, Math.PI);
 
-  // Diagonal Concrete & Iron Mezzanine Staircase along the East-North arcade (matching 13_look_right.png!)
-  for (let st = 0; st < 16; st++) {
-    const f = st / 15;
-    addBox(root, 1.65, 0.24, 0.42, 8.75, 0.25 + f * 4.35, 14.5 - f * 5.8, concreteMat);
+  // Graceful Semicircular Arched Spandrels spanning between piers
+  const arcadeGeo = createColonnadeArchFasciaGeometry(32.4, 3.15, 4.42, 0.56, WINDOW_Z_CENTERS, 2.75);
+  const arcadeMesh = new THREE.Mesh(arcadeGeo, matPlaster);
+  arcadeMesh.position.set(POOL_BOUNDS.colonnadeX, 0.0, -0.2);
+  root.add(arcadeMesh);
+
+  // Iconic Painted Art-Deco Wave-Scroll Mezzanine Frieze Band
+  const friezeMesh = new THREE.Mesh(new THREE.PlaneGeometry(32.4, 0.68), matFrieze);
+  friezeMesh.position.set(POOL_BOUNDS.colonnadeX - 0.30, 4.56, -0.2);
+  friezeMesh.rotation.y = -Math.PI * 0.5;
+  friezeMesh.userData.noShadow = true;
+  root.add(friezeMesh);
+  addBox(0.72, 0.16, 32.8, POOL_BOUNDS.colonnadeX - 0.04, 4.94, -0.2, matCoping, { uvTile: 0.5 });
+
+  // Ornate Rusted Wrought-Iron Mezzanine Balustrade (casts delicate lace-like shadows!)
+  addBox(0.06, 0.06, 32.0, POOL_BOUNDS.colonnadeX - 0.16, 5.98, -0.2, matRustRail);
+  addBox(0.05, 0.05, 32.0, POOL_BOUNDS.colonnadeX - 0.16, 5.12, -0.2, matRustRail);
+  const balBarGeo = new THREE.BoxGeometry(0.032, 0.88, 0.032);
+  const nBals = 148;
+  const balInst = new THREE.InstancedMesh(balBarGeo, matIron, nBals);
+  for (let i = 0; i < nBals; i++) {
+    dummy.position.set(POOL_BOUNDS.colonnadeX - 0.16, 5.55, -15.6 + i * 0.212);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    balInst.setMatrixAt(i, dummy.matrix);
   }
-  // Staircase diagonal railing
-  const stairRailCurve = new THREE.LineCurve3(
-    new THREE.Vector3(7.92, 1.15, 14.5),
-    new THREE.Vector3(7.92, 5.55, 8.7)
+  balInst.instanceMatrix.needsUpdate = true;
+  root.add(balInst);
+
+  // Exposed Rusted Overhead Water Pipes running along the colonnade ceiling!
+  for (const py of [3.78, 3.96]) {
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 31.6, 8), matRustRail);
+    pipe.rotation.x = Math.PI * 0.5;
+    pipe.position.set(POOL_BOUNDS.colonnadeX + 0.58, py, -0.2);
+    root.add(pipe);
+  }
+
+  // Recessed Dark Doorways + Authentic French Enamel Signs (VESTIAIRES & DOUCHES)
+  const addRecessedDoor = (zPos, signTitle, doorW = 1.85, doorH = 2.75) => {
+    addBox(0.28, doorH, doorW, 9.88, doorH * 0.5, zPos, matDarkVoid, { noShadow: true });
+    addBox(0.36, doorH + 0.22, 0.18, 9.84, (doorH + 0.18) * 0.5, zPos - doorW * 0.5 - 0.08, matCoping);
+    addBox(0.36, doorH + 0.22, 0.18, 9.84, (doorH + 0.18) * 0.5, zPos + doorW * 0.5 + 0.08, matCoping);
+    addBox(0.38, 0.22, doorW + 0.36, 9.84, doorH + 0.14, zPos, matCoping);
+    const sTex = createSignTexture(signTitle);
+    const sMat = createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+      map: sTex,
+      matKind: 0,
+      roughness: 0.44,
+    });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 0.34), sMat);
+    sign.position.set(9.86, doorH + 0.46, zPos);
+    sign.rotation.y = -Math.PI * 0.5;
+    sign.userData.noShadow = true;
+    root.add(sign);
+  };
+  addRecessedDoor(-4.2, 'DOUCHES', 1.55, 2.65);
+  addRecessedDoor(1.8, 'VESTIAIRES', 2.05, 2.78);
+  addWallSign('NE PAS COURIR', 9.88, 2.38, 4.15, -Math.PI * 0.5, 0.72, 0.42);
+
+  // Grand Mezzanine Concrete Staircase along the East-North Colonnade Wall (matches 13_look_right.png!)
+  const nStairs = 17;
+  for (let s = 0; s < nStairs; s++) {
+    const sy = 0.24 + s * 0.255;
+    const sz = 4.6 + s * 0.52;
+    addBox(1.58, 0.25, 0.56, 9.08, sy, sz, matCoping, { uvTile: 0.65 });
+  }
+  // Solid diagonal stair under-wall & rusted stair handrail
+  const stairRailGeo = createCurvedTubeGeo(
+    [
+      [8.22, 1.02, 4.45],
+      [8.22, 2.85, 8.2],
+      [8.22, 5.25, 13.2],
+    ],
+    0.032,
+    18,
+    8
   );
-  root.add(new THREE.Mesh(new THREE.TubeGeometry(stairRailCurve, 8, 0.035, 6, false), ironMat));
-
-  // --------------------------------------------------------------------------
-  // F. Sculpted Arched Barrel-Vault End Gables (West = Dolphin Mural + Oculus, East = Portal!)
-  // --------------------------------------------------------------------------
-  const buildBarrelGableWall = (zPos, portalOpen = false) => {
-    const shape = new THREE.Shape();
-    const vRad = 11.45;
-    const vCY = 1.45;
-    const vSpan = 1.84;
-    shape.moveTo(-9.75, 0.0);
-    shape.lineTo(-9.75, 8.95);
-    // Curve cleanly along the barrel-vault arch roofline (ZERO boxy square corners sticking out!)
-    const gSegs = 24;
-    for (let i = 0; i <= gSegs; i++) {
-      const fa = i / gSegs;
-      const ang = Math.PI * 0.5 + (0.5 - fa) * vSpan;
-      shape.lineTo(0.3 + Math.cos(ang) * vRad, vCY + Math.sin(ang) * vRad);
-    }
-    shape.lineTo(10.35, 8.95);
-    shape.lineTo(10.35, 0.0);
-    if (portalOpen) {
-      // Wide open arched seaside entry portal on the East end so player can walk/fly straight inside!
-      shape.lineTo(3.4, 0.0);
-      shape.lineTo(3.4, 4.1);
-      for (let i = 0; i <= 12; i++) {
-        const a = (i / 12) * Math.PI;
-        shape.lineTo(0.4 + Math.cos(a) * 3.0, 4.1 + Math.sin(a) * 2.2);
-      }
-      shape.lineTo(-2.6, 0.0);
-    }
-    shape.closePath();
-
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.74, bevelEnabled: false });
-    geo.translate(0, 0, -0.37);
-    const mesh = new THREE.Mesh(geo, plasterMat);
-    mesh.position.set(0, 0, zPos);
-    root.add(mesh);
-
-    // Classical Belle-Époque exterior architectural trim: corner pilasters, belt courses & decorative stone molding!
-    const extSign = zPos < 0 ? -1 : 1;
-    const fz = zPos + extSign * 0.42;
-    for (const px of [-9.5, -4.6, 4.9, 10.0]) {
-      addBox(root, 0.95, 9.1, 0.36, px, 4.55, fz, exteriorStoneMat);
-    }
-    addBox(root, 20.6, 0.42, 0.46, 0.3, 4.65, fz, exteriorStoneMat); // mid belt course
-    addBox(root, 20.6, 0.52, 0.52, 0.3, 9.05, fz, exteriorStoneMat); // upper cornice band
-    if (!portalOpen) {
-      // Decorative circular Art-Deco rose/oculus stone relief & dark arched blind niches on West waterfall-facing façade!
-      const oculusRim = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.22, 10, 28), exteriorStoneMat);
-      oculusRim.position.set(0.3, 10.65, fz + extSign * 0.1);
-      root.add(oculusRim);
-      const oculusDark = new THREE.Mesh(new THREE.CircleGeometry(1.38, 24), darkRecessMat);
-      oculusDark.position.set(0.3, 10.65, fz + extSign * 0.04);
-      oculusDark.rotation.y = Math.PI;
-      root.add(oculusDark);
-      for (let sp = 0; sp < 4; sp++) {
-        addBox(root, 2.75, 0.08, 0.08, 0.3, 10.65, fz + extSign * 0.14, ironMat, 0, 0, (sp * Math.PI) / 4);
-      }
-      // 3 classical recessed arched masonry blind niches along West exterior wall
-      for (const nx of [-7.0, 0.2, 7.4]) {
-        addBox(root, 3.0, 3.4, 0.18, nx, 6.75, fz + extSign * 0.02, concreteMat);
-        addBox(root, 2.5, 2.8, 0.12, nx, 6.75, fz + extSign * 0.09, darkRecessMat);
-      }
-    }
-  };
-  buildBarrelGableWall(-16.85, false);
-  buildBarrelGableWall(16.85, true);
-
-  // Grand Recessed Twin-Dolphin Rising-Sun Art-Deco Mosaic Mural (11.6m × 4.9m!)
-  addBox(root, 12.1, 5.35, 0.22, -0.2, 6.55, -16.46, concreteMat);
-  const muralMesh = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 4.85), muralMat);
-  muralMesh.position.set(-0.2, 6.55, -16.33);
-  root.add(muralMesh);
-  // Deep shadowed arched exit passage beneath the mural
-  addBox(root, 2.4, 2.9, 0.25, 3.8, 1.45, -16.42, darkRecessMat);
-  addBox(root, 2.8, 0.26, 0.34, 3.8, 2.95, -16.36, concreteMat);
-
-  // --------------------------------------------------------------------------
-  // G. Barrel-Vaulted Roof + 9 Exposed Riveted Steel Arch Trusses + Broken Skylights!
-  // --------------------------------------------------------------------------
-  // Build barrel vault shell in strips leaving 4 jagged broken skylight openings!
-  const vaultRadius = 11.4;
-  const vaultCenterY = 1.45;
-  const vaultSpanAngle = 1.84; // ~105° segmental barrel vault spanning lx ∈ [-9.6, +10.2]
-  const vSegA = 20;
-  const vSegZ = 18;
-  const skylightHoles = [
-    { x: -3.6, z: -10.0, rx: 1.9, rz: 2.3 },
-    { x: -2.8, z: -2.2, rx: 2.2, rz: 2.6 },
-    { x: -3.4, z: 5.8, rx: 1.8, rz: 2.2 },
-    { x: 2.4, z: -6.0, rx: 1.5, rz: 2.0 },
-  ];
-  const vPos = [];
-  const vUv = [];
-  const vIdx = [];
-  const vVertsX = vSegA + 1;
-  for (let iz = 0; iz <= vSegZ; iz++) {
-    const fz = iz / vSegZ;
-    const z = -17.1 + fz * 34.2;
-    for (let ia = 0; ia <= vSegA; ia++) {
-      const fa = ia / vSegA;
-      const ang = Math.PI * 0.5 + (0.5 - fa) * vaultSpanAngle;
-      const x = 0.3 + Math.cos(ang) * vaultRadius;
-      const y = vaultCenterY + Math.sin(ang) * vaultRadius;
-      vPos.push(x, y, z);
-      vUv.push(fa, fz);
-    }
+  root.add(new THREE.Mesh(stairRailGeo, matRustRail));
+  for (let p = 0; p < 7; p++) {
+    const t = p / 6;
+    addBox(0.04, 0.96, 0.04, 8.22, 0.55 + t * 4.25, 4.6 + t * 8.4, matRustRail);
   }
-  for (let iz = 0; iz < vSegZ; iz++) {
-    for (let ia = 0; ia < vSegA; ia++) {
-      const a = iz * vVertsX + ia;
-      const b = a + 1;
-      const c = a + vVertsX;
-      const d = c + 1;
-      // Check cell center against the 4 broken skylight holes
-      const cx = (vPos[a * 3] + vPos[d * 3]) * 0.5;
-      const cz = (vPos[a * 3 + 2] + vPos[d * 3 + 2]) * 0.5;
+  // Solid diagonal concrete stair stringer & under-stair support wall (tucked flush under steps!)
+  addBox(1.54, 0.34, 8.5, 9.08, 2.02, 8.75, matPlasterDark, { uvTile: 0.35, rx: -0.44 });
+  addBox(1.54, 2.35, 5.2, 9.10, 1.18, 11.4, matPlasterDark, { uvTile: 0.35 });
+
+  // Layered Street-Art Graffiti Decals on Damp Lower Window Wall & Colonnade Back Wall
+  const addGraffiti = (x, y, z, ry, w = 3.8, h = 1.75) => {
+    const g = new THREE.Mesh(new THREE.PlaneGeometry(w, h), matGraffiti);
+    g.position.set(x, y, z);
+    g.rotation.y = ry;
+    g.userData.noShadow = true;
+    root.add(g);
+  };
+  addGraffiti(-9.60, 1.12, 8.8, Math.PI * 0.5, 3.6, 1.55);
+  addGraffiti(-9.60, 1.08, -1.8, Math.PI * 0.5, 3.4, 1.5);
+  addGraffiti(9.88, 1.42, -0.8, -Math.PI * 0.5, 4.2, 1.85);
+  addGraffiti(9.88, 1.38, -7.8, -Math.PI * 0.5, 3.8, 1.65);
+  addGraffiti(POOL_BOUNDS.xMin + 0.03, -0.92, -6.2, Math.PI * 0.5, 2.8, 1.15);
+
+  // ==========================================================================
+  // F. East Entrance Wall (behind Hero Viewpoint — encloses hall for realistic GI!)
+  // ==========================================================================
+  addBox(10.4, 11.6, 0.85, -5.0, 5.8, 16.0, matPlaster, { uvTile: 0.24 });
+  addBox(6.2, 11.6, 0.85, 7.6, 5.8, 16.0, matPlaster, { uvTile: 0.24 });
+  addBox(5.6, 6.2, 0.85, 1.9, 8.6, 16.0, matPlaster, { uvTile: 0.24 });
+  addBox(21.4, 11.8, 0.32, 0.1, 5.8, 16.45, matExteriorStone, { uvTile: 0.24, noShadow: true });
+
+  // ==========================================================================
+  // G. Coffered Barrel-Vault Roof, 9 Riveted Steel Warren Trusses, 4 Broken Skylights & Bunting
+  // ==========================================================================
+  // Curved barrel-vault ceiling built in segments, leaving 4 authentic broken skylight apertures!
+  const vaultSegsX = 18;
+  const vaultSegsZ = 34;
+  const vXMin = -10.35;
+  const vXMax = 10.55;
+  const vZMin = -16.6;
+  const vZMax = 16.2;
+  const vVerts = [];
+  const vUvs = [];
+  const vIndices = [];
+  const dxV = (vXMax - vXMin) / vaultSegsX;
+  const dzV = (vZMax - vZMin) / vaultSegsZ;
+
+  for (let iz = 0; iz < vaultSegsZ; iz++) {
+    const z0 = vZMin + iz * dzV;
+    const z1 = z0 + dzV;
+    const zm = (z0 + z1) * 0.5;
+    for (let ix = 0; ix < vaultSegsX; ix++) {
+      const x0 = vXMin + ix * dxV;
+      const x1 = x0 + dxV;
+      const xm = (x0 + x1) * 0.5;
+      // Carve out the 4 jagged broken skylight holes!
       let isHole = false;
-      for (const h of skylightHoles) {
-        if (Math.abs(cx - h.x) < h.rx && Math.abs(cz - h.z) < h.rz) {
+      for (let s = 0; s < SKYLIGHT_Z_RANGES.length; s++) {
+        const sk = SKYLIGHT_Z_RANGES[s];
+        if (xm >= sk.x0 && xm <= sk.x1 && zm >= sk.z0 && zm <= sk.z1) {
           isHole = true;
           break;
         }
       }
-      if (!isHole) {
-        vIdx.push(a, c, b, b, c, d);
-      }
+      if (isHole) continue;
+      const y0 = getVaultCeilingY(x0);
+      const y1 = getVaultCeilingY(x1);
+      const base = vVerts.length / 3;
+      vVerts.push(x0, y0, z0, x1, y1, z0, x1, y1, z1, x0, y0, z1);
+      vUvs.push(x0 * 0.22, z0 * 0.22, x1 * 0.22, z0 * 0.22, x1 * 0.22, z1 * 0.22, x0 * 0.22, z1 * 0.22);
+      vIndices.push(base, base + 2, base + 1, base, base + 3, base + 2);
     }
   }
   const vaultGeo = new THREE.BufferGeometry();
-  vaultGeo.setAttribute('position', new THREE.Float32BufferAttribute(vPos, 3));
-  vaultGeo.setAttribute('uv', new THREE.Float32BufferAttribute(vUv, 2));
-  vaultGeo.setIndex(vIdx);
+  vaultGeo.setAttribute('position', new THREE.Float32BufferAttribute(vVerts, 3));
+  vaultGeo.setAttribute('uv', new THREE.Float32BufferAttribute(vUvs, 2));
+  vaultGeo.setIndex(vIndices);
   vaultGeo.computeVertexNormals();
-  root.add(new THREE.Mesh(vaultGeo, vaultMat));
+  const vaultMesh = new THREE.Mesh(vaultGeo, matPlasterDark);
+  root.add(vaultMesh);
 
-  // 9 Exposed Riveted Dark-Steel Bowstring Arch Trusses + Hanging Industrial Pendant Lamps!
-  for (let i = 0; i <= 8; i++) {
-    const tz = -16.0 + i * 4.0;
-    const upperPts = [];
-    const lowerPts = [];
-    for (let s = 0; s <= 12; s++) {
-      const fa = s / 12;
-      const ang = Math.PI * 0.5 + (0.5 - fa) * (vaultSpanAngle * 0.96);
-      upperPts.push(new THREE.Vector3(0.3 + Math.cos(ang) * (vaultRadius - 0.16), vaultCenterY + Math.sin(ang) * (vaultRadius - 0.16), tz));
-      lowerPts.push(new THREE.Vector3(0.3 + Math.cos(ang) * (vaultRadius - 1.15), vaultCenterY + Math.sin(ang) * (vaultRadius - 1.15), tz));
+  // Exterior Roof Cap Parapet Walls & Weathered Copper/Slate Curved Barrel-Vault Shell
+  addBox(0.55, 1.25, 33.4, -10.35, 9.65, -0.2, matExteriorStone, { uvTile: 0.35 });
+  addBox(0.55, 1.25, 33.4, 10.55, 9.65, -0.2, matExteriorStone, { uvTile: 0.35 });
+  const extRoofMesh = new THREE.Mesh(vaultGeo, matIron);
+  extRoofMesh.position.set(0.0, 0.28, 0.0);
+  extRoofMesh.userData.noShadow = true;
+  root.add(extRoofMesh);
+
+  // Broken Steel Skylight Frame Mullions across the 4 roof holes (cast iconic skylight grid shadows!)
+  for (let s = 0; s < SKYLIGHT_Z_RANGES.length; s++) {
+    const sk = SKYLIGHT_Z_RANGES[s];
+    const nBarsZ = 5;
+    for (let k = 0; k <= nBarsZ; k++) {
+      const bz = sk.z0 + (k / nBarsZ) * (sk.z1 - sk.z0);
+      const xm = (sk.x0 + sk.x1) * 0.5;
+      addBox(sk.x1 - sk.x0, 0.08, 0.07, xm, getVaultCeilingY(xm) - 0.04, bz, matIron);
     }
-    root.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(upperPts), 18, 0.11, 5, false), ironMat));
-    root.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lowerPts), 18, 0.09, 5, false), ironMat));
-    // Radial web struts connecting upper & lower truss chords
-    for (let s = 1; s < 12; s += 2) {
-      const strutCurve = new THREE.LineCurve3(lowerPts[s], upperPts[s]);
-      root.add(new THREE.Mesh(new THREE.TubeGeometry(strutCurve, 1, 0.045, 4, false), ironMat));
-    }
-    // Hanging rusted industrial dome pendant lamps suspended from alternate trusses!
-    if (i > 0 && i < 8 && i % 2 === 1) {
-      for (const lx of [-2.8, 3.2]) {
-        addCyl(root, 0.022, 0.022, 2.2, 5, lx, 10.6, tz, ironMat);
-        addCyl(root, 0.12, 0.42, 0.28, 10, lx, 9.45, tz, ironMat);
-      }
+    const nBarsX = 4;
+    for (let k = 0; k <= nBarsX; k++) {
+      const bx = sk.x0 + (k / nBarsX) * (sk.x1 - sk.x0);
+      addBox(0.07, 0.08, sk.z1 - sk.z0, bx, getVaultCeilingY(bx) - 0.04, (sk.z0 + sk.z1) * 0.5, matIron);
     }
   }
-  // Longitudinal steel purlin beams
-  for (const pAng of [-0.62, -0.28, 0.0, 0.28, 0.62]) {
-    const a = Math.PI * 0.5 + pAng;
-    const px = 0.3 + Math.cos(a) * (vaultRadius - 0.12);
-    const py = vaultCenterY + Math.sin(a) * (vaultRadius - 0.12);
-    addBox(root, 0.14, 0.18, 34.0, px, py, 0.0, ironMat);
+
+  // 9 Riveted Arched Steel Warren Roof Trusses with Diagonal Web Lattice + Purlins
+  const trussZs = [-14.4, -10.8, -7.2, -3.6, 0.0, 3.6, 7.2, 10.8, 14.4];
+  for (let t = 0; t < trussZs.length; t++) {
+    const tz = trussZs[t];
+    const segs = 12;
+    for (let i = 0; i < segs; i++) {
+      const x0 = -9.6 + (i / segs) * 19.4;
+      const x1 = -9.6 + ((i + 1) / segs) * 19.4;
+      const xm = (x0 + x1) * 0.5;
+      const topY0 = getVaultCeilingY(x0) - 0.12;
+      const topY1 = getVaultCeilingY(x1) - 0.12;
+      const botY0 = topY0 - 0.78;
+      const botY1 = topY1 - 0.78;
+      const len = Math.hypot(x1 - x0, topY1 - topY0);
+      const ang = Math.atan2(topY1 - topY0, x1 - x0);
+      // Upper & lower arch chords
+      addBox(len + 0.04, 0.11, 0.14, xm, (topY0 + topY1) * 0.5, tz, matIron, { rz: ang });
+      addBox(len + 0.04, 0.10, 0.14, xm, (botY0 + botY1) * 0.5, tz, matIron, { rz: ang });
+      // Vertical post & diagonal Warren strut
+      addBox(0.06, 0.78, 0.08, x0, (topY0 + botY0) * 0.5, tz, matIron);
+      const dLen = Math.hypot(x1 - x0, topY1 - botY0);
+      const dAng = Math.atan2(topY1 - botY0, x1 - x0);
+      addBox(dLen, 0.055, 0.07, xm, (topY1 + botY0) * 0.5, tz, matIron, { rz: dAng });
+    }
+  }
+  // Longitudinal Steel Roof Purlins + Hanging Enamel Industrial Pendant Lamps
+  for (const px of [-6.8, -3.2, 0.2, 3.6, 7.0]) {
+    addBox(0.11, 0.12, 32.2, px, getVaultCeilingY(px) - 0.22, -0.2, matIron);
+  }
+  for (const lz of [-9.0, -1.8, 5.4, 11.4]) {
+    for (const lx of [-3.4, 3.2]) {
+      const cy = getVaultCeilingY(lx) - 0.85;
+      addBox(0.025, 2.35, 0.025, lx, cy - 1.18, lz, matIron);
+      const shade = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.24, 14, 1, true), matIron);
+      shade.position.set(lx, cy - 2.38, lz);
+      root.add(shade);
+    }
   }
 
-  // --------------------------------------------------------------------------
-  // H. Hero Sculptural Two-Tier Art-Deco Concrete Diving Tower + 4 Starting Blocks!
-  // --------------------------------------------------------------------------
-  const towerZ = -13.4;
-  // Flared sculptural Art-Deco fluted central pedestal
-  addBox(root, 2.0, 0.45, 2.1, 0.0, 0.22, towerZ, concreteMat);
-  addBox(root, 1.25, 2.45, 1.35, 0.0, 1.55, towerZ, concreteMat);
-  addBox(root, 0.92, 2.15, 1.05, 0.0, 3.78, towerZ, concreteMat);
-  // Tier-1 Sweeping Cantilevered Curved Art-Deco Platform (y = 2.85m, projecting out over deep water!)
-  addBox(root, 3.2, 0.26, 2.85, 0.0, 2.85, towerZ + 0.85, concreteMat);
-  addBox(root, 1.35, 0.14, 2.4, 0.0, 3.04, towerZ + 1.85, woodMat); // lower springboard
-  // Tier-2 Upper 5m Cantilevered Diving Platform (y = 4.95m!)
-  addBox(root, 2.45, 0.26, 3.25, 0.0, 4.95, towerZ + 1.05, concreteMat);
-  addBox(root, 1.05, 0.12, 2.1, 0.0, 5.12, towerZ + 2.05, woodMat);
-  // Rusted safety railings around both diving platforms
-  for (const rx of [-1.5, 1.5]) {
-    addBox(root, 0.05, 0.95, 0.05, rx, 3.42, towerZ - 0.45, rustRailMat);
-    addBox(root, 0.05, 0.95, 0.05, rx, 3.42, towerZ + 1.95, rustRailMat);
-    addBox(root, 0.05, 0.05, 2.45, rx, 3.88, towerZ + 0.75, rustRailMat);
-  }
-  for (const rx of [-1.14, 1.14]) {
-    addBox(root, 0.05, 0.95, 0.05, rx, 5.52, towerZ - 0.45, rustRailMat);
-    addBox(root, 0.05, 0.95, 0.05, rx, 5.52, towerZ + 2.35, rustRailMat);
-    addBox(root, 0.05, 0.05, 2.85, rx, 5.98, towerZ + 0.95, rustRailMat);
-  }
-  // Rear diving-tower vertical access ladder
-  for (const lx of [-0.28, 0.28]) addCyl(root, 0.03, 0.03, 5.2, 6, lx, 2.6, towerZ - 0.82, rustRailMat);
-  for (let r = 0; r < 14; r++) addBox(root, 0.56, 0.03, 0.04, 0.0, 0.35 + r * 0.35, towerZ - 0.82, rustRailMat);
-
-  // 4 Concrete Competition Starting Blocks along deep-end rim
-  for (const bx of [-3.6, -1.2, 1.2, 3.6]) {
-    addBox(root, 0.62, 0.52, 0.68, bx, 0.28, -12.35, concreteMat);
-    addBox(root, 0.66, 0.08, 0.74, bx, 0.56, -12.30, copingMat, 0.14, 0, 0);
-  }
-
-  // --------------------------------------------------------------------------
-  // I. Iconic Afterlight Storytelling Props (Lifeguard Chair, Bunting, Buoys, Goal, Vines, Debris)
-  // --------------------------------------------------------------------------
-  // 1. Vintage Wooden Lifeguard Chair with Tilted Umbrella & Hanging Lifebuoy (beside window #2!)
-  const lgX = -7.65;
-  const lgZ = 5.4;
-  for (const [ox, oz, tx, tz] of [[-0.45, -0.42, 0.10, 0.08], [0.45, -0.42, -0.10, 0.08], [-0.45, 0.42, 0.10, -0.08], [0.45, 0.42, -0.10, -0.08]]) {
-    addBox(root, 0.08, 2.35, 0.08, lgX + ox, 1.15, lgZ + oz, woodMat, tz, 0, tx);
-  }
-  addBox(root, 0.96, 0.10, 0.88, lgX, 2.24, lgZ, woodMat); // seat platform
-  addBox(root, 0.92, 0.72, 0.08, lgX - 0.42, 2.62, lgZ, woodMat, 0, Math.PI * 0.5, 0); // backrest
-  for (let r = 0; r < 5; r++) addBox(root, 0.06, 0.06, 0.82, lgX + 0.48 - r * 0.04, 0.38 + r * 0.38, lgZ, woodMat);
-  // Tattered faded sun umbrella on lifeguard chair
-  addCyl(root, 0.028, 0.028, 1.45, 6, lgX - 0.22, 3.15, lgZ, rustRailMat, 0.08, 0, -0.12);
-  const umbMat = mkMat({ tint: [0.68, 0.56, 0.38], roughness: 0.92, doubleSide: true });
-  const umb = new THREE.Mesh(new THREE.ConeGeometry(1.12, 0.48, 8, 1, true), umbMat);
-  umb.position.set(lgX - 0.30, 3.85, lgZ + 0.06);
-  umb.rotation.set(0.08, 0.3, -0.12);
-  root.add(umb);
-  // Hanging lifebuoy ring on the lifeguard chair + resting orange lifebuoy on pool floor!
-  const buoyGeo = new THREE.TorusGeometry(0.42, 0.11, 10, 22);
-  const chairBuoy = new THREE.Mesh(buoyGeo, lifeBuoyMat);
-  chairBuoy.position.set(lgX + 0.50, 1.45, lgZ + 0.28);
-  chairBuoy.rotation.y = Math.PI * 0.35;
-  root.add(chairBuoy);
-
-  const poolBuoy = new THREE.Mesh(buoyGeo, lifeBuoyMat);
-  poolBuoy.rotation.x = Math.PI * 0.5;
-  poolBuoy.position.set(-1.35, -1.36, -1.2);
-  root.add(poolBuoy);
-
-  // 2. 3 Catenary Strings of Tattered Vintage Triangular Bunting Pennants draped across the hall!
-  const pennantColors = [
-    mkMat({ tint: [0.62, 0.16, 0.14], roughness: 0.88, doubleSide: true }), // faded crimson
-    mkMat({ tint: [0.68, 0.48, 0.16], roughness: 0.88, doubleSide: true }), // vintage ochre
-    mkMat({ tint: [0.16, 0.34, 0.32], roughness: 0.88, doubleSide: true }), // weathered teal
-    mkMat({ tint: [0.34, 0.38, 0.20], roughness: 0.88, doubleSide: true }), // faded olive
-  ];
-  const flagGeo = new THREE.BufferGeometry();
-  flagGeo.setAttribute('position', new THREE.Float32BufferAttribute([
-    -0.22, 0, 0,
-     0.22, 0, 0,
-     0.02, -0.58, 0.04,
-  ], 3));
-  flagGeo.computeVertexNormals();
+  // 3 Sagging Catenary Strings of Tattered Vintage Triangular Cloth Bunting Pennants!
   const buntingFlags = [];
+  const flagColors = [0x8b281c, 0x3b4d3e, 0xa87d36, 0x2d3f4c, 0x733224, 0x9b8b69];
+  const flagMats = flagColors.map((hex) =>
+    createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+      tint: hex,
+      matKind: 0,
+      roughness: 0.92,
+      doubleSide: true,
+    })
+  );
+  const flagGeo = new THREE.BufferGeometry();
+  flagGeo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute([-0.22, 0, 0, 0.22, 0, 0, 0.02, -0.58, 0], 3)
+  );
+  flagGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 0.5, 0], 2));
+  flagGeo.computeVertexNormals();
 
-  for (const [zA, zB, yEnds, sag] of [[6.2, 9.8, 6.9, 1.55], [-2.5, 1.2, 6.7, 1.45], [-10.8, -8.2, 6.6, 1.35]]) {
-    const linePts = [];
-    for (let s = 0; s <= 16; s++) {
-      const f = s / 16;
-      const x = THREE.MathUtils.lerp(-9.2, 6.4, f);
-      const z = THREE.MathUtils.lerp(zA, zB, f);
-      const y = yEnds - Math.sin(f * Math.PI) * sag;
-      linePts.push(new THREE.Vector3(x, y, z));
+  const buntingRng = createRng(6022);
+  const buntingStrings = [
+    { zA: 9.8, zB: 6.2, yEnd: 7.45, sag: 1.48 },
+    { zA: 1.4, zB: -1.8, yEnd: 7.35, sag: 1.55 },
+    { zA: -7.6, zB: -10.8, yEnd: 7.25, sag: 1.42 },
+  ];
+  for (let s = 0; s < buntingStrings.length; s++) {
+    const st = buntingStrings[s];
+    const pts = [];
+    for (let k = 0; k <= 16; k++) {
+      const t = k / 16;
+      const x = -9.35 + t * 15.1;
+      const z = st.zA + (st.zB - st.zA) * t;
+      const y = st.yEnd - Math.sin(t * Math.PI) * st.sag;
+      pts.push([x, y, z]);
     }
-    root.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(linePts), 18, 0.016, 4, false), ironMat));
-    for (let s = 1; s < 16; s++) {
-      if (s === 7 || s === 11) continue; // tattered missing flags for authenticity!
-      const f = s / 16;
-      const flag = new THREE.Mesh(flagGeo, pennantColors[(s + Math.abs(zA | 0)) % pennantColors.length]);
-      flag.position.copy(linePts[s]);
-      flag.rotation.y = Math.atan2(zB - zA, 15.6) + (s % 2 - 0.5) * 0.14;
-      flag.userData.phase = s * 0.7 + zA;
-      root.add(flag);
+    root.add(new THREE.Mesh(createCurvedTubeGeo(pts, 0.014, 24, 5), matIron));
+    const nFlags = 22;
+    for (let f = 1; f < nFlags; f++) {
+      if (buntingRng() < 0.14) continue; // Missing tattered flags!
+      const t = f / nFlags;
+      const x = -9.35 + t * 15.1;
+      const z = st.zA + (st.zB - st.zA) * t;
+      const y = st.yEnd - Math.sin(t * Math.PI) * st.sag;
+      const flag = new THREE.Mesh(flagGeo, flagMats[(f + s * 2) % flagMats.length]);
+      flag.position.set(x, y, z);
+      flag.rotation.y = Math.atan2(st.zB - st.zA, 15.1);
+      flag.scale.set(0.85 + buntingRng() * 0.35, 0.72 + buntingRng() * 0.45, 1.0);
+      flag.userData.phase = buntingRng() * Math.PI * 2;
       buntingFlags.push(flag);
+      root.add(flag);
     }
   }
 
-  // 3. Rusted Water-Polo Goal Frame, Wooden Crates, Concrete Bench & Lockers at Shallow Entrance (14_look_left.png!)
-  // Water-polo goal tilted near shallow-left corner
-  addBox(root, 0.07, 1.15, 0.07, -7.2, 0.58, 12.2, rustRailMat);
-  addBox(root, 0.07, 1.15, 0.07, -4.6, 0.58, 13.8, rustRailMat);
-  const crossGoal = new THREE.LineCurve3(new THREE.Vector3(-7.2, 1.14, 12.2), new THREE.Vector3(-4.6, 1.14, 13.8));
-  root.add(new THREE.Mesh(new THREE.TubeGeometry(crossGoal, 4, 0.036, 6, false), rustRailMat));
-  // Wooden supply crates & old concrete bench
-  addBox(root, 1.05, 0.65, 0.78, -5.8, 0.32, 11.4, woodMat, 0, 0.32, 0);
-  addBox(root, 0.85, 0.52, 0.62, 7.6, 0.26, 7.4, woodMat, 0, -0.4, 0);
-  addBox(root, 0.62, 0.48, 2.25, -7.9, 0.24, 14.2, concreteMat, 0, 0.12, 0);
-  // Old rusty metal lockers along shallow wall + signature abandoned red leather duffel bag on foreground edge!
-  addBox(root, 0.65, 2.15, 1.45, -8.5, 1.08, 15.6, ironMat);
-  addCyl(root, 0.28, 0.28, 0.85, 12, -0.45, 0.24, 11.45, bagRedMat, 0, 0.45, Math.PI * 0.5);
-  addBox(root, 0.14, 0.08, 0.56, -0.45, 0.48, 11.45, ironMat, 0, 0.45, 0);
+  // ==========================================================================
+  // H. Rich Afterlight Storytelling Props (Foreground Duffel Bag, Lane Float, Lifeguard Chair,
+  //    Crates, Wire Basket, Wheelbarrow, Leaning Door, Rubble Mound & Hundreds of Tile Shards!)
+  // ==========================================================================
+  // 1. HERO FOREGROUND VINTAGE RED CANVAS DUFFEL BAG + LEATHER STRAPS (matches 11_view_start.png!)
+  const duffelGrp = new THREE.Group();
+  duffelGrp.position.set(-0.55, 0.24, 11.42);
+  duffelGrp.rotation.y = 0.56;
+  const bagBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.82, 16), matDuffelRed);
+  bagBody.rotation.z = Math.PI * 0.5;
+  bagBody.scale.set(1.0, 1.0, 0.84);
+  duffelGrp.add(bagBody);
+  for (const sx of [-0.40, 0.40]) {
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.235, 12, 10), matDuffelRed);
+    cap.position.set(sx, 0, 0);
+    cap.scale.set(0.42, 0.96, 0.84);
+    duffelGrp.add(cap);
+  }
+  // Leather harness straps wrapping the duffel bag & trailing across the sunlit deck
+  for (const sx of [-0.18, 0.18]) {
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.242, 0.022, 6, 18), matLeather);
+    strap.rotation.y = Math.PI * 0.5;
+    strap.position.set(sx, 0, 0);
+    duffelGrp.add(strap);
+  }
+  const handleArch = new THREE.Mesh(
+    createCurvedTubeGeo(
+      [
+        [-0.22, 0.16, 0.08],
+        [-0.08, 0.36, 0.04],
+        [0.08, 0.36, 0.04],
+        [0.22, 0.16, 0.08],
+      ],
+      0.018,
+      16,
+      6
+    ),
+    matLeather
+  );
+  duffelGrp.add(handleArch);
+  const trailStrap = new THREE.Mesh(
+    createCurvedTubeGeo(
+      [
+        [-0.36, -0.04, 0.14],
+        [-0.65, -0.19, 0.42],
+        [-0.96, -0.21, 0.56],
+      ],
+      0.016,
+      14,
+      6
+    ),
+    matLeather
+  );
+  duffelGrp.add(trailStrap);
+  root.add(duffelGrp);
 
-  // 4. Scattered Fine Weathered Tile Shards & Small Masonry Debris (flat organic rubble, never oversized boulders!)
-  const debrisGeo = new THREE.DodecahedronGeometry(0.14, 0);
-  const debrisRng = createRng(3319);
-  const debrisCount = 170;
-  const debrisInst = new THREE.InstancedMesh(debrisGeo, concreteMat, debrisCount);
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < debrisCount; i++) {
-    let dx, dy, dz;
-    if (i < 100) {
-      dx = -4.7 + debrisRng() * 9.4;
-      dz = -8.5 + debrisRng() * 18.0;
-      const tDeep = THREE.MathUtils.clamp((10.2 - dz) / 22.0, 0, 1);
-      dy = -1.03 - Math.pow(tDeep, 1.35) * 1.32 + 0.03;
+  // 2. COLORFUL FOAM SWIM-LANE FLOAT ROPE curling across foreground sunlit concrete!
+  const floatColors = [0xa83628, 0xc99c38, 0x386a62, 0xb8b098, 0x9c4828];
+  const floatMats = floatColors.map((c) =>
+    createPiscinePBRMaterial(sharedUniforms, giUniforms, noiseTex, {
+      tint: c,
+      matKind: 0,
+      roughness: 0.74,
+    })
+  );
+  const floatPts = [
+    [-0.12, 0.06, 11.12],
+    [0.24, 0.06, 11.35],
+    [0.44, 0.06, 11.72],
+    [0.18, 0.06, 12.08],
+    [0.34, 0.06, 12.48],
+  ];
+  const floatCurve = new THREE.CatmullRomCurve3(floatPts.map((p) => new THREE.Vector3(...p)));
+  for (let i = 0; i < 16; i++) {
+    const t = i / 15;
+    const p = floatCurve.getPoint(t);
+    const tang = floatCurve.getTangent(t);
+    const bead = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.11, 10), floatMats[i % floatMats.length]);
+    bead.position.copy(p);
+    bead.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tang);
+    root.add(bead);
+  }
+
+  // 3. FOREGROUND LEATHER SATCHEL & SLATTED WOODEN CRATE
+  const satchel = addBox(0.46, 0.18, 0.34, 1.38, 0.11, 11.35, matLeather, { ry: -0.28 });
+  satchel.rotation.z = 0.08;
+  const buildWoodenCrate = (cx, cy, cz, ry = 0, s = 1.0) => {
+    const g = new THREE.Group();
+    g.position.set(cx, cy, cz);
+    g.rotation.y = ry;
+    g.scale.setScalar(s);
+    for (const sx of [-0.38, 0.38]) {
+      for (const sz of [-0.28, 0.28]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.44, 0.05), matWood);
+        post.position.set(sx, 0.22, sz);
+        g.add(post);
+      }
+    }
+    for (let r = 0; r < 3; r++) {
+      const y = 0.09 + r * 0.14;
+      for (const sz of [-0.30, 0.30]) {
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.10, 0.025), matWood);
+        slat.position.set(0, y, sz);
+        g.add(slat);
+      }
+      for (const sx of [-0.40, 0.40]) {
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.10, 0.62), matWood);
+        slat.position.set(sx, y, 0);
+        g.add(slat);
+      }
+    }
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.03, 0.58), matWood);
+    base.position.set(0, 0.02, 0);
+    g.add(base);
+    root.add(g);
+  };
+  buildWoodenCrate(-2.35, 0.0, 11.68, 0.24, 1.05);
+  buildWoodenCrate(8.45, 0.0, 9.25, -0.35, 1.0);
+  buildWoodenCrate(7.25, 0.0, -5.6, 0.18, 0.92);
+
+  // 4. ICONIC WOODEN LIFEGUARD CHAIR WITH LIFE RING, FIRST-AID BOX & TATTERED PARASOL
+  const lgGrp = new THREE.Group();
+  lgGrp.position.set(-7.15, 0.0, 6.85);
+  lgGrp.rotation.y = 0.28;
+  // 4 splayed weathered timber legs
+  const legDefs = [
+    [-0.42, 0, -0.45, -0.28, 2.25, -0.32],
+    [0.42, 0, -0.45, 0.28, 2.25, -0.32],
+    [-0.42, 0, 0.45, -0.28, 2.25, 0.32],
+    [0.42, 0, 0.45, 0.28, 2.25, 0.32],
+  ];
+  for (const [x0, y0, z0, x1, y1, z1] of legDefs) {
+    const leg = new THREE.Mesh(createCurvedTubeGeo([[x0, y0, z0], [x1, y1, z1]], 0.036, 4, 6), matWood);
+    lgGrp.add(leg);
+  }
+  // Ladder rungs on the pool-facing side
+  for (let r = 0; r < 6; r++) {
+    const t = (r + 1) / 7;
+    const rung = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 0.82 - t * 0.2), matWood);
+    rung.position.set(0.39 - t * 0.13, t * 2.2, 0);
+    lgGrp.add(rung);
+  }
+  // Seat, armrests & slatted backrest
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.07, 0.72), matWood);
+  seat.position.set(0, 2.24, 0);
+  lgGrp.add(seat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.78, 0.72), matWood);
+  back.position.set(-0.31, 2.62, 0);
+  back.rotation.z = 0.12;
+  lgGrp.add(back);
+  for (const sz of [-0.34, 0.34]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.06, 0.07), matWood);
+    arm.position.set(0.0, 2.58, sz);
+    lgGrp.add(arm);
+  }
+  // Tattered Umbrella Canopy overhead
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 1.55, 8), matRustRail);
+  pole.position.set(-0.24, 3.05, 0);
+  lgGrp.add(pole);
+  const umbrella = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.42, 8, 1, true), matPlasterDark);
+  umbrella.position.set(-0.24, 3.82, 0);
+  lgGrp.add(umbrella);
+  // Orange Life Preserver Ring & White First-Aid Box hanging on the side!
+  const lgRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.085, 10, 22), matLifeOrange);
+  lgRing.position.set(0.34, 1.28, 0.32);
+  lgRing.rotation.y = Math.PI * 0.5;
+  lgGrp.add(lgRing);
+  const aidBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.32), matWhitePlastic);
+  aidBox.position.set(0.28, 1.48, -0.06);
+  lgGrp.add(aidBox);
+  const redCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.045, 0.13), matDuffelRed);
+  redCrossH.position.set(0.375, 1.48, -0.06);
+  lgGrp.add(redCrossH);
+  const redCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.13, 0.045), matDuffelRed);
+  redCrossV.position.set(0.375, 1.48, -0.06);
+  lgGrp.add(redCrossV);
+  root.add(lgGrp);
+
+  // 5. POOL BASIN PROPS: Orange Life Ring, Rusted Wire Basket, White Plastic Basin & Collapsed Debris Mound
+  const floorRing = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.095, 10, 24), matLifeOrange);
+  floorRing.rotation.x = Math.PI * 0.5;
+  floorRing.position.set(1.15, getPoolFloorY(0.8) + 0.09, 0.8);
+  root.add(floorRing);
+
+  // Upturned pale plastic wash-basin on right pool floor (matches 11_view_start.png & 13_look_right.png!)
+  const tub = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.20, 0.18, 16, 1, true), matWhitePlastic);
+  tub.position.set(3.45, getPoolFloorY(6.4) + 0.09, 6.4);
+  tub.rotation.z = 0.24;
+  root.add(tub);
+
+  // Rusted wire equipment cage basket on right pool floor
+  const basketGrp = new THREE.Group();
+  basketGrp.position.set(2.82, getPoolFloorY(2.6) + 0.26, 2.6);
+  basketGrp.rotation.y = 0.42;
+  for (const sx of [-0.32, 0.32]) {
+    for (const sz of [-0.24, 0.24]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.52, 0.025), matRustRail);
+      post.position.set(sx, 0, sz);
+      basketGrp.add(post);
+    }
+  }
+  for (let r = 0; r < 4; r++) {
+    const ry = -0.22 + r * 0.14;
+    for (const sz of [-0.24, 0.24]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.02, 0.02), matRustRail);
+      m.position.set(0, ry, sz);
+      basketGrp.add(m);
+    }
+    for (const sx of [-0.32, 0.32]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.50), matRustRail);
+      m.position.set(sx, ry, 0);
+      basketGrp.add(m);
+    }
+  }
+  root.add(basketGrp);
+
+  // Collapsed timber & rubble mound against mid-left pool basin (matches 15_deep_inside.png!)
+  const moundRng = createRng(7703);
+  for (let i = 0; i < 16; i++) {
+    const len = 1.2 + moundRng() * 1.9;
+    addBox(
+      0.11,
+      0.07,
+      len,
+      -2.65 + (moundRng() - 0.5) * 2.1,
+      getPoolFloorY(-2.4) + 0.14 + moundRng() * 0.72,
+      -2.4 + (moundRng() - 0.5) * 2.4,
+      i % 3 === 0 ? matRustRail : matWood,
+      {
+        rx: (moundRng() - 0.5) * 0.65,
+        ry: moundRng() * Math.PI,
+        rz: (moundRng() - 0.5) * 0.55,
+      }
+    );
+  }
+
+  // 6. COLONNADE PROPS: Leaning Weathered Paneled Door & Vintage Wheelbarrow (matches 13_look_right.png!)
+  const leanDoor = addBox(0.08, 2.15, 0.94, 8.95, 1.04, 10.65, matWood, { uvTile: 0.7, ry: 0.24, rz: -0.18 });
+  // Rusted vintage wheelbarrow parked beneath the colonnade staircase
+  const wbGrp = new THREE.Group();
+  wbGrp.position.set(8.25, 0.0, 6.95);
+  wbGrp.rotation.y = -1.25;
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.28, 0.58), matRustRail);
+  tray.position.set(0.0, 0.50, 0.0);
+  tray.rotation.z = -0.12;
+  wbGrp.add(tray);
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.042, 8, 16), matIron);
+  wheel.position.set(0.54, 0.22, 0.0);
+  wbGrp.add(wheel);
+  for (const sz of [-0.22, 0.22]) {
+    const hdl = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.04, 0.04), matWood);
+    hdl.position.set(-0.08, 0.34, sz);
+    hdl.rotation.z = 0.08;
+    wbGrp.add(hdl);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.36, 0.04), matIron);
+    leg.position.set(-0.34, 0.18, sz);
+    wbGrp.add(leg);
+  }
+  root.add(wbGrp);
+
+  // 7. HUNDREDS OF CRISP INSTANCED BROKEN GLAZED TILE SHARDS, BRICKS & MORTAR DEBRIS!
+  // Replaces blobby floating disks with authentic sharp angular shards & bricks catching sunlight!
+  const shardRng = createRng(3091);
+  const shardGeo = new THREE.BoxGeometry(0.14, 0.022, 0.11);
+  const brickGeo = new THREE.BoxGeometry(0.22, 0.075, 0.11);
+  const shardCount = 420;
+  const brickCount = 140;
+  const shardInst = new THREE.InstancedMesh(shardGeo, matPoolFloor, shardCount);
+  const brickInst = new THREE.InstancedMesh(brickGeo, matPlasterDark, brickCount);
+
+  for (let i = 0; i < shardCount; i++) {
+    const inPool = shardRng() < 0.66;
+    let sx, sy, sz;
+    if (inPool) {
+      sx = -4.85 + shardRng() * 9.7;
+      sz = -7.5 + shardRng() * 17.8;
+      sy = getPoolFloorY(sz) + 0.015;
     } else {
-      dx = debrisRng() < 0.5 ? -8.8 + debrisRng() * 3.3 : 5.6 + debrisRng() * 3.8;
-      dz = -12.0 + debrisRng() * 26.0;
-      dy = 0.03;
+      const zone = shardRng();
+      if (zone < 0.45) {
+        // Sunlit shallow foreground deck
+        sx = -4.2 + shardRng() * 9.2;
+        sz = 10.75 + shardRng() * 4.2;
+      } else {
+        // Sunlit colonnade floor
+        sx = 5.6 + shardRng() * 4.1;
+        sz = -12.0 + shardRng() * 24.0;
+      }
+      sy = 0.015;
     }
-    const sc = 0.35 + debrisRng() * 0.95;
-    dummy.position.set(dx, dy, dz);
-    dummy.rotation.set(debrisRng() * 0.5, debrisRng() * 6.28, debrisRng() * 0.5);
-    dummy.scale.set(sc * (0.9 + debrisRng() * 0.8), sc * (0.14 + debrisRng() * 0.24), sc * (0.9 + debrisRng() * 0.8));
+    dummy.position.set(sx, sy, sz);
+    dummy.rotation.set((shardRng() - 0.5) * 0.25, shardRng() * Math.PI * 2, (shardRng() - 0.5) * 0.25);
+    dummy.scale.set(0.45 + shardRng() * 1.45, 0.6 + shardRng() * 1.1, 0.45 + shardRng() * 1.35);
     dummy.updateMatrix();
-    debrisInst.setMatrixAt(i, dummy.matrix);
+    shardInst.setMatrixAt(i, dummy.matrix);
   }
-  debrisInst.instanceMatrix.needsUpdate = true;
-  root.add(debrisInst);
+  shardInst.instanceMatrix.needsUpdate = true;
+  root.add(shardInst);
 
-  // 5. Realistic Trailing Serrated Ivy Vine Garlands (alpha-cutout leafy tendrils — ZERO green spheres!)
-  const ivyTex = makeCanvasTex(256, 512, (ctx, w, h) => {
-    const rngI = createRng(4119);
-    ctx.clearRect(0, 0, w, h);
-    // Slender woody hanging vine stems
-    ctx.strokeStyle = '#2d3b1e';
-    ctx.lineWidth = 4;
-    for (let s = 0; s < 3; s++) {
-      const x0 = w * (0.28 + s * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(x0, 0);
-      for (let y = 0; y <= h; y += 24) {
-        ctx.lineTo(x0 + Math.sin(y * 0.025 + s * 2.1) * 18, y);
-      }
-      ctx.stroke();
-    }
-    // Delicate serrated dark-emerald ivy leaves clustered organically down the stems
-    for (let i = 0; i < 115; i++) {
-      const fy = rngI();
-      const spread = (1.0 - fy * 0.45) * 0.36;
-      const lx = w * (0.5 + (rngI() - 0.5) * 2.0 * spread);
-      const ly = fy * (h - 24) + 12;
-      const sz = (12 + rngI() * 16) * (1.05 - fy * 0.35);
-      const ang = (rngI() - 0.5) * 2.4;
-      ctx.save();
-      ctx.translate(lx, ly);
-      ctx.rotate(ang);
-      const g = (62 + rngI() * 68) | 0;
-      const r = (24 + rngI() * 34) | 0;
-      const b = (14 + rngI() * 20) | 0;
-      ctx.fillStyle = `rgb(${r},${g},${b})`;
-      // 3-lobed ivy leaf silhouette
-      ctx.beginPath();
-      ctx.moveTo(0, -sz * 0.85);
-      ctx.quadraticCurveTo(sz * 0.72, -sz * 0.35, sz * 0.85, sz * 0.15);
-      ctx.quadraticCurveTo(sz * 0.35, sz * 0.28, 0, sz * 0.85);
-      ctx.quadraticCurveTo(-sz * 0.35, sz * 0.28, -sz * 0.85, sz * 0.15);
-      ctx.quadraticCurveTo(-sz * 0.72, -sz * 0.35, 0, -sz * 0.85);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-  }, false);
+  for (let i = 0; i < brickCount; i++) {
+    const inPool = shardRng() < 0.58;
+    const bx = inPool ? -4.75 + shardRng() * 9.5 : 5.65 + shardRng() * 3.9;
+    const bz = inPool ? -6.0 + shardRng() * 16.0 : -11.0 + shardRng() * 23.0;
+    const by = (inPool ? getPoolFloorY(bz) : 0.0) + 0.04;
+    dummy.position.set(bx, by, bz);
+    dummy.rotation.set((shardRng() - 0.5) * 0.35, shardRng() * Math.PI * 2, (shardRng() - 0.5) * 0.35);
+    dummy.scale.set(0.55 + shardRng() * 0.9, 0.5 + shardRng() * 0.85, 0.55 + shardRng() * 0.9);
+    dummy.updateMatrix();
+    brickInst.setMatrixAt(i, dummy.matrix);
+  }
+  brickInst.instanceMatrix.needsUpdate = true;
+  root.add(brickInst);
 
-  const ivyLeafMat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    side: THREE.DoubleSide,
-    uniforms: {
-      uIvyMap: { value: ivyTex },
-      uInvPoolMat: { value: invPoolMat },
-      uTorchOn: torchUniform,
-    },
-    vertexShader: /* glsl */ `
-      uniform float uTime;
-      out vec2 vUv;
-      out vec3 vWPos;
-      out vec3 vNorm;
-      void main() {
-        vec3 p = position;
-        float sway = sin(uTime * 1.5 + instanceMatrix[3].z * 0.7 + position.y * 1.1) * 0.06 * (1.0 - uv.y);
-        p.x += sway;
-        vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
-        vWPos = wp.xyz;
-        vNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-        vUv = uv;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      ${MEDIUM_GLSL}
-      uniform sampler2D uIvyMap;
-      uniform mat4 uInvPoolMat;
-      uniform float uTorchOn;
-      in vec2 vUv;
-      in vec3 vWPos;
-      in vec3 vNorm;
-      layout(location = 0) out vec4 fragColor;
-      const vec3 SUN_L = normalize(vec3(-0.72, 0.54, -0.43));
-      void main() {
-        vec4 tx = texture(uIvyMap, vUv);
-        if (tx.a < 0.42) discard;
-        vec3 alb = pow(tx.rgb, vec3(2.2));
-        vec3 lp = (uInvPoolMat * vec4(vWPos, 1.0)).xyz;
-        vec3 ln = normalize(mat3(uInvPoolMat) * normalize(vNorm));
-        float sunSide = 1.0 - ss(-6.5, 4.5, lp.x);
-        float ndl = abs(dot(ln, SUN_L)) * 0.55 + 0.45;
-        vec3 col = alb * (vec3(2.4, 1.85, 1.05) * (0.25 + 0.75 * sunSide) * ndl + vec3(0.08, 0.14, 0.12));
-        // Backlit golden leaf translucency near the arched windows!
-        col += alb * vec3(1.4, 1.6, 0.35) * sunSide * 0.45;
-        if (uTorchOn > 0.5) {
-          vec3 toP = vWPos - uCamPos;
-          float td = length(toP);
-          float cone = ss(0.84, 0.965, dot(toP / max(td, 1e-4), normalize(uCamFwd)));
-          col += alb * vec3(2.6, 2.2, 1.6) * cone / (1.0 + 0.02 * td * td);
-        }
-        fragColor = vec4(col, 1.0);
-      }
-    `,
-  });
-  attachSharedUniforms(ivyLeafMat, sharedUniforms);
-
-  // Crossed dual-plane trailing ivy garland mesh
+  // ==========================================================================
+  // I. Natural Botanical Climbing Ivy + Sunlit Exterior Coastal Foliage Trees
+  //    (Casts REAL dappled leaf shadows across the pool wall & floor via shadow map!)
+  // ==========================================================================
   const ivyCardGeo = new THREE.BufferGeometry();
-  ivyCardGeo.setAttribute('position', new THREE.Float32BufferAttribute([
-    -0.55, 0, 0,  0.55, 0, 0,  0.55, -2.2, 0.08,  -0.55, -2.2, 0.08,
-    0, 0, -0.55,  0, 0, 0.55,  0.08, -2.2, 0.55,   0.08, -2.2, -0.55,
-  ], 3));
-  ivyCardGeo.setAttribute('normal', new THREE.Float32BufferAttribute([
-    0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1,
-    1, 0, 0,  1, 0, 0,  1, 0, 0,  1, 0, 0,
-  ], 3));
-  ivyCardGeo.setAttribute('uv', new THREE.Float32BufferAttribute([
-    0, 1,  1, 1,  1, 0,  0, 0,
-    0, 1,  1, 1,  1, 0,  0, 0,
-  ], 2));
+  ivyCardGeo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(
+      [
+        -0.55, 0, 0, 0.55, 0, 0, 0.55, -2.05, 0.08, -0.55, -2.05, 0.08,
+        0, 0, -0.55, 0, 0, 0.55, 0.08, -2.05, 0.55, 0.08, -2.05, -0.55,
+      ],
+      3
+    )
+  );
+  ivyCardGeo.setAttribute(
+    'normal',
+    new THREE.Float32BufferAttribute(
+      [
+        0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+        1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0,
+      ],
+      3
+    )
+  );
+  ivyCardGeo.setAttribute(
+    'uv',
+    new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], 2)
+  );
   ivyCardGeo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
 
   const vineRng = createRng(5192);
   const vinePts = [];
-  // Trailing ivy garlands draping organically down the sunny arched window pilasters
-  for (const bz of [-12.0, -8.0, -4.0, 0.0, 4.0, 8.0, 12.0]) {
-    for (let k = 0; k < 4; k++) {
+  // Climbing olive-green ivy hugging the window pilasters & hanging lightly across window arches
+  for (const bz of [-10.8, -7.2, -3.6, 0.0, 3.6, 7.2, 10.8]) {
+    for (let k = 0; k < 3; k++) {
       vinePts.push([
-        -9.12 + (vineRng() - 0.5) * 0.45,
-        8.85 - k * 1.45,
-        bz + (vineRng() - 0.5) * 0.85,
-        0.75 + vineRng() * 0.65,
-        0.85 + vineRng() * 0.85,
+        -9.32 + (vineRng() - 0.5) * 0.42,
+        8.65 - k * 1.75,
+        bz + (vineRng() - 0.5) * 0.72,
+        0.58 + vineRng() * 0.52,
+        0.72 + vineRng() * 0.62,
       ]);
     }
   }
-  // Delicate hanging ivy tendrils cascading off the mezzanine wave frieze & skylights
-  for (let i = 0; i < 36; i++) {
-    const mz = -14.5 + vineRng() * 29.0;
+  // Delicate backlit vine clusters draping from the colonnade mezzanine & skylights
+  for (let i = 0; i < 18; i++) {
+    const mz = -12.5 + vineRng() * 25.0;
     vinePts.push([
-      6.28 + (vineRng() - 0.5) * 0.35,
+      POOL_BOUNDS.colonnadeX - 0.25,
       4.95,
       mz,
-      0.55 + vineRng() * 0.65,
-      0.55 + vineRng() * 0.85,
+      0.42 + vineRng() * 0.45,
+      0.45 + vineRng() * 0.55,
     ]);
   }
-  const vineInst = new THREE.InstancedMesh(ivyCardGeo, ivyLeafMat, vinePts.length);
+  // Sculptural Sunlit Coastal Trees just outside selected arched windows
+  // (Real curved trunks + airy backlit olive foliage casting organic dappled shadows
+  //  across the right pool tiles WITHOUT creating a boxy green mass on the exterior facade!)
+  const treePositions = [
+    [-13.4, -7.4, 7.2],
+    [-14.2, 0.8, 7.6],
+    [-13.6, 8.6, 7.0],
+  ];
+  for (const [tx, tz, th] of treePositions) {
+    const trunk = new THREE.Mesh(
+      createCurvedTubeGeo(
+        [
+          [tx, -0.4, tz],
+          [tx + 0.35, th * 0.38, tz + 0.22],
+          [tx + 0.65, th * 0.72, tz - 0.15],
+        ],
+        0.16,
+        8,
+        7
+      ),
+      matWood
+    );
+    root.add(trunk);
+    for (let k = 0; k < 5; k++) {
+      vinePts.push([
+        tx + 0.5 + (vineRng() - 0.5) * 2.4,
+        th * 0.62 + vineRng() * 2.2,
+        tz + (vineRng() - 0.5) * 3.4,
+        1.25 + vineRng() * 0.95,
+        1.05 + vineRng() * 0.85,
+      ]);
+    }
+  }
+  const vineInst = new THREE.InstancedMesh(ivyCardGeo, matFoliage, vinePts.length);
+  vineInst.userData.shadowDepthMat = foliageDepthMat;
   for (let i = 0; i < vinePts.length; i++) {
     const [vx, vy, vz, sx, sy] = vinePts[i];
     dummy.position.set(vx, vy, vz);
@@ -1977,76 +2828,218 @@ export function compilePiscineDesOrmes(sharedUniforms) {
   vineInst.instanceMatrix.needsUpdate = true;
   root.add(vineInst);
 
-  // --------------------------------------------------------------------------
-  // J. Volumetric Golden Sunbeams + 1,800 Sunlit Floating Dust Motes!
-  // --------------------------------------------------------------------------
-  const beams = buildVolumetricSunbeams(sharedUniforms, root);
+  // ==========================================================================
+  // J. Floating Sunlit Dust Motes
+  // ==========================================================================
+  const motes = buildSunlitDustMotes(sharedUniforms, giUniforms, root);
 
-  // --------------------------------------------------------------------------
-  // K. Walkable / Flyable Interior & Exterior Collision Resolution
-  // --------------------------------------------------------------------------
+  // ==========================================================================
+  // K. Proximity Helper, Collision Resolution & Per-Frame GPU Passes
+  // ==========================================================================
+  const state = {
+    giBounce: true,
+    shafts: true,
+    reflections: true,
+    torch: false,
+    quality: 'auto',
+    interiorWeight: 0.0,
+    sunUV: new THREE.Vector2(0.15, 0.82),
+    sunVisible: 0.0,
+  };
+
+  function computeInteriorWeight(camPosW) {
+    const { lx, lz } = worldToPiscineLocal(camPosW.x, camPosW.z);
+    const ly = camPosW.y - PISCINE_TRANSFORM.y;
+    const dx = Math.max(0, Math.abs(lx) - 11.2);
+    const dz = Math.max(0, Math.abs(lz) - 16.8);
+    const dy = Math.max(0, ly - 12.0, -3.5 - ly);
+    const distOut = Math.hypot(dx, dy, dz);
+    return THREE.MathUtils.clamp(1.0 - distOut / 14.0, 0.0, 1.0);
+  }
+
   function resolveCollision(worldPos) {
     const { lx, lz } = worldToPiscineLocal(worldPos.x, worldPos.z);
     if (Math.abs(lx) > 19.5 || Math.abs(lz) > 22.0) return;
 
     const ly = worldPos.y - PISCINE_TRANSFORM.y;
-    // Inside the bathhouse terrace / pool basin footprint
-    if (lx > -14.5 && lx < 10.6 && Math.abs(lz) < 19.5) {
-      let minFloor = 0.55; // default poolside deck height + eye clearance
-      // Inside the recessed swimming pool basin -> let diver descend right into the tiled pool!
-      if (Math.abs(lx) < 4.85 && lz > -11.45 && lz < 9.85) {
-        const tDeep = THREE.MathUtils.clamp((10.2 - lz) / 22.0, 0, 1);
-        minFloor = -1.05 - Math.pow(tDeep, 1.35) * 1.32 + 0.58;
+    if (lx > -14.8 && lx < 10.6 && Math.abs(lz) < 19.5) {
+      let minFloor = 0.55;
+      if (
+        lx > POOL_BOUNDS.xMin + 0.25 &&
+        lx < POOL_BOUNDS.xMax - 0.25 &&
+        lz > POOL_BOUNDS.zMin + 0.3 &&
+        lz < POOL_BOUNDS.zMax - 0.3
+      ) {
+        minFloor = getPoolFloorY(lz) + 0.58;
       }
-      // On the seaside promenade steps descending to the beach (-14.5..-22)
-      if (lx < -14.0) {
-        minFloor = -0.35;
-      }
-      // Keep above the floor while inside or standing on terrace (when below roof height)
+      if (lx < -14.0) minFloor = -0.35;
       if (ly < 11.8 && ly < minFloor) {
         worldPos.y = PISCINE_TRANSFORM.y + minFloor;
       }
-      // Keep below vaulted roof ceiling when exploring inside
-      if (lx > -9.2 && lx < 9.8 && Math.abs(lz) < 16.5 && ly > 0.0 && ly < 12.2) {
-        const vaultCeil = Math.min(11.0, 9.2 + (1.0 - (lx / 10.0) * (lx / 10.0)) * 2.2);
-        if (ly > vaultCeil) {
-          worldPos.y = PISCINE_TRANSFORM.y + vaultCeil;
-        }
+      if (lx > -9.4 && lx < 9.9 && Math.abs(lz) < 15.8 && ly > 0.0 && ly < 12.2) {
+        const ceil = getVaultCeilingY(lx) - 0.55;
+        if (ly > ceil) worldPos.y = PISCINE_TRANSFORM.y + ceil;
       }
     }
   }
 
-  function setTorch(on) {
-    torchUniform.value = on ? 1.0 : 0.0;
-  }
-
-  function getTorch() {
-    return torchUniform.value > 0.5;
-  }
+  const _fwd = new THREE.Vector3();
+  const _sunTargetW = new THREE.Vector3();
+  const _sunProj = new THREE.Vector3();
+  const _invVP = new THREE.Matrix4();
 
   function setQuality(tier = 'auto') {
-    const mult = tier === 'tv' ? 0.15 : tier === 'low' ? 0.40 : tier === 'mid' ? 0.72 : 1.0;
-    beams.moteGeo.setDrawRange(0, Math.floor(beams.maxMotes * mult));
+    state.quality = tier;
+    const moteMult = tier === 'tv' ? 0.12 : tier === 'low' ? 0.38 : tier === 'mid' ? 0.72 : 1.0;
+    motes.moteGeo.setDrawRange(0, Math.floor(motes.maxMotes * moteMult));
+    const steps = tier === 'tv' ? 0 : tier === 'low' ? 14 : tier === 'mid' ? 24 : 36;
+    atmosphereMat.uniforms.uSteps.value = steps;
+    if (tier === 'mid') mirrorSys.resize(512, 340);
+    else if (tier === 'high' || tier === 'max' || tier === 'auto') mirrorSys.resize(768, 512);
   }
 
-  function update(elapsed) {
-    if (beams.moteMat?.uniforms?.uMoteScale) {
-      beams.moteMat.uniforms.uMoteScale.value = Math.max(240, window.innerHeight * 0.48);
+  function update(elapsed, camera) {
+    if (motes.moteMat?.uniforms?.uMoteScale) {
+      motes.moteMat.uniforms.uMoteScale.value = Math.max(240, window.innerHeight * 0.48);
     }
-    // Gentle coastal sea breeze swaying the tattered triangular bunting flags!
     for (let i = 0; i < buntingFlags.length; i++) {
       const f = buntingFlags[i];
-      f.rotation.z = Math.sin(elapsed * 2.2 + f.userData.phase) * 0.18;
+      f.rotation.z = Math.sin(elapsed * 2.1 + f.userData.phase) * 0.16;
     }
+
+    if (camera) {
+      state.interiorWeight = computeInteriorWeight(camera.position);
+
+      // Project infinite sun direction into screen UV for the 10-blade optical starburst
+      camera.getWorldDirection(_fwd);
+      const sunDot = _fwd.dot(PISCINE_SUN_WORLD);
+      if (sunDot > 0.12 && state.interiorWeight > 0.02) {
+        _sunTargetW.copy(camera.position).addScaledVector(PISCINE_SUN_WORLD, 200.0);
+        _sunProj.copy(_sunTargetW).project(camera);
+        state.sunUV.set(_sunProj.x * 0.5 + 0.5, _sunProj.y * 0.5 + 0.5);
+        const onScreen =
+          state.sunUV.x > -0.18 &&
+          state.sunUV.x < 1.18 &&
+          state.sunUV.y > -0.18 &&
+          state.sunUV.y < 1.18;
+        state.sunVisible = onScreen ? THREE.MathUtils.smoothstep(sunDot, 0.18, 0.55) : 0.0;
+      } else {
+        state.sunVisible = 0.0;
+      }
+
+      // Real-Time Dynamic Flashlight Bounce GI raycast when KeyF is active!
+      if (state.torch && state.interiorWeight > 0.05) {
+        const pwr = traceTorchBounceHit(
+          camera.position,
+          _fwd,
+          giUniforms.uTorchHitPos.value,
+          giUniforms.uTorchHitNorm.value,
+          giUniforms.uTorchHitCol.value
+        );
+        giUniforms.uTorchBouncePower.value = pwr;
+      } else {
+        giUniforms.uTorchBouncePower.value = 0.0;
+      }
+    }
+  }
+
+  /**
+   * Called from main.js BEFORE rendering the main scene:
+   *  1. Bakes the 2048x2048 Bathhouse Shadow Map ONCE on first frame (0ms thereafter!)
+   *  2. Renders the real-time Planar Mirror Reflection pass ONLY when inside/near the
+   *     bathhouse and quality allows (0ms in open ocean or CyberCreekDive!)
+   */
+  function renderPrePasses(renderer, scene, camera, backdropMesh) {
+    shadowSys.renderShadowMap(renderer, root);
+
+    const allowMirror =
+      state.reflections &&
+      state.interiorWeight > 0.08 &&
+      state.quality !== 'tv' &&
+      state.quality !== 'low';
+    giUniforms.uReflectionsOn.value = allowMirror ? 1.0 : 0.0;
+
+    if (allowMirror) {
+      mirrorSys.renderMirror(
+        renderer,
+        scene,
+        camera,
+        backdropMesh,
+        root,
+        () => {
+          giUniforms.uMirrorPass.value = 1.0;
+          for (let i = 0; i < mirrorHiddenMeshes.length; i++) {
+            mirrorHiddenMeshes[i].visible = false;
+          }
+        },
+        () => {
+          giUniforms.uMirrorPass.value = 0.0;
+          for (let i = 0; i < mirrorHiddenMeshes.length; i++) {
+            mirrorHiddenMeshes[i].visible = true;
+          }
+        }
+      );
+    }
+  }
+
+  /**
+   * Called from main.js AFTER main scene depth is ready:
+   * Renders the Half-Res Shadow-Marched Volumetric Sun Shafts + Screen-Space Contact AO
+   * into `rawTarget`, then runs a 5x5 Depth-Aware Cross-Bilateral Blur into `blurTarget`
+   * so volumetric shafts & GTAO are 100% silky-smooth with ZERO grainy stippling!
+   */
+  function renderAtmospherePass(renderPassFn, sceneDepthTex, camera, rawTarget, blurTarget, elapsed) {
+    if (state.interiorWeight < 0.01 || state.quality === 'tv') return false;
+    camera.updateMatrixWorld();
+    _invVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+    atmosphereMat.uniforms.uSceneDepth.value = sceneDepthTex;
+    atmosphereMat.uniforms.uInvVP.value.copy(_invVP);
+    atmosphereMat.uniforms.uCamPos.value.copy(camera.position);
+    camera.getWorldDirection(atmosphereMat.uniforms.uCamFwd.value);
+    atmosphereMat.uniforms.uPixel.value.set(1 / rawTarget.width, 1 / rawTarget.height);
+    atmosphereMat.uniforms.uTime.value = elapsed;
+    atmosphereMat.uniforms.uShaftsOn.value = state.shafts ? 1.0 : 0.0;
+    renderPassFn(atmosphereMat, rawTarget);
+
+    atmoBlurMat.uniforms.uAtmoTex.value = rawTarget.texture;
+    atmoBlurMat.uniforms.uTexel.value.set(1 / rawTarget.width, 1 / rawTarget.height);
+    renderPassFn(atmoBlurMat, blurTarget);
+    return true;
   }
 
   return {
     group: root,
     resolveCollision,
-    setTorch,
-    getTorch,
+    setTorch: (on) => {
+      state.torch = !!on;
+      giUniforms.uTorchOn.value = state.torch ? 1.0 : 0.0;
+    },
+    getTorch: () => state.torch,
+    setGIBounce: (on) => {
+      state.giBounce = !!on;
+      giUniforms.uGIBounce.value = state.giBounce ? 1.0 : 0.0;
+    },
+    getGIBounce: () => state.giBounce,
+    setShafts: (on) => {
+      state.shafts = !!on;
+      motes.moteMat.uniforms.uShaftsOn.value = state.shafts ? 1.0 : 0.0;
+    },
+    getShafts: () => state.shafts,
+    setReflections: (on) => {
+      state.reflections = !!on;
+    },
+    getReflections: () => state.reflections,
+    getInteriorWeight: () => state.interiorWeight,
+    getSunUV: () => state.sunUV,
+    getSunVisible: () => state.sunVisible,
+    getGIStats: () => ({
+      surfelCount: giBaked.surfelCount,
+      gridDims: [giBaked.gridDims.x, giBaked.gridDims.y, giBaked.gridDims.z],
+    }),
     setQuality,
     update,
+    renderPrePasses,
+    renderAtmospherePass,
     getHeroViewpoint: getPiscineHeroViewpoint,
   };
 }

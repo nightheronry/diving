@@ -159,6 +159,8 @@ let refractTarget = null;
 let sceneTarget = null;
 let tRaysRaw = null;
 let tRaysBlur = null;
+let tPiscineAtmo = null;
+let tPiscineAtmoBlur = null;
 const bloomDown = [];
 const bloomUp = [];
 
@@ -196,6 +198,8 @@ function createTargets(w, h) {
   if (sceneTarget) sceneTarget.dispose();
   if (tRaysRaw) tRaysRaw.dispose();
   if (tRaysBlur) tRaysBlur.dispose();
+  if (tPiscineAtmo) tPiscineAtmo.dispose();
+  if (tPiscineAtmoBlur) tPiscineAtmoBlur.dispose();
   for (const t of bloomDown) t.dispose();
   for (const t of bloomUp) t.dispose();
   bloomDown.length = 0;
@@ -241,6 +245,18 @@ function createTargets(w, h) {
     depthBuffer: false,
   });
   tRaysBlur = new THREE.WebGLRenderTarget(halfW, halfH, {
+    type: THREE.HalfFloatType,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: false,
+  });
+  tPiscineAtmo = new THREE.WebGLRenderTarget(halfW, halfH, {
+    type: THREE.HalfFloatType,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: false,
+  });
+  tPiscineAtmoBlur = new THREE.WebGLRenderTarget(halfW, halfH, {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -512,16 +528,25 @@ const bloomUpMat = new THREE.ShaderMaterial({
   depthWrite: false,
 });
 
-// 4. Final Composite Pass: Bilateral Ray Upsample + Bloom + Vignette + ACES + Gamma + IGN Dithering (W_POST)
+// 4. Final Composite Pass: Bilateral Ray Upsample + Bloom + Cleanroom Piscine Atmosphere/Starburst + Vignette + ACES + Gamma + IGN Dithering (W_POST)
 const postUniforms = {
   ...sharedUniforms,
   uSceneTex: { value: null },
   uSceneDepth: { value: null },
   uRaysTex: { value: null },
   uBloomTex: { value: null },
+  uPiscineAtmoTex: { value: null },
   uRaysTexel: { value: new THREE.Vector2() },
+  uSceneTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
   uBloomEnabled: { value: 1.0 },
   uRaysEnabled: { value: 1.0 },
+  uPiscineInside: { value: 0.0 },
+  uPiscineAtmoActive: { value: 0.0 },
+  uPiscineSunUV: { value: new THREE.Vector2(0.15, 0.82) },
+  uPiscineSunVis: { value: 0.0 },
+  uPiscineSunW: { value: new THREE.Vector3(-0.71, 0.33, 0.62).normalize() },
+  uPiscineAspect: { value: 16 / 9 },
+  uPiscineTanHalfFov: { value: Math.tan(THREE.MathUtils.degToRad(31)) },
 };
 
 const postMat = new THREE.ShaderMaterial({
@@ -535,9 +560,18 @@ const postMat = new THREE.ShaderMaterial({
     uniform sampler2D uSceneDepth;
     uniform sampler2D uRaysTex;
     uniform sampler2D uBloomTex;
+    uniform sampler2D uPiscineAtmoTex;
     uniform vec2 uRaysTexel;
+    uniform vec2 uSceneTexel;
     uniform float uBloomEnabled;
     uniform float uRaysEnabled;
+    uniform float uPiscineInside;
+    uniform float uPiscineAtmoActive;
+    uniform vec2 uPiscineSunUV;
+    uniform float uPiscineSunVis;
+    uniform vec3 uPiscineSunW;
+    uniform float uPiscineAspect;
+    uniform float uPiscineTanHalfFov;
 
     ${MEDIUM_GLSL}
 
@@ -558,6 +592,59 @@ const postMat = new THREE.ShaderMaterial({
         }
       }
       return sum / max(wSum, 1e-4);
+    }
+
+    // Depth-aware 2x2 bilateral upsample for Piscine Volumetric Sun Shafts + Contact AO
+    vec3 samplePiscineAtmoBilateral(vec2 uv, float linZ) {
+      vec2 dims = vec2(textureSize(uPiscineAtmoTex, 0));
+      vec2 xy = uv * dims - 0.5;
+      vec2 f = fract(xy);
+      vec3 acc = vec3(0.0);
+      float wSum = 0.0;
+      for (int i = 0; i < 4; i++) {
+        vec2 off = vec2(float(i & 1), float(i >> 1));
+        vec4 s = texture(uPiscineAtmoTex, (floor(xy) + off + 0.5) / dims);
+        vec2 bw = mix(vec2(1.0) - f, f, off);
+        float dz = (s.a - linZ) / (0.12 + 0.055 * linZ);
+        float w = bw.x * bw.y / (1.0 + dz * dz);
+        acc += s.rgb * w;
+        wSum += w;
+      }
+      return acc / max(wSum, 1e-5);
+    }
+
+    // Cleanroom 10-Blade Optical Sun Starburst Diffraction + Dual Lens Ghost Rings
+    vec3 evalPiscineSunStarburst(vec2 uv) {
+      if (uPiscineSunVis < 0.01) return vec3(0.0);
+      // Sample 9 points in an aperture around uPiscineSunUV to detect sky peeking
+      // past the arched window mullion/pilaster edge!
+      float skyVis = 0.0;
+      for (int i = 0; i < 9; i++) {
+        float ang = float(i) * 0.78539816;
+        float rad = i == 0 ? 0.0 : 0.044;
+        vec2 tap = clamp(uPiscineSunUV + vec2(cos(ang) / max(uPiscineAspect, 0.5), sin(ang)) * rad, 0.002, 0.998);
+        float d = texture(uSceneDepth, tap).r;
+        skyVis += step(0.992, d);
+      }
+      skyVis = smoothstep(0.04, 0.52, skyVis / 9.0) * uPiscineSunVis;
+      if (skyVis < 0.005) return vec3(0.0);
+
+      vec2 sc = vec2(uPiscineAspect, 1.0);
+      vec2 d = (uv - uPiscineSunUV) * sc;
+      float r = length(d);
+      float a = atan(d.y, d.x);
+      float blades = pow(abs(cos(a * 5.0 + 0.32)), 32.0) * 1.65 / (1.0 + r * r * 115.0);
+      float softRays = pow(abs(cos(a * 5.0 + 0.32)), 7.0) * 0.24 / (1.0 + r * r * 24.0);
+      float coreGlow = 0.075 / (r * r * 120.0 + 0.015);
+      vec3 col = vec3(1.35, 0.76, 0.26) * (blades + softRays + coreGlow);
+
+      // Subtle opposite-axis optical lens ghost ring & amber flare disc
+      vec2 v = (uPiscineSunUV - 0.5) * sc;
+      vec2 p = (uv - 0.5) * sc;
+      float ringDist = length(p + 0.72 * v);
+      col += vec3(0.24, 0.46, 0.38) * 0.022 * (1.0 - smoothstep(0.024, 0.044, abs(ringDist - 0.075)));
+      col += vec3(1.0, 0.52, 0.20) * 0.068 * (1.0 - smoothstep(0.0, 0.135, length(p - 0.40 * v)));
+      return col * skyVis;
     }
 
     vec3 acesFilmic(vec3 x) {
@@ -581,16 +668,79 @@ const postMat = new THREE.ShaderMaterial({
       float rayRangeWeight = smoothstep(2.5, 13.0, linZ);
       float bhCamPost = blueHoleFactor(uCamPos);
       float rayVis = mix(0.14 + 0.86 * farWeight, rayRangeWeight * 0.85, sat(bhCamPost * 0.95 + smoothstep(10.0, 28.0, linZ) * 0.45));
-      hdr += rays * uwCam * rayVis + bloom * (0.045 + 0.075 * farWeight);
+      float bloomGain = mix(0.045 + 0.075 * farWeight, 0.145 + 0.085 * farWeight, uPiscineInside);
+      hdr += rays * uwCam * rayVis + bloom * bloomGain;
 
-      // Soft photographic lens vignette (matching deformable-sand postprocess.ts)
+      // Cleanroom Afterlight Piscine des Ormes Atmosphere:
+      //  - Screen-Space Contact Horizon AO (grounds handrails, duffel bag, crates, rubble & columns!)
+      //  - Shadow-Marched Volumetric Sun Shafts + Mie Phase Scattering
+      //  - Warm Golden Coastal Window Sky Scattering + 10-Blade Sun Starburst + Micro-Contrast Sharpen
+      // Strictly gated by uPiscineInside (0.0 everywhere in Ocean / Island / CyberCreekDive!)
+      if (uPiscineInside > 0.005) {
+        vec2 ndc = vUv * 2.0 - 1.0;
+        vec3 rd = normalize(
+          uCamFwd +
+          uCamRight * (ndc.x * uPiscineTanHalfFov * uPiscineAspect) +
+          uCamUp * (ndc.y * uPiscineTanHalfFov)
+        );
+        float scatter = dot(rd, uPiscineSunW);
+
+        // Warm golden late-afternoon backlit sky glow seen through the 8 arched windows & broken skylights
+        if (sceneDepth >= 0.9992) {
+          float sunWide = pow(max(0.0, scatter), 2.4);
+          float sunTight = pow(max(0.0, scatter), 11.0);
+          vec3 goldenSky = vec3(2.35, 1.62, 0.78) * sunWide + vec3(4.2, 2.75, 1.2) * sunTight;
+          // Soft warm backlit wash along horizon line through arches
+          float horizWarm = (1.0 - smoothstep(0.0, 0.48, abs(rd.y - 0.12))) * max(0.0, scatter * 0.5 + 0.5);
+          hdr += (goldenSky + vec3(0.68, 0.52, 0.30) * horizWarm) * uPiscineInside;
+        } else if (uPiscineAtmoActive > 0.5) {
+          // Subtle unsharp-mask crisp surface detail on weathered tiles, plaster & rubble
+          vec3 around = 0.25 * (
+            texture(uSceneTex, vUv + vec2(uSceneTexel.x, 0.0)).rgb +
+            texture(uSceneTex, vUv - vec2(uSceneTexel.x, 0.0)).rgb +
+            texture(uSceneTex, vUv + vec2(0.0, uSceneTexel.y)).rgb +
+            texture(uSceneTex, vUv - vec2(0.0, uSceneTexel.y)).rgb
+          );
+          vec3 hi = hdr - around;
+          hdr += clamp(hi * 0.32 * uPiscineInside, -hdr * 0.18, hdr * 0.24);
+        }
+
+        if (uPiscineAtmoActive > 0.5) {
+          vec3 atmo = samplePiscineAtmoBilateral(vUv, linZ);
+          // Apply Contact AO to interior surfaces (not sky!)
+          float aoWeight = uPiscineInside * (1.0 - step(0.9992, sceneDepth));
+          hdr *= mix(1.0, clamp(atmo.g, 0.30, 1.0), aoWeight);
+
+          // Mie forward-scattering golden volumetric sun shafts sliced by real 2048x2048 window shadows
+          float phase = 0.26 + 0.68 * pow(max(0.0, scatter), 1.6) + 0.85 * pow(max(0.0, scatter), 6.5);
+          float airOpt = min(linZ, 38.0) * 0.011;
+          vec3 airExt = exp(-vec3(0.0055, 0.0068, 0.0085) * min(linZ, 36.0));
+          hdr = mix(hdr, hdr * airExt + vec3(0.022, 0.026, 0.030) * (1.0 - airExt), uPiscineInside * 0.72);
+          hdr += vec3(0.034, 0.020, 0.0085) * phase * atmo.r * uPiscineInside;
+          hdr += vec3(0.28, 0.24, 0.17) * atmo.b * uPiscineInside;
+        }
+
+        // 10-Blade Optical Sun Starburst peeking past arched window mullion/pilaster!
+        hdr += evalPiscineSunStarburst(vUv) * uPiscineInside;
+      }
+
+      // Soft photographic lens vignette (slightly deeper dramatic framing inside Afterlight hall)
       vec2 vc = vUv * 2.0 - 1.0;
-      hdr *= 1.0 - 0.12 * dot(vc, vc);
+      float vigStrength = mix(0.12, 0.26, uPiscineInside);
+      hdr *= 1.0 - vigStrength * dot(vc, vc);
 
-      // Depth-adaptive exposure + ACES Filmic tone mapping (matching deformable-sand aces(c * 1.1))
+      // Depth-adaptive exposure + subtle Afterlight cool-shadow / warm-highlight balance
       float ek = smoothstep(1.5, 26.0, max(0.0, uWaveHeight - uCamPos.y));
-      float expo = mix(1.04, 1.12 * (0.86 + 0.14 * ek), uwCam);
-      vec3 mapped = acesFilmic(hdr * expo);
+      float expo = mix(mix(1.04, 1.12, uPiscineInside), 1.12 * (0.86 + 0.14 * ek), uwCam);
+      vec3 expHdr = hdr * expo;
+      if (uPiscineInside > 0.005) {
+        float lum = dot(expHdr, vec3(0.2126, 0.7152, 0.0722));
+        float shadowToe = 1.0 - smoothstep(0.04, 0.42, lum);
+        vec3 grade = mix(vec3(1.02, 1.00, 0.98), vec3(0.86, 0.99, 1.14), shadowToe);
+        expHdr = mix(expHdr, max(vec3(0.0), mix(vec3(lum), expHdr, 1.06) * grade), uPiscineInside * 0.75);
+      }
+
+      vec3 mapped = acesFilmic(expHdr);
 
       // Output gamma 1/2.2 + 2-tap IGN dithering
       vec3 srgb = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
@@ -1570,6 +1720,11 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyF' && piscineDesOrmes) {
     piscineDesOrmes.setTorch(!piscineDesOrmes.getTorch());
+    syncPiscineBarUI();
+  }
+  if (e.code === 'KeyB' && piscineDesOrmes) {
+    piscineDesOrmes.setGIBounce(!piscineDesOrmes.getGIBounce());
+    syncPiscineBarUI();
   }
   if (e.code === 'KeyH') {
     document.getElementById('ui-container').classList.toggle('hud-hidden');
@@ -1843,6 +1998,51 @@ function updateCameraAndUniforms(dt, elapsed) {
   }
 }
 
+const piscineBarEl = document.getElementById('piscine-bar');
+const piscineGiBtn = document.getElementById('piscine-gi-btn');
+const piscineShaftsBtn = document.getElementById('piscine-shafts-btn');
+const piscineReflBtn = document.getElementById('piscine-refl-btn');
+const piscineTorchBtn = document.getElementById('piscine-torch-btn');
+
+function syncPiscineBarUI() {
+  if (!piscineDesOrmes) return;
+  const inside = piscineDesOrmes.getInteriorWeight();
+  if (piscineBarEl) {
+    const show = inside > 0.25 && ccdBlend < 0.2;
+    piscineBarEl.classList.toggle('visible', show);
+    piscineBarEl.setAttribute('aria-hidden', show ? 'false' : 'true');
+  }
+  piscineGiBtn?.classList.toggle('ccd-accent', piscineDesOrmes.getGIBounce());
+  piscineShaftsBtn?.classList.toggle('ccd-accent', piscineDesOrmes.getShafts());
+  piscineReflBtn?.classList.toggle('ccd-accent', piscineDesOrmes.getReflections());
+  piscineTorchBtn?.classList.toggle('ccd-accent', piscineDesOrmes.getTorch());
+}
+
+piscineGiBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!piscineDesOrmes) return;
+  piscineDesOrmes.setGIBounce(!piscineDesOrmes.getGIBounce());
+  syncPiscineBarUI();
+});
+piscineShaftsBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!piscineDesOrmes) return;
+  piscineDesOrmes.setShafts(!piscineDesOrmes.getShafts());
+  syncPiscineBarUI();
+});
+piscineReflBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!piscineDesOrmes) return;
+  piscineDesOrmes.setReflections(!piscineDesOrmes.getReflections());
+  syncPiscineBarUI();
+});
+piscineTorchBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!piscineDesOrmes) return;
+  piscineDesOrmes.setTorch(!piscineDesOrmes.getTorch());
+  syncPiscineBarUI();
+});
+
 function renderPass(material, target) {
   passQuad.material = material;
   renderer.setRenderTarget(target);
@@ -1975,7 +2175,10 @@ function animate(now = performance.now()) {
   sharkRig.controller.update(dt, camera.position);
   whalePod.controller.update(dt, camera.position);
   if (okinawaCreek) okinawaCreek.update(elapsed);
-  if (piscineDesOrmes) piscineDesOrmes.update(elapsed);
+  if (piscineDesOrmes) {
+    piscineDesOrmes.update(elapsed, camera);
+    if (frameCount % 6 === 0) syncPiscineBarUI();
+  }
   if (aquariumManager) aquariumManager.update(dt, camera.position);
   waterHeightfield.update(dt, camera.position, whalePod);
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
@@ -2036,10 +2239,13 @@ function animate(now = performance.now()) {
   // Skip heavy Ocean Three.js render passes while 100% immersed inside CyberCreekDive (full GPU speed!)
   if (ccdBlend >= 0.998) return;
 
-  // 2. Render Shadow Depth Map (2048x2048)
+  // 2. Render Shadow Depth Map (2048x2048) + Cleanroom Piscine Shadow/Mirror Pre-Passes
   renderer.setRenderTarget(shadowTarget);
   renderer.clear(true, true, false);
   renderer.render(shadowScene, shadowCam);
+  if (piscineDesOrmes) {
+    piscineDesOrmes.renderPrePasses(renderer, scene, camera, backdropMesh);
+  }
 
   // 3. Render Opaque Underwater/Above-Water Scene into Refraction Target (for Snell & Water Refraction)
   renderer.setRenderTarget(refractTarget);
@@ -2052,7 +2258,8 @@ function animate(now = performance.now()) {
   renderPass(refractCopyMat, sceneTarget);
   renderer.render(oceanScene, camera);
 
-  // 4. Half-Res Volumetric God Rays + Depth-Aware Bilateral Blur (skipped in ultra-light TV tier)
+  // 4. Half-Res Volumetric God Rays + Cleanroom Piscine Sun Shafts/Contact AO + Bloom (skipped in ultra-light TV tier)
+  let piscineAtmoActive = 0.0;
   if (perfState.quality !== 'tv') {
     raysMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
     renderPass(raysMat, tRaysRaw);
@@ -2061,6 +2268,12 @@ function animate(now = performance.now()) {
     raysBlurMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
     raysBlurMat.uniforms.uTexel.value.set(1.0 / tRaysRaw.width, 1.0 / tRaysRaw.height);
     renderPass(raysBlurMat, tRaysBlur);
+
+    if (piscineDesOrmes && tPiscineAtmo && tPiscineAtmoBlur) {
+      if (piscineDesOrmes.renderAtmospherePass(renderPass, sceneTarget.depthTexture, camera, tPiscineAtmo, tPiscineAtmoBlur, elapsed)) {
+        piscineAtmoActive = 1.0;
+      }
+    }
 
     // 5. Karis HDR Bloom Downsample -> Tent Upsample
     const bloomLevels = perfState.quality === 'low' ? 2 : bloomDown.length;
@@ -2093,7 +2306,16 @@ function animate(now = performance.now()) {
   postMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
   postMat.uniforms.uRaysTex.value = tRaysBlur.texture;
   postMat.uniforms.uBloomTex.value = bloomUp[0].texture;
+  postMat.uniforms.uPiscineAtmoTex.value = tPiscineAtmoBlur ? tPiscineAtmoBlur.texture : null;
   postMat.uniforms.uRaysTexel.value.set(1.0 / tRaysBlur.width, 1.0 / tRaysBlur.height);
+  postMat.uniforms.uSceneTexel.value.set(1.0 / renderW, 1.0 / renderH);
+  postMat.uniforms.uPiscineInside.value = piscineDesOrmes ? piscineDesOrmes.getInteriorWeight() : 0.0;
+  postMat.uniforms.uPiscineAtmoActive.value = piscineAtmoActive;
+  if (piscineDesOrmes) {
+    postMat.uniforms.uPiscineSunUV.value.copy(piscineDesOrmes.getSunUV());
+    postMat.uniforms.uPiscineSunVis.value = piscineDesOrmes.getSunVisible();
+  }
+  postMat.uniforms.uPiscineAspect.value = renderW / Math.max(renderH, 1);
   renderPass(postMat, null);
 }
 
@@ -2171,7 +2393,38 @@ async function boot() {
 
     piscineDesOrmes = piscineMod.compilePiscineDesOrmes(sharedUniforms);
     piscineDesOrmes.setQuality?.(perfState.quality);
+    if (piscineMod.PISCINE_SUN_WORLD) {
+      postMat.uniforms.uPiscineSunW.value.copy(piscineMod.PISCINE_SUN_WORLD);
+    }
     scene.add(piscineDesOrmes.group);
+    window.__piscine = {
+      setGIBounce: (on) => {
+        piscineDesOrmes.setGIBounce(on);
+        syncPiscineBarUI();
+      },
+      setShafts: (on) => {
+        piscineDesOrmes.setShafts(on);
+        syncPiscineBarUI();
+      },
+      setReflections: (on) => {
+        piscineDesOrmes.setReflections(on);
+        syncPiscineBarUI();
+      },
+      setTorch: (on) => {
+        piscineDesOrmes.setTorch(on);
+        syncPiscineBarUI();
+      },
+      getStats: () => ({
+        ...piscineDesOrmes.getGIStats(),
+        giBounce: piscineDesOrmes.getGIBounce(),
+        shafts: piscineDesOrmes.getShafts(),
+        reflections: piscineDesOrmes.getReflections(),
+        torch: piscineDesOrmes.getTorch(),
+        interiorWeight: piscineDesOrmes.getInteriorWeight(),
+        sunUV: [piscineDesOrmes.getSunUV().x, piscineDesOrmes.getSunUV().y],
+        sunVis: piscineDesOrmes.getSunVisible(),
+      }),
+    };
 
     initViewpoints();
     setViewpoint(0, true);
