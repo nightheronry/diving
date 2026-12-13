@@ -1760,20 +1760,44 @@ export function compilePiscineDesOrmes(sharedUniforms) {
   addBox(11.6, 2.75, 6.4, 0.0, -1.42, -16.1, matExteriorStone, { uvTile: 0.22, hideInMirror: true });
   addBox(11.6, 2.75, 7.8, 0.0, -1.42, 15.0, matExteriorStone, { uvTile: 0.22, hideInMirror: true });
 
-  // Seaside stone terrace apron & monumental steps leading straight down into the bay
-  addBox(4.2, 2.6, 34.4, -12.3, -1.45, -0.2, matExteriorStone, {
+  // Inland courtyard stone threshold apron directly outside the 8 tall arched broken windows (-lx)
+  // joining seamlessly with the level y=3.0m overgrown courtyard, rusty van & abandoned parking lot!
+  addBox(3.8, 2.6, 35.6, -12.1, -1.35, -0.2, matExteriorStone, {
+    uvTile: 0.24,
+    hideInMirror: true,
+  });
+  // Seaward coastal stone terrace bastion, blind Art-Deco wall pilasters & bay steps (+lx, facing turquoise ocean!)
+  addBox(4.2, 2.6, 35.6, 12.4, -1.45, -0.2, matExteriorStone, {
     uvTile: 0.24,
     hideInMirror: true,
   });
   for (let s = 0; s < 7; s++) {
-    addBox(1.15, 0.42, 16.0, -14.7 - s * 0.92, -0.35 - s * 0.36, 0.0, matExteriorStone, {
+    addBox(1.15, 0.42, 16.0, 14.8 + s * 0.92, -0.35 - s * 0.36, 0.0, matExteriorStone, {
       uvTile: 0.35,
       hideInMirror: true,
     });
   }
-  // Low coastal stone parapet with weathered piers along the ocean promenade
-  addBox(0.55, 0.85, 8.8, -14.1, 0.35, -12.2, matExteriorStone, { uvTile: 0.35 });
-  addBox(0.55, 0.85, 8.8, -14.1, 0.35, 12.2, matExteriorStone, { uvTile: 0.35 });
+  // Low coastal stone parapet, classical exterior limestone pilasters & blind arched seaside bays on the seaward facade (+lx)
+  addBox(0.55, 0.85, 8.8, 14.2, 0.35, -12.2, matExteriorStone, { uvTile: 0.35 });
+  addBox(0.55, 0.85, 8.8, 14.2, 0.35, 12.2, matExteriorStone, { uvTile: 0.35 });
+  for (let pz = -14.4; pz <= 14.41; pz += 3.6) {
+    addBox(0.52, 9.2, 0.68, 11.2, 4.4, pz, matExteriorStone, { uvTile: 0.35 });
+  }
+  // Grand classical blind arched recesses with weathered iron grilles & stone sills facing the turquoise bay!
+  const bayArchGeo = new THREE.CylinderGeometry(1.12, 1.12, 0.24, 14);
+  bayArchGeo.rotateZ(Math.PI * 0.5);
+  for (let bz = -12.6; bz <= 12.61; bz += 3.6) {
+    addBox(0.24, 5.2, 2.25, 11.08, 4.35, bz, matPlasterDark, { uvTile: 0.4 });
+    const archTop = new THREE.Mesh(bayArchGeo, matPlasterDark);
+    archTop.position.set(11.08, 6.95, bz);
+    root.add(archTop);
+    addBox(0.46, 0.28, 2.65, 11.20, 1.65, bz, matExteriorStone, { uvTile: 0.4 }); // Window sill ledge
+    // Vertical & horizontal rusted iron mullion crossbars in the blind coastal arches
+    addBox(0.08, 5.8, 0.08, 11.22, 4.85, bz, matRustRail);
+    addBox(0.08, 0.08, 2.24, 11.22, 4.2, bz, matRustRail);
+    addBox(0.08, 0.08, 2.24, 11.22, 5.8, bz, matRustRail);
+  }
+  addBox(0.72, 0.62, 34.4, 11.3, 9.25, -0.2, matExteriorStone, { uvTile: 0.32 });
 
   // ==========================================================================
   // B. Recessed Sloped Tiled Pool Basin, Coping Stones, Drain Grate & Shallow Steps
@@ -2786,9 +2810,9 @@ export function compilePiscineDesOrmes(sharedUniforms) {
   // (Real curved trunks + airy backlit olive foliage casting organic dappled shadows
   //  across the right pool tiles WITHOUT creating a boxy green mass on the exterior facade!)
   const treePositions = [
-    [-13.4, -7.4, 7.2],
-    [-14.2, 0.8, 7.6],
-    [-13.6, 8.6, 7.0],
+    [-13.4, -7.8, 7.6],
+    [-14.2, -3.6, 8.2],
+    [-13.6, 8.8, 7.4],
   ];
   for (const [tx, tz, th] of treePositions) {
     const trunk = new THREE.Mesh(
@@ -2872,7 +2896,7 @@ export function compilePiscineDesOrmes(sharedUniforms) {
       ) {
         minFloor = getPoolFloorY(lz) + 0.58;
       }
-      if (lx < -14.0) minFloor = -0.35;
+      if (lx > 13.5) minFloor = -0.35;
       if (ly < 11.8 && ly < minFloor) {
         worldPos.y = PISCINE_TRANSFORM.y + minFloor;
       }
@@ -3014,8 +3038,10 @@ export function compilePiscineDesOrmes(sharedUniforms) {
   }
 
   function getExteriorPromenadePose() {
-    const camW = piscineLocalToWorld(-15.4, 2.35, 1.8);
-    const lookW = piscineLocalToWorld(-34.0, 1.8, -14.0);
+    // Steps right outside the broken arched windows into the overgrown courtyard looking toward the rusty van,
+    // BAINS-DOUCHES annex, fallen PISCINE DES ORMES sign & abandoned parking lot!
+    const camW = piscineLocalToWorld(-14.6, 1.85, 6.2);
+    const lookW = piscineLocalToWorld(-24.5, 2.6, -1.5);
     const dx = lookW.x - camW.x;
     const dy = lookW.y - camW.y;
     const dz = lookW.z - camW.z;

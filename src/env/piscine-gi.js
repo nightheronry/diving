@@ -16,11 +16,15 @@ import * as THREE from 'three';
 //   5. Half-Res Shadow-Marched Volumetric Sun Shafts + Screen-Space Contact AO
 //      (GTAO/HBAO) + Optical 10-Blade Sun Starburst projection uniforms.
 
+// Oriented 180° inland (rotY = 1.45 + PI) so the 8 tall broken arched windows (-lx)
+// look out onto the sunlit overgrown courtyard, rusty white camper van, fallen sign,
+// BAINS-DOUCHES annex & abandoned parking lot (matching Afterlight's exact window vista!),
+// while the limestone coastal bastion (+lx) faces the turquoise bay!
 export const PISCINE_TRANSFORM = {
-  x: 56.0,
+  x: 62.0,
   y: 2.95,
-  z: -130.0,
-  rotY: 1.45,
+  z: -123.0,
+  rotY: 1.45 + Math.PI,
 };
 
 const COS_R = Math.cos(PISCINE_TRANSFORM.rotY);

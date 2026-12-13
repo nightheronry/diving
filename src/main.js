@@ -118,6 +118,7 @@ let coastalStrolling = false;
 let coastalStrollX = -56.0;
 let coastalActiveVista = 0;
 let piscineDesOrmes = null;
+let piscineCourtyard = null;
 const _FD_SUN_DIR = new THREE.Vector3(-0.4702, 0.0993, -0.8769).normalize();
 const _CT_SUN_DIR = new THREE.Vector3(-0.6200, 0.1450, 0.7711).normalize();
 const _fdSunWorld = new THREE.Vector3();
@@ -2947,7 +2948,7 @@ function updateHudDepthAndZone() {
       } else {
         zName = dBay > 160 ? `🚢 探險船 · 無邊外海 ${dBay}m` : '🚢 探險船 · 海面巡航';
       }
-    } else if (Math.hypot(p.x - 56.0, p.z + 130.0) < 28.0 && p.y > -1.0) {
+    } else if (Math.hypot(p.x - 62.0, p.z + 134.0) < 36.0 && p.y > -1.0) {
       zName = `Afterlight · 濱海廢棄泳池${piscineDesOrmes?.getTorch() ? ' 🔦' : ''}`;
     } else if (p.z < -115 && p.z > -500 && Math.abs(p.x - (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(p.z) : 0.0)) < 18.0 && p.y < 0) {
       const upDist = Math.max(0, Math.round(-118 - p.z));
@@ -3671,6 +3672,7 @@ async function boot() {
       carMod,
       coastalMod,
       piscineMod,
+      piscineCourtyardMod,
       ecologyMod,
       wildlifeMod,
       oceanSysMod,
@@ -3687,6 +3689,7 @@ async function boot() {
       import('./env/forest-drive-car.js'),
       import('./env/coastal-trail.js'),
       import('./env/piscine-des-ormes.js'),
+      import('./env/piscine-courtyard.js'),
       import('./coral-system.js'),
       import('./shark-system.js'),
       import('./ocean/ocean-system.js'),
@@ -3766,6 +3769,9 @@ async function boot() {
       postMat.uniforms.uPiscineSunW.value.copy(piscineMod.PISCINE_SUN_WORLD);
     }
     scene.add(piscineDesOrmes.group);
+
+    piscineCourtyard = piscineCourtyardMod.compilePiscineCourtyard(sharedUniforms);
+    scene.add(piscineCourtyard.group);
     window.__piscine = {
       setGIBounce: (on) => {
         piscineDesOrmes.setGIBounce(on);

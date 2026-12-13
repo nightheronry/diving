@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import {
+  ALPINE_LAKE_Y,
   creekCenterX,
   creekHalfWidth,
   eastCoastRoadPos,
   forestRoadX,
   forestRoadY,
+  isInsidePiscineFootprint,
   okinawaHeight,
+  rapidsCenterX,
+  rapidsHalfWidth,
   riverWaterBounds,
   southTurnRoadPos,
   WEST_TUNNEL_PORTAL,
@@ -2051,29 +2055,14 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
     acc.addBox(lerp(redWestX, redEastX, fM), redDeckY(fM) - 0.48, redZ, redSpan / 12 + 0.22, 0.46, redHW * 2.15, 0, 0, 0, darkRed, 5, 0.78);
   }
 
-  // 1c. East Red Bridge Abutment (+34, 9.0, -154) -> Piscine des Ormes West Stone Terrace (+46.8, 2.2, -142.5)
-  // Left rail starts after Y-fork (skipRailLStart: 7) so the South Turn Arc off Red Bridge stays 100% open & drivable!
-  addRoadRibbon(
-    (u) => {
-      const om = 1.0 - u;
-      return {
-        x: om * om * redEastX + 2 * om * u * 41.2 + u * u * 46.8,
-        y: lerp(redBaseY, 2.15, smoothstep(0.05, 0.95, u)),
-        z: om * om * redZ + 2 * om * u * -152.0 + u * u * -142.5,
-      };
-    },
-    18,
-    redHW,
-    { embankment: true, railL: true, railR: true, skipRailLStart: 8, skipRailRStart: 1, skipRailEnd: 15, skirtDepth: 9.8 }
-  );
-
-  // 1d. Sweeping R=9.5m C1-Continuous South Quarter-Circle Turn joining Red Bridge East (+34.0, 9.0, -154)
-  // seamlessly onto Forest Drive Highway South Start (+43.5, 7.60, -163.5) — completing the 360° drivable loop!
+  // 1c. Sweeping R=9.5m C1-Continuous South Quarter-Circle Turn joining Red Bridge East (+34.0, 9.0, -154)
+  // seamlessly onto Forest Drive Highway South Start (+43.5, 7.60, -163.5) — right rail opens cleanly (skipRailRStart: 12)
+  // directly into the Abandoned Piscine des Ormes Parking Lot Entrance Gate & Courtyard Driveway!
   addRoadRibbon(
     (u) => southTurnRoadPos(u),
     24,
     (u) => lerp(redHW, 3.78, smoothstep(0.0, 1.0, u)),
-    { embankment: true, railL: true, railR: true, skipRailLStart: 2, skipRailRStart: 8, skipRailEnd: 23, skirtDepth: 9.8 }
+    { embankment: true, railL: true, railR: true, skipRailLStart: 2, skipRailRStart: 12, skipRailEnd: 23, skirtDepth: 9.8 }
   );
 
   // ==========================================================================
@@ -2628,7 +2617,10 @@ export function compileForestRiverValley(sharedUniforms) {
     // Keep Arched Steel Bridge deck & Mountain Tunnel Portal entrance (x ∈ [-24.5, 13.0]) 100% unobstructed!
     if (Math.abs(z - BRIDGE_Z) < 8.5 && x > -24.5 && x < 13.5) return false;
     if (Math.hypot(x - (forestRoadX(-182) + 8.6), z + 182) < 9.5) return false;
-    if (Math.hypot(x - 56.0, z + 130.0) < 22.0) return false;
+    if (isInsidePiscineFootprint(x, z, 3.5, 3.5)) return false;
+    // Keep the 30m Whitewater Rapids Spillway Gorge & Elevated Alpine Headwaters Lake water 100% clear of trees!
+    if (z <= -494.0 && z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.2) return false;
+    if (z <= -514.0 && okinawaHeight(x, z) < ALPINE_LAKE_Y + 0.9) return false;
     return true;
   };
   const isOverTunnelCap = (x, z) => x < -24.5 && x > -63.0 && Math.abs(z - BRIDGE_Z) < 23.0;
@@ -2649,6 +2641,13 @@ export function compileForestRiverValley(sharedUniforms) {
     const h = valleySurfaceY(x, z);
     if (h < 1.2 || h > 72.0) return false;
     if (!onTunnelPeak && x < -20.5 && x > -64.0 && Math.abs(z - BRIDGE_Z) < 12.5 && h < 20.5) return false;
+    // Prevent pine trunks from hanging out of sheer vertical rock cuts right beside South Turn / Parking Lot cliffs!
+    if (!onTunnelPeak && z > -205.0) {
+      const gx = (okinawaHeight(x + 1.8, z) - okinawaHeight(x - 1.8, z)) / 3.6;
+      const gz = (okinawaHeight(x, z + 1.8) - okinawaHeight(x, z - 1.8)) / 3.6;
+      const ny = 1.0 / Math.hypot(gx, 1.0, gz);
+      if (ny < 0.72) return false;
+    }
     const sc = rng.range(scMin, scMax);
     const tint = rng.range(0.76, 1.12);
     const rec = {
@@ -2741,6 +2740,30 @@ export function compileForestRiverValley(sharedUniforms) {
     if (rng() < 0.54) pinePlaces.push(rec);
     else firPlaces.push(rec);
     cWPass++;
+  }
+  // 3f. Lush Alpine Pines & Douglas Firs framing the Elevated Alpine Headwaters Lake Shores & Rapids Gorge Rim (220 trees!)
+  let cAlpine = 0;
+  for (let i = 0; i < 1200 && cAlpine < 220; i++) {
+    const z = rng.range(-646.0, -497.5);
+    const x = rng.range(-148.0, 126.0);
+    if (z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.4) continue;
+    const h = okinawaHeight(x, z);
+    if (h < ALPINE_LAKE_Y + 1.15 || h > 33.5) continue;
+    // Keep western sunset sightline low & airy so golden sun & 39-summit glacier peaks stay 100% open!
+    const inSunsetGap = x < -80.0 && z < -525.0;
+    const sc = inSunsetGap ? rng.range(0.46, 0.72) : rng.range(0.66, 1.08);
+    const tint = rng.range(0.75, 1.08);
+    const rec = {
+      x, y: h - 1.10, z,
+      ry: rng() * Math.PI * 2,
+      rx: (rng() - 0.5) * 0.05, rz: (rng() - 0.5) * 0.05,
+      sx: sc * rng.range(0.88, 1.08), sy: sc, sz: sc * rng.range(0.88, 1.08),
+      tr: tint, tg: tint * rng.range(0.92, 1.05), tb: tint,
+      seed: rng(),
+    };
+    if (rng() < 0.56) pinePlaces.push(rec);
+    else firPlaces.push(rec);
+    cAlpine++;
   }
   addInstancedSet(buildPineArchetype(101, false), sharedFloraMat, pinePlaces);
   addInstancedSet(buildPineArchetype(109, true), sharedFloraMat, firPlaces);

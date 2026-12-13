@@ -412,6 +412,72 @@ export function isInsideCoastalTrailZone(x, z, padZ = 18.0) {
   return z > tz - padZ && z < tz + padZ * 0.9;
 }
 
+// ============================================================================
+// Elevated Alpine Headwaters Lake (y = 25.45m) & 30m Whitewater Rapids Gorge
+// ============================================================================
+export const ALPINE_LAKE_Y = 25.45;
+
+export function rapidsCenterX(z) {
+  // Natural meandering S-curve draining from the Alpine Lake outlet (z=-528) straight into the Grand Waterfall brink (x=0, z=-496)
+  const t = clamp((-z - 496.0) / 32.0, 0.0, 1.0);
+  return Math.sin(t * Math.PI * 1.12) * 2.8 - Math.sin(t * Math.PI) * 0.85;
+}
+
+export function rapidsHalfWidth(z) {
+  // Funnels naturally from wide 12.2m alpine lake throat (z=-528) -> turbulent rocky gorge -> 5.0m waterfall brink (z=-496)
+  const t = clamp((-z - 496.0) / 32.0, 0.0, 1.0);
+  return 5.0 + t * 2.1 + t * t * 5.2;
+}
+
+export function rapidsSurfaceY(z) {
+  // Seamless hydraulic elevation profile:
+  //  - z <= -526: flat mirror Alpine Lake surface (25.45m)
+  //  - z ∈ [-526, -496]: 3 stepped basalt hydraulic cascade drops down the 30m chute -> 24.50m at brink
+  //  - z ∈ [-496, -494.1]: parabolic acceleration crest rolling straight INTO the Grand Waterfall upper curtain (yTop=24.55m)!
+  if (z <= -526.0) return ALPINE_LAKE_Y;
+  if (z <= -496.0) {
+    const t = clamp((z + 526.0) / 30.0, 0.0, 1.0);
+    const drop1 = smoothstep(0.12, 0.32, t) * 0.30;
+    const drop2 = smoothstep(0.44, 0.65, t) * 0.33;
+    const drop3 = smoothstep(0.75, 0.96, t) * 0.32;
+    return ALPINE_LAKE_Y - drop1 - drop2 - drop3;
+  }
+  const lip = clamp((z + 496.0) / 1.9, 0.0, 1.0);
+  return 24.50 - lip * lip * 1.85;
+}
+
+// Organic elliptical metric for the Elevated Alpine Headwaters Lake basin (<1.0 = water, 1.0 = shoreline, 1.0..1.7 = wooded alpine rim)
+export function alpineLakeMetric(x, z) {
+  const dx = (x + 12.0) / 96.0;
+  const dz = (z + 580.0) / 56.0;
+  const rRaw = Math.hypot(dx, dz);
+  const coveMod = (fbm2(x * 0.022 + 3.1, z * 0.022 - 1.7, 3) - 0.5) * 0.30;
+  // Pull southern cove tongue gently toward the rapids throat at (x=1, z=-526)
+  const throatPull = 0.24 * Math.exp(-Math.pow((x - 1.5) / 22.0, 2.0) - Math.pow((z + 530.0) / 18.0, 2.0));
+  return Math.max(0.0, rRaw + coveMod - throatPull);
+}
+
+// 12 natural varied-size wet granite rapids boulders & submerged cascade clusters (irregular organic placement — NEVER a uniform ladder!):
+// Placed BOTH as real fractured 3D boulders AND passed into uRapidsRocks[12] for physical bow-wave foam & V-wakes!
+export const RAPIDS_BOULDERS = [
+  // Lake throat rocky clusters (wide intake on left & right bends)
+  { z: -524.2, xOff: -4.8, r: 2.15, hOff: 0.72 },
+  { z: -522.4, xOff: -3.2, r: 1.25, hOff: 0.34 },
+  { z: -521.0, xOff: +4.4, r: 1.95, hOff: 0.64 },
+  // Upper cascade drop #1: asymmetric boulder shelf on east bend + low wet river rib
+  { z: -516.8, xOff: +2.6, r: 1.85, hOff: 0.62 },
+  { z: -515.6, xOff: +4.1, r: 1.32, hOff: 0.42 },
+  { z: -513.2, xOff: -3.6, r: 1.65, hOff: 0.54 },
+  // Mid whitewater gorge drop #2: dramatic central splitter boulder + flanking eddy rock
+  { z: -508.8, xOff: -0.9, r: 1.72, hOff: 0.56 },
+  { z: -507.2, xOff: -2.9, r: 1.18, hOff: 0.32 },
+  { z: -504.4, xOff: +3.1, r: 1.82, hOff: 0.60 },
+  // Lower roaring chute & waterfall brink rocky shoulder splitters
+  { z: -500.6, xOff: -2.8, r: 1.68, hOff: 0.54 },
+  { z: -498.4, xOff: +2.4, r: 1.48, hOff: 0.46 },
+  { z: -496.8, xOff: -0.6, r: 1.05, hOff: 0.28 },
+];
+
 // Raw coastal S-curve mouth centerline (z = -108..-220): enters bay at x=+11.5, wraps East around olive-green headland!
 function mouthCenterX(z) {
   if (z > -100.0) return 11.5;
@@ -689,22 +755,70 @@ export function okinawaHeight(x, z) {
     }
   }
 
-  // Sculpt stepped dark mossy basalt cliff directly behind the Grand Headwaters Waterfall (z = -492 .. -522)
-  const cliffZoneZ = smoothstep(-488.0, -496.0, z) * (1.0 - smoothstep(-512.0, -532.0, z));
-  const cliffZoneX = 1.0 - smoothstep(16.0, 44.0, Math.abs(x));
+  // Sculpt stepped dark mossy basalt cliff behind Grand Headwaters Waterfall (z = -488 .. -504)
+  // seamlessly rising into the Elevated Alpine Headwaters Lake Basin (y = 25.45m, z ∈ [-645, -522])
+  // with a carved 30m stepped rocky Whitewater Rapids Gorge draining straight over the waterfall brink!
+  const cliffZoneZ = smoothstep(-488.0, -496.0, z) * (1.0 - smoothstep(-504.0, -516.0, z));
+  const cliffZoneX = 1.0 - smoothstep(18.0, 56.0, Math.abs(x));
   if (cliffZoneZ * cliffZoneX > 0.001) {
-    const step1 = smoothstep(-490.0, -494.0, z) * 12.2;
-    const step2 = smoothstep(-495.0, -500.0, z) * 14.5;
-    const notch = (1.0 - smoothstep(4.0, 11.0, Math.abs(x))) * 2.4;
-    const cliffY = -2.0 + step1 + step2 - notch + (detailN - 0.5) * 1.4;
+    const step1 = smoothstep(-490.0, -493.8, z) * 12.8;
+    const step2 = smoothstep(-494.5, -498.5, z) * 16.2;
+    const cliffY = -1.8 + step1 + step2 + (detailN - 0.5) * 1.3;
     y = lerp(y, Math.max(y, cliffY), cliffZoneZ * cliffZoneX);
   }
 
-  // Sink far-northern island mesh smoothly below water behind the waterfall amphitheater (z < -502)
-  // so NO horizontal dam wall ever blocks the +5.7° sunset sun or distant 39-summit glacier range!
-  if (z < -502.0) {
-    const backSink = smoothstep(-502.0, -542.0, z) * (1.0 - smoothstep(260.0, 460.0, Math.abs(x + 40.0)));
-    y = lerp(y, -16.0, backSink * 0.98);
+  // Elevated Alpine Headwaters Plateau & Glacial Caldera Lake (z < -496, strictly capped <= 31.2m so
+  // the +5.7 deg golden sunset sun & distant 39-summit glacier mountain range stay 100% unobstructed!)
+  if (z < -495.5) {
+    const platZ = smoothstep(-495.5, -504.0, z);
+    const platX = 1.0 - smoothstep(140.0, 230.0, Math.abs(x + 10.0));
+    const farFade = 1.0 - smoothstep(-645.0, -685.0, z);
+    const platW = platZ * platX * farFade;
+    if (platW > 0.001) {
+      const m = alpineLakeMetric(x, z);
+      // Inside m < 1.0: smooth turquoise-to-emerald glacial lakebed (25.45m shore -> 17.4m deep basin)
+      // Outside m >= 1.0: mossy pine-forested basalt caldera rim (26.6 .. 30.8m, dipping slightly on W sunset side!)
+      const lakeDepthFactor = Math.pow(clamp(1.0 - m, 0.0, 1.0), 0.72);
+      const bedY = ALPINE_LAKE_Y - 0.15 - lakeDepthFactor * 7.8 + (detailN - 0.5) * 0.45;
+      const westSunsetDip = 1.0 - smoothstep(-85.0, -145.0, x) * 0.35;
+      const rimRise = smoothstep(0.96, 1.38, m) * (2.2 + macroN * 2.8 + ridgeN * 1.4) * westSunsetDip;
+      const rimY = Math.min(31.2, ALPINE_LAKE_Y + 0.85 + rimRise + (detailN - 0.5) * 0.8);
+      const shoreBlend = smoothstep(0.94, 1.05, m);
+      const alpineY = lerp(bedY, rimY, shoreBlend);
+      const pS = platW * platW * (3.0 - 2.0 * platW);
+      y = lerp(y, alpineY, pS);
+    }
+
+    // Smooth far-northern horizon taper strictly BEHIND the Alpine Lake's far pine shore (z < -650)
+    // and outer far flanks (|x + 10| > 160 for z < -516) so no harsh mesh drop-off ever appears!
+    const farBack = smoothstep(-652.0, -718.0, z);
+    const farSide = smoothstep(-512.0, -552.0, z) * smoothstep(155.0, 240.0, Math.abs(x + 10.0));
+    const outerSink = clamp(Math.max(farBack, farSide), 0.0, 1.0) * (1.0 - smoothstep(280.0, 480.0, Math.abs(x + 40.0)));
+    if (outerSink > 0.001) {
+      y = lerp(y, -15.0, outerSink * 0.96);
+    }
+  }
+
+  // Carve the deep, rugged stepped rocky Whitewater Rapids Spillway Gorge (z = -536 .. -494.5)
+  // connecting the Elevated Alpine Headwaters Lake (y=25.45m) directly over the Grand Waterfall lip (y=24.5m)!
+  if (z < -493.8 && z > -540.0 && Math.abs(x) < 28.0) {
+    const rCx = rapidsCenterX(z);
+    const rHw = rapidsHalfWidth(z);
+    const rAdx = Math.abs(x - rCx);
+    const chuteZ = smoothstep(-493.8, -495.8, z) * (1.0 - smoothstep(-530.0, -539.0, z));
+    // Deep carved rocky riverbed inside the rapids channel (1.1..1.45m below rapidsSurfaceY!)
+    const bedMask = (1.0 - smoothstep(rHw * 0.72, rHw + 2.4, rAdx)) * chuteZ;
+    if (bedMask > 0.001) {
+      const bS = bedMask * bedMask * (3.0 - 2.0 * bedMask);
+      const targetBedY = rapidsSurfaceY(z) - 1.32 + (detailN - 0.5) * 0.36;
+      y = lerp(y, Math.min(y, targetBedY), bS * 0.99);
+    }
+    // Sculpt rugged dark mossy basalt canyon shoulders framing both sides of the whitewater gorge
+    const wallBand = smoothstep(rHw + 0.4, rHw + 3.2, rAdx) * (1.0 - smoothstep(rHw + 6.5, rHw + 13.5, rAdx)) * chuteZ;
+    if (wallBand > 0.001) {
+      const wallY = Math.min(30.8, rapidsSurfaceY(z) + 2.4 + macroN * 2.2 + (detailN - 0.5) * 1.1);
+      y = lerp(y, Math.max(y, wallY), wallBand * 0.85);
+    }
   }
 
   // Sculpt West Estuary Coastal Cliff Shoulder at (x = -24, z = -152) backing the Estuary Tributary Waterfall!
@@ -725,22 +839,61 @@ export function okinawaHeight(x, z) {
     y = lerp(y, Math.min(y, targetBed), chan * 0.92);
   }
 
-  // Carve clean coastal terrace pad for Afterlight · Piscine des Ormes (cx=56, cz=-130, rotY=1.45)
-  // Keeps island rock below the recessed pool floor inside the building while cliffs rise naturally behind it!
-  const pdx = x - 56.0;
-  const pdz = z + 130.0;
-  if (Math.abs(pdx) < 42.0 && Math.abs(pdz) < 34.0) {
-    const cR = Math.cos(1.45);
-    const sR = Math.sin(1.45);
+  // Carve terraced coastal estate pad for Afterlight · Piscine des Ormes (cx=62, cz=-123, rotY=1.45+PI):
+  //  - Pool Hall (+12..-11) depressed safely below tiled basin
+  //  - Lower Overgrown Courtyard, Rusty Van & BAINS-DOUCHES Annex (-34.5..-11.0) graded flat at y=2.72m
+  //  - Upper Roadside Overlook Parking Lot (-34.5..-26.0, lz=+11..+23.5) graded flat at y=7.55m
+  //  - Wide Sloping Entry Driveway connecting Red Bridge East (+34, 9.0, -154) smoothly down into the Courtyard!
+  const pdx = x - 62.0;
+  const pdz = z + 123.0;
+  if (Math.abs(pdx) < 52.0 && Math.abs(pdz) < 48.0) {
+    const cR = Math.cos(1.45 + Math.PI);
+    const sR = Math.sin(1.45 + Math.PI);
     const lx = pdx * cR - pdz * sR;
     const lz = pdx * sR + pdz * cR;
-    const padX = (1.0 - smoothstep(10.5, 19.5, lx)) * smoothstep(-24.0, -14.5, lx);
-    const padZ = 1.0 - smoothstep(18.5, 27.5, Math.abs(lz));
-    const padW = padX * padZ;
-    if (padW > 0.001) {
-      // Depress slightly below sea level inside the pool hall so terrain never pokes through pool floor or promenade!
-      const targetPadY = lx < -13.5 ? -2.2 : -0.75;
-      y = lerp(y, Math.min(y, targetPadY), padW);
+
+    // 1) Pool Hall & Seaward Bastion Pad (lx ∈ [-11.5, +17.5], lz ∈ [-18.5, +18.5])
+    const hallX = smoothstep(-15.5, -10.5, lx) * (1.0 - smoothstep(13.5, 22.5, lx));
+    const hallZ = 1.0 - smoothstep(17.5, 24.5, Math.abs(lz));
+    const hallW = hallX * hallZ;
+    if (hallW > 0.001) {
+      const targetHallY = lx > 13.0 ? -2.2 : -0.75;
+      y = lerp(y, Math.min(y, targetHallY), hallW);
+    }
+
+    // 2) Lower Overgrown Courtyard, Parking Bays & BAINS-DOUCHES Annex Terrace (lx ∈ [-34.5, -10.5], lz ∈ [-17.5, +19.5])
+    const yardX = smoothstep(-39.5, -33.5, lx) * (1.0 - smoothstep(-11.5, -8.5, lx));
+    const yardZ = smoothstep(-23.5, -16.5, lz) * (1.0 - smoothstep(18.5, 24.5, lz));
+    const yardW = yardX * yardZ;
+    if (yardW > 0.001) {
+      const yS = yardW * yardW * (3.0 - 2.0 * yardW);
+      // Rise smoothly along North-West corner into the Upper Overlook Lot (lz > +10.5, lx < -25.0)
+      const upMask = smoothstep(-24.8, -27.2, lx) * smoothstep(9.5, 12.2, lz);
+      const targetYardY = lerp(2.72, 7.55, upMask);
+      y = lerp(y, targetYardY, yS);
+    }
+
+    // 3) Upper Roadside Overlook Parking Terrace (lx ∈ [-35.5, -25.8], lz ∈ [+10.8, +23.8])
+    const upX = smoothstep(-39.5, -34.2, lx) * (1.0 - smoothstep(-26.2, -23.2, lx));
+    const upZ = smoothstep(9.0, 11.8, lz) * (1.0 - smoothstep(22.5, 26.8, lz));
+    const upW = upX * upZ;
+    if (upW > 0.001) {
+      const uS = upW * upW * (3.0 - 2.0 * upW);
+      y = lerp(y, 7.55, uS);
+    }
+
+    // 4) Wide Sloping Cracked-Asphalt Entry Driveway connecting Red Bridge East (lx=-27.4, lz=+31.5, y=9.0)
+    //    past Entrance Gate (lx=-22.5, lz=+24.8, y=7.6) down into Lower Courtyard (lx=-18.5, lz=+16.5, y=2.72)!
+    if (lx < -11.0 && lx > -32.0 && lz > 12.5 && lz < 33.5) {
+      const rampU = clamp((31.5 - lz) / 15.0, 0.0, 1.0);
+      const rampCenterX = lerp(-26.8, -18.5, rampU);
+      const rampY = lerp(8.72, 2.72, smoothstep(0.08, 0.94, rampU));
+      const dRamp = Math.abs(lx - rampCenterX);
+      const rPad = (1.0 - smoothstep(4.2, 9.2, dRamp)) * smoothstep(13.0, 16.5, lz) * (1.0 - smoothstep(30.5, 33.2, lz));
+      if (rPad > 0.001) {
+        const rS = rPad * rPad * (3.0 - 2.0 * rPad);
+        y = lerp(y, rampY, rS);
+      }
     }
   }
 
@@ -849,31 +1002,21 @@ export function okinawaHeight(x, z) {
     }
   }
 
-  // Smooth terrace ramp connecting Red Creek-Mouth Bridge East Abutment (+34, 9.0, -154) to Piscine des Ormes (+47, 2.2, -142.5)
-  if (x > 29.0 && x < 52.0 && z < -136.0 && z > -162.0) {
-    const tP = clamp((x - 34.0) / 13.0, 0.0, 1.0);
-    const pzLine = lerp(-154.0, -142.5, tP);
-    const pyLine = lerp(9.0, 2.2, smoothstep(0.05, 0.95, tP));
-    const dLine = Math.abs(z - pzLine);
-    const pRamp = (1.0 - smoothstep(3.6, 8.8, dLine)) * smoothstep(30.5, 33.5, x) * (1.0 - smoothstep(46.5, 50.5, x));
-    if (pRamp > 0.001) {
-      const prS = pRamp * pRamp * (3.0 - 2.0 * pRamp);
-      y = lerp(y, Math.min(y, pyLine - 0.42), prS);
-    }
-  }
-
   return y;
 }
 
-function isInsidePiscineFootprint(x, z, padX = 2.0, padZ = 2.0) {
-  const pdx = x - 56.0;
-  const pdz = z + 130.0;
-  if (Math.abs(pdx) > 40.0 || Math.abs(pdz) > 32.0) return false;
-  const cR = Math.cos(1.45);
-  const sR = Math.sin(1.45);
+export function isInsidePiscineFootprint(x, z, padX = 2.0, padZ = 2.0) {
+  const pdx = x - 62.0;
+  const pdz = z + 123.0;
+  if (Math.abs(pdx) > 52.0 || Math.abs(pdz) > 48.0) return false;
+  const cR = Math.cos(1.45 + Math.PI);
+  const sR = Math.sin(1.45 + Math.PI);
   const lx = pdx * cR - pdz * sR;
   const lz = pdx * sR + pdz * cR;
-  return lx > -18.0 - padX && lx < 12.2 + padX && Math.abs(lz) < 20.5 + padZ;
+  // Covers Pool Hall + Lower Courtyard + BAINS-DOUCHES Annex + Upper Overlook Parking Lot + Entry Driveway!
+  if (lx > -35.0 - padX && lx < 15.0 + padX && lz > -18.5 - padZ && lz < 24.5 + padZ) return true;
+  if (lx > -30.5 - padX && lx < -14.0 + padX && lz >= 24.0 && lz < 32.0 + padZ) return true;
+  return false;
 }
 
 export function isInsideOkinawaCreek(x, z) {
@@ -885,7 +1028,7 @@ function buildIslandTerrainGeometry() {
   // Dense ~1.6m resolution throughout the bay & full 316m navigable Forest River Canyon (-70 -> -450),
   // stretching all the way to x ∈ [-920, +920] and z ∈ [-750, +55]!
   const segX = 288;
-  const segZ = 240;
+  const segZ = 284;
 
   const vertsX = segX + 1;
   const vertsZ = segZ + 1;
@@ -902,7 +1045,7 @@ function buildIslandTerrainGeometry() {
       const x = 135.0 * u + 785.0 * u * u * u; // [-920, +920]
       const wingAdvance = smoothstep(210.0, 680.0, Math.abs(x)) * 125.0;
       const zOcean = -70.0 + wingAdvance;
-      const z = zOcean - 380.0 * inv - 300.0 * inv * inv * inv; // Dense all along -70..-450, stretching to -750!
+      const z = zOcean - 420.0 * inv - 260.0 * inv * inv * inv; // Crisp dense spacing all along -70..-630 (Alpine Lake + Rapids!), stretching to -750!
       const y = okinawaHeight(x, z);
       const idx = iz * vertsX + ix;
       pos[idx * 3] = x;
@@ -1048,12 +1191,18 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
         float sandMaskSub = ss(0.55, 0.86, up) * (1.0 - deepAtten * 0.45);
         vec3 subAlb = mix(rockAlb * 1.15, coralSand, sandMaskSub);
 
-        // Wet darkened surf band & glistening dual waterfall cliff zones
+        // Wet darkened surf band, glistening dual waterfall cliff zones, AND Elevated Alpine Lake shoreline & Whitewater Rapids Gorge!
         float wfDist1 = length(vec3((p.x + 24.0) * 0.60, (p.y - 7.5) * 0.35, (p.z + 150.5) * 0.55));
         float wfDist2 = length(vec3((p.x - 0.0) * 0.38, (p.y - 12.0) * 0.28, (p.z + 494.0) * 0.45));
         float wfWet = max(ss(10.5, 2.5, wfDist1), ss(15.0, 3.5, wfDist2)) * ss(-0.5, 25.0, p.y);
         float tideWet = ss(1.35, 0.0, abs(p.y - 0.25));
-        float wet = clamp(max(tideWet * 0.85, wfWet), 0.0, 1.0);
+        // Elevated Alpine Lake (y=25.45m, z < -502) wet shoreline & submerged rocky/pebbly glacial lakebed
+        float inAlpineBasin = ss(-498.0, -514.0, p.z) * (1.0 - ss(-648.0, -685.0, p.z)) * (1.0 - ss(125.0, 175.0, abs(p.x + 12.0)));
+        float alpineLakeWet = inAlpineBasin * (1.0 - ss(25.35, 26.65, p.y));
+        // Whitewater Rapids Gorge (z ∈ [-532, -493.5], |x| < 14.5) drenched wet dark basalt bed & spray-soaked walls
+        float inRapidsGorge = ss(-493.2, -496.2, p.z) * (1.0 - ss(-527.0, -535.0, p.z)) * (1.0 - ss(7.0, 14.5, abs(p.x)));
+        float rapidsWet = inRapidsGorge * (1.0 - ss(25.8, 28.4, p.y));
+        float wet = clamp(max(max(tideWet * 0.85, wfWet), max(alpineLakeWet * 0.92, rapidsWet * 0.95)), 0.0, 1.0);
 
         // Above-water: pocket coral beaches, weathered basalt cliffs, velvety emerald moss & alpine forest floor
         float inForestValley = ss(-170.0, -210.0, p.z) * (1.0 - ss(95.0, 185.0, abs(p.x)));
@@ -1063,7 +1212,9 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
         float mossBase = ss(0.0, 0.28, up * 0.62 + (patchN - 0.5) * 0.85 + (F.b - 0.5) * 0.40 + ss(1.8, 7.5, p.y) * 0.50 - 0.68);
         float creekBankMoss = (inCreekMouth + inForestValley * 0.65) * ss(0.35, 1.4, p.y) * (1.0 - ss(9.5, 18.5, p.y)) * ss(0.28, 0.70, up + (patchN - 0.5) * 0.35);
         float wfMoss = ss(0.28, 0.72, up + (F.b - 0.5) * 0.45) * max(ss(14.0, 4.0, length(vec2(p.x + 24.0, p.z + 150.0))), ss(22.0, 6.0, length(vec2(p.x, p.z + 494.0)))) * ss(0.6, 24.0, p.y);
-        float moss = clamp(max(max(mossBase, creekBankMoss * 0.82), wfMoss * 0.85) * (1.0 - beachMask), 0.0, 1.0);
+        // Strip moss cleanly from the submerged Alpine Lakebed & scoured Whitewater Rapids channel (pure wet granite & alpine river pebbles!)
+        float alpineSubmerge = max(inAlpineBasin * (1.0 - ss(25.3, 26.2, p.y)), inRapidsGorge * (1.0 - ss(25.5, 27.2, p.y)));
+        float moss = clamp(max(max(mossBase, creekBankMoss * 0.82), wfMoss * 0.85) * (1.0 - beachMask) * (1.0 - alpineSubmerge * 0.95), 0.0, 1.0);
 
         vec3 mcol = mix(vec3(0.018, 0.048, 0.012), vec3(0.115, 0.175, 0.036), clamp(fine * 0.65 + F.b * 0.75 - 0.30, 0.0, 1.0));
         vec3 forestFloor = mix(vec3(0.024, 0.056, 0.014), vec3(0.088, 0.135, 0.030), clamp(M.b * 0.7 + F.b * 0.5 - 0.2, 0.0, 1.0));
@@ -1074,15 +1225,16 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
           mix(vec3(0.26, 0.14, 0.032), vec3(0.38, 0.11, 0.025), fine),
           leafPatch * 0.68
         );
-        // Riverbank rounded pebble gravel right at the valley shoreline (y = 0..1.8m)
+        // Riverbank rounded pebble gravel right at the valley shoreline (y = 0..1.8m) AND Elevated Alpine Lake cobble shore (y = 22..26.3m)!
         float riverGravel = inForestValley * (1.0 - ss(0.4, 2.2, p.y)) * ss(0.45, 0.85, up);
-        float highSlope = ss(4.5, 13.0, p.y) * ss(0.45, 0.82, up);
+        float alpineGravel = inAlpineBasin * (1.0 - ss(25.1, 26.35, p.y)) * ss(0.45, 0.88, up);
+        float highSlope = ss(4.5, 13.0, p.y) * ss(0.45, 0.82, up) * (1.0 - alpineSubmerge);
 
         vec3 landAlb = mix(rockAlb, coralSand * 1.15, beachMask);
-        landAlb = mix(landAlb, pebbleSand * vec3(0.88, 0.85, 0.78), riverGravel * 0.82);
+        landAlb = mix(landAlb, pebbleSand * vec3(0.88, 0.85, 0.78), max(riverGravel * 0.82, alpineGravel * 0.74));
         landAlb = mix(landAlb, mcol, moss * 0.88);
         landAlb = mix(landAlb, forestFloor, highSlope * 0.72);
-        landAlb = mix(landAlb, autumnLoam, inForestValley * ss(0.55, 0.86, up) * ss(0.8, 3.2, p.y) * 0.86);
+        landAlb = mix(landAlb, autumnLoam, inForestValley * ss(0.55, 0.86, up) * ss(0.8, 3.2, p.y) * (1.0 - alpineSubmerge) * 0.86);
 
         vec3 alb = mix(subAlb, landAlb, aboveWater);
         alb *= mix(1.0, 0.50, wet * aboveWater);
@@ -1437,12 +1589,14 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
   const rng = createRng(884217);
 
   const pushRock = (x, y, z, sx, sy, sz, rx, ry, rz, rockType, mossBias, wetBias, archIdx) => {
-    // Strictly keep the entire navigable Creek Valley, Forest Highway, Coastal Trail, Red Bridge & West Tunnel Pass clear!
+    // Strictly keep the entire navigable Creek Valley, Forest Highway, Coastal Trail, Red Bridge, West Tunnel Pass & Rapids Lane clear!
     if (z < -102.0 && z > -496.0) {
       const b = riverWaterBounds(z);
       if (x > b.minX - 6.0 && x < b.maxX + 10.0) return;
     }
+    if (z <= -495.0 && z >= -532.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) - 0.35) return;
     if (isInsideCoastalTrailZone(x, z, 38.0)) return;
+    if (isInsidePiscineFootprint(x, z, 2.0, 2.0)) return;
     if (Math.abs(z + 154.0) < 12.0 && x > -2.0 && x < 48.0) return;
     const eRd = distToEastCoastRoad(x, z);
     if (eRd && eRd.d < 10.5) return;
@@ -1454,6 +1608,87 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     const idx = archIdx !== undefined ? archIdx : (rng() * archetypes.length) | 0;
     buckets[idx].push({ x, y, z, sx, sy, sz, rx, ry, rz, rockType, mossBias, wetBias });
   };
+
+  // A0. 12 Exact Hero Mid-Stream Wet Basalt Rapids Boulders (1:1 synced with uRapidsRocks[12] hydraulic wakes!)
+  for (let i = 0; i < RAPIDS_BOULDERS.length; i++) {
+    const rb = RAPIDS_BOULDERS[i];
+    const rxW = rapidsCenterX(rb.z) + rb.xOff;
+    const waterY = rapidsSurfaceY(rb.z);
+    const sy = rb.r * 0.68;
+    const ryW = waterY - sy * 0.36 + rb.hOff;
+    const archIdx = i % archetypes.length;
+    buckets[archIdx].push({
+      x: rxW,
+      y: ryW,
+      z: rb.z,
+      sx: rb.r * 1.06,
+      sy,
+      sz: rb.r * 0.94,
+      rx: ((i * 37) % 10 - 5) * 0.03,
+      ry: i * 1.17,
+      rz: ((i * 53) % 10 - 5) * 0.03,
+      rockType: 0.14 + (i % 3) * 0.12,
+      mossBias: 0.56,
+      wetBias: 1.0,
+    });
+  }
+
+  // A1. 52 Rugged Wet Mossy Gorge-Wall & Step-Ledge Boulders lining BOTH sides of the 30m Whitewater Rapids Chute!
+  for (let i = 0; i < 52; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const frac = Math.floor(i / 2) / 25.0;
+    const z = lerp(-495.2, -529.0, frac) + (rng() - 0.5) * 0.85;
+    const hw = rapidsHalfWidth(z);
+    const x = rapidsCenterX(z) + side * (hw + 0.55 + rng() * 3.1);
+    const h = okinawaHeight(x, z);
+    const waterY = rapidsSurfaceY(z);
+    const sc = 1.45 + rng() * 2.15;
+    const sy = sc * (0.58 + rng() * 0.45);
+    const archIdx = i % archetypes.length;
+    buckets[archIdx].push({
+      x,
+      y: Math.max(h - sy * 0.25, waterY - sy * 0.32),
+      z,
+      sx: sc * (0.92 + rng() * 0.40),
+      sy,
+      sz: sc * (0.88 + rng() * 0.42),
+      rx: (rng() - 0.5) * 0.28,
+      ry: rng() * Math.PI * 2,
+      rz: (rng() - 0.5) * 0.28,
+      rockType: 0.12 + rng() * 0.35,
+      mossBias: 0.78 + rng() * 0.22,
+      wetBias: 0.92,
+    });
+  }
+
+  // A2. 78 Shoreline Granite Boulders ringing the organic coves of the Elevated Alpine Headwaters Lake (y = 25.45m)!
+  for (let i = 0; i < 260 && i < 260; i++) {
+    if (buckets[0].length + buckets[1].length + buckets[2].length + buckets[3].length > 155) break;
+    const ang = rng() * Math.PI * 2;
+    const rad = 0.86 + rng() * 0.30;
+    const x = -12.0 + Math.cos(ang) * 96.0 * rad;
+    const z = -580.0 + Math.sin(ang) * 56.0 * rad;
+    if (z > -525.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.0) continue;
+    const h = okinawaHeight(x, z);
+    if (h < ALPINE_LAKE_Y - 0.95 || h > ALPINE_LAKE_Y + 2.35) continue;
+    const sc = 1.15 + rng() * 2.35;
+    const sy = sc * (0.48 + rng() * 0.46);
+    const archIdx = (rng() * archetypes.length) | 0;
+    buckets[archIdx].push({
+      x,
+      y: h - sy * 0.26,
+      z,
+      sx: sc * (0.90 + rng() * 0.45),
+      sy,
+      sz: sc * (0.85 + rng() * 0.45),
+      rx: (rng() - 0.5) * 0.32,
+      ry: rng() * Math.PI * 2,
+      rz: (rng() - 0.5) * 0.32,
+      rockType: 0.20 + rng() * 0.45,
+      mossBias: h > ALPINE_LAKE_Y + 0.3 ? 0.74 + rng() * 0.24 : 0.38,
+      wetBias: h < ALPINE_LAKE_Y + 0.65 ? 0.95 : 0.32,
+    });
+  }
 
   // A. Grounded Volcanic Cliff Buttresses flanking the Grand Headwaters Waterfall Amphitheater (z = -492..-514)!
   for (let i = 0; i < 95; i++) {
@@ -1766,9 +2001,9 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
     // Estuary West-Cliff Tributary Waterfall (visible from Ocean Surface & Island Panorama, cleanly clear of boat channel!)
     { xCenter: -24.2, zTop: -151.0, yTop: 15.6, yBot: 6.2, topWidth: 5.2, botWidth: 6.8, forwardThrow: 3.4, curveBow: 0.72, seed: 0.13, speed: 1.0, op: 0.94 },
     { xCenter: -24.0, zTop: -148.0, yTop: 7.8, yBot: -0.45, topWidth: 6.2, botWidth: 8.6, forwardThrow: 3.8, curveBow: 0.85, seed: 1.71, speed: 1.15, op: 0.95 },
-    // Grand Headwaters Cascade Waterfall at north end of the Alpine Mirror Lake (z = -494!)
-    { xCenter: 0.0, zTop: -496.0, yTop: 24.4, yBot: 10.6, topWidth: 9.2, botWidth: 12.2, forwardThrow: 4.4, curveBow: 0.95, seed: 2.35, speed: 1.02, op: 0.96 },
-    { xCenter: -0.2, zTop: -492.2, yTop: 11.8, yBot: -0.5, topWidth: 11.8, botWidth: 15.6, forwardThrow: 4.8, curveBow: 1.15, seed: 3.89, speed: 1.18, op: 0.97 },
+    // Grand Headwaters Cascade Waterfall fed seamlessly by the Elevated Alpine Lake & 30m Whitewater Rapids Chute (z = -496!)
+    { xCenter: 0.0, zTop: -495.9, yTop: 24.58, yBot: 10.6, topWidth: 10.2, botWidth: 12.8, forwardThrow: 4.5, curveBow: 0.95, seed: 2.35, speed: 1.06, op: 0.97 },
+    { xCenter: -0.2, zTop: -492.0, yTop: 11.9, yBot: -0.5, topWidth: 12.2, botWidth: 16.0, forwardThrow: 4.9, curveBow: 1.15, seed: 3.89, speed: 1.20, op: 0.97 },
     { xCenter: 7.4, zTop: -494.2, yTop: 18.8, yBot: -0.4, topWidth: 2.2, botWidth: 3.6, forwardThrow: 3.8, curveBow: 0.45, seed: 5.23, speed: 0.94, op: 0.86 },
     { xCenter: -7.4, zTop: -494.4, yTop: 18.2, yBot: -0.4, topWidth: 2.2, botWidth: 3.6, forwardThrow: 3.8, curveBow: 0.45, seed: 7.11, speed: 0.90, op: 0.84 },
   ];
@@ -1781,6 +2016,403 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
     mesh.renderOrder = 14;
     group.add(mesh);
     disposables.push(built.geo, mat);
+  }
+
+  // 1B. ELEVATED MIRROR-EMERALD ALPINE HEADWATERS LAKE (y = 25.45m, z ∈ [-648, -518])
+  // Crystal alpine glacial depth absorption + wind ripples + sunset Fresnel sky reflection + outflow current funnel!
+  {
+    const lSegX = 96;
+    const lSegZ = 80;
+    const lVx = lSegX + 1;
+    const lVz = lSegZ + 1;
+    const lPos = new Float32Array(lVx * lVz * 3);
+    const lBed = new Float32Array(lVx * lVz);
+    for (let iz = 0; iz <= lSegZ; iz++) {
+      const z = lerp(-648.0, -518.0, iz / lSegZ);
+      for (let ix = 0; ix <= lSegX; ix++) {
+        const x = lerp(-136.0, 114.0, ix / lSegX);
+        const k = iz * lVx + ix;
+        lPos[k * 3 + 0] = x;
+        lPos[k * 3 + 1] = ALPINE_LAKE_Y;
+        lPos[k * 3 + 2] = z;
+        lBed[k] = okinawaHeight(x, z);
+      }
+    }
+    const lIdx = [];
+    for (let iz = 0; iz < lSegZ; iz++) {
+      for (let ix = 0; ix < lSegX; ix++) {
+        const a = iz * lVx + ix;
+        const b = a + 1;
+        const c = a + lVx;
+        const d = c + 1;
+        // Skip dry terrain quads far outside shoreline for max GPU speed
+        if (
+          lBed[a] > ALPINE_LAKE_Y + 0.8 &&
+          lBed[b] > ALPINE_LAKE_Y + 0.8 &&
+          lBed[c] > ALPINE_LAKE_Y + 0.8 &&
+          lBed[d] > ALPINE_LAKE_Y + 0.8
+        ) {
+          continue;
+        }
+        lIdx.push(a, c, b, b, c, d);
+      }
+    }
+    const lakeGeo = new THREE.BufferGeometry();
+    lakeGeo.setAttribute('position', new THREE.BufferAttribute(lPos, 3));
+    lakeGeo.setAttribute('aBedY', new THREE.BufferAttribute(lBed, 1));
+    lakeGeo.setIndex(lIdx);
+
+    const lakeMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uCcdNoise: { value: ccdNoiseTex },
+      },
+      vertexShader: /* glsl */ `
+        in float aBedY;
+        uniform float uTime;
+        out vec3 vWPos;
+        out float vBedY;
+        void main() {
+          vec3 p = position;
+          float wave = sin(p.x * 0.36 + uTime * 1.4) * cos(p.z * 0.28 - uTime * 1.1) * 0.035;
+          p.y += wave;
+          vec4 wp = modelMatrix * vec4(p, 1.0);
+          vWPos = wp.xyz;
+          vBedY = aBedY;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        ${MEDIUM_GLSL}
+
+        uniform sampler2D uCcdNoise;
+        in vec3 vWPos;
+        in float vBedY;
+        layout(location = 0) out vec4 fragColor;
+
+        const vec3 CCD_SUN = normalize(vec3(-0.383, 0.857, 0.343));
+        const vec3 CCD_SUNC = vec3(1.52, 1.46, 1.34);
+
+        void main() {
+          float depth = ${ALPINE_LAKE_Y.toFixed(2)} - vBedY;
+          if (depth < -0.04) discard;
+          // Feather out smoothly inside the rapids chute throat (z > -525.5) where the rapids mesh takes over!
+          float rapidsFade = 1.0 - ss(-526.2, -523.0, vWPos.z) * (1.0 - ss(8.5, 16.5, abs(vWPos.x - 1.5)));
+          if (rapidsFade < 0.01) discard;
+
+          vec2 p = vWPos.xz;
+          float t = uTime;
+          // Gently accelerating outflow pull toward the rapids outlet at (1.2, -525.0)
+          vec2 toThroat = vec2(1.2, -524.0) - p;
+          float throatProx = exp(-dot(toThroat, toThroat) / 520.0);
+          vec2 flowDir = normalize(toThroat + vec2(0.0, 0.001));
+          vec2 uv1 = p * 0.085 - flowDir * t * (0.04 + 0.14 * throatProx) + vec2(t * 0.018, -t * 0.012);
+          vec2 uv2 = p * 0.21 + vec2(-t * 0.024, t * 0.032) - flowDir * t * (0.06 + 0.22 * throatProx);
+
+          vec4 n1 = texture(uCcdNoise, uv1);
+          vec4 n2 = texture(uCcdNoise, uv2);
+          vec3 N = normalize(vec3(
+            (n1.r - 0.5) * 0.26 + (n2.r - 0.5) * 0.18,
+            1.0,
+            (n1.g - 0.5) * 0.26 + (n2.g - 0.5) * 0.18
+          ));
+          vec3 V = normalize(uCamPos - vWPos);
+          float ndv = max(dot(N, V), 0.0);
+          float fres = 0.035 + 0.965 * pow(1.0 - ndv, 4.4);
+
+          // Crystal Alpine Glacial Water Absorption: warm sandy jade shallows -> glowing turquoise -> deep pine emerald!
+          float dNorm = clamp(depth / 6.5, 0.0, 1.0);
+          vec3 shallowCol = vec3(0.11, 0.44, 0.42);
+          vec3 midCol = vec3(0.035, 0.27, 0.30);
+          vec3 deepCol = vec3(0.014, 0.11, 0.15);
+          vec3 waterCol = mix(mix(shallowCol, midCol, ss(0.05, 0.42, dNorm)), deepCol, ss(0.35, 0.95, dNorm));
+
+          // Sunlit sky & golden sunset reflections + dark pine treeline bounce
+          vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
+          vec3 actSunDir = normalize(mix(CCD_SUN, fdSunDir, uForestDrive));
+          vec3 actSunCol = mix(CCD_SUNC, vec3(3.15, 1.52, 0.58), uForestDrive);
+          vec3 R = reflect(-V, N);
+          vec3 skyDay = mix(vec3(0.24, 0.54, 0.80), vec3(0.08, 0.24, 0.46), clamp(R.y, 0.0, 1.0));
+          vec3 skySunset = mix(vec3(0.68, 0.40, 0.22), vec3(0.16, 0.22, 0.36), clamp(R.y, 0.0, 1.0));
+          vec3 reflCol = mix(skyDay, skySunset, uForestDrive);
+          // Subtle shoreline pine reflection darkening near banks
+          float bankDark = 1.0 - ss(0.2, 3.2, depth) * 0.35;
+          reflCol *= mix(1.0, 0.58, bankDark * 0.55);
+
+          vec3 col = mix(waterCol, reflCol, clamp(fres * 0.82, 0.0, 0.92));
+
+          // Specular sun glints on ripples
+          vec3 H = normalize(V + actSunDir);
+          float spec = pow(max(dot(N, H), 0.0), 160.0) * 1.35 + pow(max(dot(N, H), 0.0), 28.0) * 0.16;
+          col += actSunCol * spec;
+
+          // Delicate foaming shoreline lap & laminar outflow current streaks entering the rapids chute!
+          float shoreFoam = (1.0 - ss(0.04, 0.58, depth)) * ss(0.28, 0.72, n1.b * 0.55 + n2.a * 0.65) * 0.65;
+          float drawStreaks = throatProx * ss(0.46, 0.84, n2.b * 0.6 + n1.a * 0.55) * 0.48;
+          vec3 foamCol = vec3(0.92, 0.97, 1.0) * mix(vec3(1.0), vec3(1.12, 0.90, 0.72), uForestDrive);
+          col = mix(col, foamCol, clamp(shoreFoam + drawStreaks, 0.0, 0.88));
+
+          float alpha = ss(-0.02, 0.22, depth) * mix(0.76, 0.97, ss(0.15, 2.2, depth)) * rapidsFade;
+          alpha = clamp(alpha + shoreFoam * 0.35, 0.0, 0.98) * rapidsFade;
+
+          float dist = length(uCamPos - vWPos);
+          col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
+          vec3 skyH = mix(mix(vec3(0.26, 0.56, 0.80), vec3(0.68, 0.42, 0.20), uForestDrive), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+          float haze = clamp((1.0 - exp(-max(0.0, dist - 14.0) * 0.0014)) * 0.76 + ss(520.0, 960.0, dist) * 0.95, 0.0, 1.0);
+          col = mix(col, skyH, haze);
+
+          fragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    attachSharedUniforms(lakeMat, sharedUniforms);
+    const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
+    lakeMesh.frustumCulled = false;
+    lakeMesh.renderOrder = 12;
+    group.add(lakeMesh);
+    disposables.push(lakeGeo, lakeMat);
+  }
+
+  // 1C. ULTRA-REALISTIC 30m BOULDER-STREWN WHITEWATER RAPIDS SPILLWAY CHUTE (z = -527.5 -> -494.1)
+  // Physically connects the Elevated Alpine Lake (y=25.45m) down 3 basalt cascades, churning around all 12 uRapidsRocks[12]
+  // with standing hydraulic pillow waves & V-shaped foam wakes, rolling seamlessly over the waterfall lip into the vertical curtain!
+  {
+    const rSegZ = 64;
+    const rSegX = 48;
+    const rVx = rSegX + 1;
+    const rVz = rSegZ + 1;
+    const rPos = new Float32Array(rVx * rVz * 3);
+    const rUv = new Float32Array(rVx * rVz * 2); // u = lateral [-1..+1], v = flow progress [0 at lake .. 1 at waterfall lip]
+    const rSlope = new Float32Array(rVx * rVz);
+    for (let iz = 0; iz <= rSegZ; iz++) {
+      const vf = iz / rSegZ;
+      const z = lerp(-527.5, -494.1, vf);
+      const cx = rapidsCenterX(z);
+      const hw = rapidsHalfWidth(z) + 1.15;
+      const wy = rapidsSurfaceY(z);
+      const wyPrev = rapidsSurfaceY(z - 0.6);
+      const wyNext = rapidsSurfaceY(z + 0.6);
+      const slope = clamp((wyPrev - wyNext) / 1.2, 0.0, 2.5);
+      for (let ix = 0; ix <= rSegX; ix++) {
+        const u = (ix / rSegX) * 2.0 - 1.0; // -1..+1
+        const x = cx + u * hw;
+        const k = iz * rVx + ix;
+        // Slight convex hydraulic crown in the fast center throat!
+        const crown = (1.0 - u * u) * 0.14 * smoothstep(0.08, 0.92, vf);
+        rPos[k * 3 + 0] = x;
+        rPos[k * 3 + 1] = wy + crown;
+        rPos[k * 3 + 2] = z;
+        rUv[k * 2 + 0] = u;
+        rUv[k * 2 + 1] = vf;
+        rSlope[k] = slope;
+      }
+    }
+    const rIdx = [];
+    for (let iz = 0; iz < rSegZ; iz++) {
+      for (let ix = 0; ix < rSegX; ix++) {
+        const a = iz * rVx + ix;
+        const b = a + 1;
+        const c = a + rVx;
+        const d = c + 1;
+        rIdx.push(a, c, b, b, c, d);
+      }
+    }
+    const rapidsGeo = new THREE.BufferGeometry();
+    rapidsGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
+    rapidsGeo.setAttribute('uv', new THREE.BufferAttribute(rUv, 2));
+    rapidsGeo.setAttribute('aSlope', new THREE.BufferAttribute(rSlope, 1));
+    rapidsGeo.setIndex(rIdx);
+    rapidsGeo.computeVertexNormals();
+
+    const rapidsRockVecs = RAPIDS_BOULDERS.map(
+      (rb) => new THREE.Vector4(rapidsCenterX(rb.z) + rb.xOff, rb.z, rb.r, rb.hOff)
+    );
+
+    const rapidsMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uCcdNoise: { value: ccdNoiseTex },
+        uRapidsRocks: { value: rapidsRockVecs },
+      },
+      vertexShader: /* glsl */ `
+        in float aSlope;
+        uniform float uTime;
+        uniform vec4 uRapidsRocks[12];
+        out vec3 vWPos;
+        out vec3 vNorm;
+        out vec2 vFlowUv;
+        out float vSlope;
+        out float vSurge;
+
+        void main() {
+          vec3 p = position;
+          float vf = uv.y;
+          float lat = abs(uv.x);
+          float t = uTime;
+
+          // Dynamic fast-advecting standing hydraulic haystacks & cascade surges!
+          float speed = mix(2.2, 6.2, vf);
+          float h1 = sin(p.z * 1.15 - t * speed + sin(p.x * 0.72) * 1.4);
+          float h2 = cos(p.z * 2.35 - t * (speed * 1.38) - p.x * 0.95);
+          float haystack = (h1 * 0.6 + h2 * 0.4) * (0.09 + aSlope * 0.24) * (1.0 - smoothstep(0.75, 1.0, lat));
+
+          // Physical hydraulic water pile-up directly on the UPSTREAM face of every mid-stream boulder!
+          float rockSurge = 0.0;
+          for (int i = 0; i < 12; i++) {
+            vec4 rk = uRapidsRocks[i];
+            float dx = p.x - rk.x;
+            float dz = p.z - rk.y; // negative = upstream, positive = downstream
+            float d = length(vec2(dx, dz));
+            // Standing bow pillow right upstream (dz ∈ [-r*1.8 .. +0.3]) — strictly ascending smoothstep for Metal safety!
+            float bow = exp(-pow((d - rk.z * 0.92) / (rk.z * 0.52), 2.0)) * (1.0 - smoothstep(-rk.z * 0.8, rk.z * 0.7, dz));
+            // Standing V-wave tail downstream
+            float tail = smoothstep(0.0, 1.0, dz) * exp(-dz * 0.30) * exp(-pow(abs(dx) - (rk.z * 0.75 + dz * 0.34), 2.0) / 0.85);
+            rockSurge += bow * 0.34 + tail * 0.14;
+          }
+
+          p.y += haystack + rockSurge * smoothstep(0.0, 0.15, vf) * (1.0 - smoothstep(0.92, 1.0, vf));
+
+          vec4 wp = modelMatrix * vec4(p, 1.0);
+          vWPos = wp.xyz;
+          vNorm = normalize(mat3(modelMatrix) * normal);
+          vFlowUv = uv;
+          vSlope = aSlope;
+          vSurge = rockSurge;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        ${MEDIUM_GLSL}
+
+        uniform sampler2D uCcdNoise;
+        uniform vec4 uRapidsRocks[12];
+        in vec3 vWPos;
+        in vec3 vNorm;
+        in vec2 vFlowUv;
+        in float vSlope;
+        in float vSurge;
+        layout(location = 0) out vec4 fragColor;
+
+        const vec3 CCD_SUN = normalize(vec3(-0.383, 0.857, 0.343));
+        const vec3 CCD_SUNC = vec3(1.52, 1.46, 1.34);
+
+        void main() {
+          float lat = vFlowUv.x; // -1..+1 across rapids width
+          float vf = vFlowUv.y;  // 0 at Alpine Lake outlet -> 1 over waterfall brink!
+          float t = uTime;
+          vec2 p = vWPos.xz;
+
+          // Accelerating flow-aligned advection (slow intake 1.8 m/s -> roaring mid-rapids -> 9.5 m/s cliff leap!)
+          float vel = mix(0.28, 1.18, vf * vf * 0.7 + vf * 0.3);
+          float adv = t * vel;
+          vec2 fUv1 = vec2(lat * 2.15, vf * 5.8 - adv * 2.15);
+          vec2 fUv2 = vec2(lat * 4.4 + sin(vf * 12.0 - adv * 3.0) * 0.16, vf * 11.5 - adv * 3.65);
+          vec2 fUv3 = vec2(p.x * 0.42, p.y * 0.34 - t * 2.4);
+
+          vec4 nA = texture(uCcdNoise, fUv1);
+          vec4 nB = texture(uCcdNoise, fUv2);
+          vec4 nC = texture(uCcdNoise, fUv3);
+
+          // Stepped rock-ledge hydraulic drop foam (3 intense tumbling whitewater shelves + roaring brink acceleration!)
+          float dropFoam = ss(0.06, 0.36, vSlope) * (0.58 + 0.62 * nB.b);
+          float brinkBoil = ss(0.76, 0.96, vf) * (0.62 + 0.55 * nA.a + 0.45 * nB.b);
+
+          // Exact physical boulder interaction: blinding-white upstream hydraulic pillow + trailing V-shaped foam wake!
+          float boulderFoam = 0.0;
+          float wakeLines = 0.0;
+          for (int i = 0; i < 12; i++) {
+            vec4 rk = uRapidsRocks[i];
+            float dx = p.x - rk.x;
+            float dz = p.y - rk.y; // +z is downstream toward waterfall!
+            float d = length(vec2(dx, dz));
+            // 1) Churning white hydraulic collar & upstream impact pillow!
+            float collar = exp(-pow((d - rk.z * 0.98) / (rk.z * 0.44), 2.0));
+            float upBias = 0.52 + 0.88 * ss(rk.z * 0.85, -rk.z * 0.9, dz);
+            boulderFoam += collar * upBias * (0.62 + 0.58 * nB.b);
+            // 2) Twin V-shaped aerated whitewater wake arms trailing 6..9m downstream!
+            if (dz > -0.4 && dz < 9.5) {
+              float armX = rk.z * 0.72 + max(dz, 0.0) * 0.36;
+              float vArm = exp(-pow((abs(dx) - armX) / (0.48 + dz * 0.14), 2.0));
+              float coreEddy = exp(-pow(dx / (rk.z * 0.78 + dz * 0.16), 2.0)) * 0.58;
+              float lenFade = ss(-0.35, 0.55, dz) * exp(-max(dz, 0.0) * 0.24);
+              wakeLines += (vArm * 1.15 + coreEddy) * lenFade * (0.50 + 0.75 * nB.a);
+            }
+          }
+
+          // Turbulent center-stream foam streaks & lacy bank-scraping eddy froth (balanced so deep emerald water channels stay crystal clear!)
+          float streamStreaks = ss(0.46, 0.86, nA.b * 0.52 + nB.b * 0.58 + nC.a * 0.28) * (0.24 + 0.56 * vf);
+          float bankTurbulence = ss(0.68, 0.94, abs(lat)) * (0.42 + 0.72 * nB.a) * ss(0.05, 0.18, vf);
+
+          float whitewater = clamp(
+            streamStreaks * 0.44 +
+            dropFoam * 0.62 +
+            brinkBoil * 0.88 +
+            boulderFoam * 1.12 +
+            wakeLines * 0.76 +
+            bankTurbulence * 0.56 +
+            vSurge * 0.95,
+            0.0,
+            1.0
+          );
+          float foamMask = ss(0.32, 0.86, whitewater);
+
+          // Perturbed rushing water normal for sparkling specular highlights
+          vec3 N = normalize(vNorm + vec3(
+            (nA.r - 0.5) * 0.55 + (nB.r - 0.5) * 0.42,
+            0.0,
+            (nA.g - 0.5) * 0.55 + (nB.g - 0.5) * 0.42
+          ));
+          vec3 V = normalize(uCamPos - vWPos);
+          vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
+          vec3 actSunDir = normalize(mix(CCD_SUN, fdSunDir, uForestDrive));
+          vec3 actSunCol = mix(CCD_SUNC, vec3(2.85, 1.48, 0.64), uForestDrive);
+          float ndl = max(dot(N, actSunDir) * 0.55 + 0.45, 0.0);
+          float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+
+          // Deep glacial emerald-teal rushing troughs -> aerated turquoise -> blinding sunlit whitewater crests!
+          vec3 rushEmerald = mix(vec3(0.025, 0.24, 0.30), vec3(0.05, 0.20, 0.25), uForestDrive) * (0.72 + 0.48 * ndl);
+          vec3 aeroAqua = vec3(0.24, 0.62, 0.68) * (0.76 + 0.42 * ndl);
+          vec3 crestWhite = vec3(0.94, 0.98, 1.0) * mix(CCD_SUNC, vec3(1.65, 1.18, 0.78), uForestDrive) * (0.66 + 0.38 * ndl);
+
+          vec3 col = mix(rushEmerald, aeroAqua, ss(0.14, 0.56, whitewater));
+          col = mix(col, crestWhite, foamMask);
+
+          vec3 H = normalize(V + actSunDir);
+          float spec = pow(max(dot(N, H), 0.0), 84.0) * (0.55 + 0.65 * (1.0 - foamMask));
+          float glint = pow(max(nC.a, 0.0), 4.0) * 0.45 * ndl;
+          col += actSunCol * (spec + glint + fres * 0.24);
+
+          // Seamless edge feathering: blends invisibly into Alpine Lake (vf 0..0.10), rocky banks (|lat| 0.84..1.0), and waterfall curtain (vf 0.94..1.0)!
+          float lakeJoin = ss(0.0, 0.11, vf);
+          float lipJoin = 1.0 - ss(0.94, 1.0, vf);
+          float sideEdge = 1.0 - ss(0.84, 1.0, abs(lat));
+          float alpha = clamp(mix(0.80, 0.97, foamMask) * lakeJoin * lipJoin * sideEdge, 0.0, 0.97);
+          if (alpha < 0.015) discard;
+
+          float dist = length(uCamPos - vWPos);
+          col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
+          vec3 skyH = mix(mix(vec3(0.42, 0.68, 0.84), vec3(0.72, 0.44, 0.22), uForestDrive), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+          float haze = 1.0 - exp(-dist * mix(0.0016, 0.0038, uStorm));
+          col = mix(col, skyH, haze * mix(0.45, 0.90, uStorm));
+
+          fragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    attachSharedUniforms(rapidsMat, sharedUniforms);
+    const rapidsMesh = new THREE.Mesh(rapidsGeo, rapidsMat);
+    rapidsMesh.frustumCulled = false;
+    rapidsMesh.renderOrder = 13;
+    group.add(rapidsMesh);
+    disposables.push(rapidsGeo, rapidsMat);
   }
 
   // 2. Boiling Plunge Foam Apron + Organic Surge Ripples + Endless Shoreline Surf Foam hugging the entire curved coast!
@@ -1855,9 +2487,9 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         vec2 p = vWPos.xz;
         float t = uTime;
 
-        // A. Dual Waterfall Plunge Boils (Estuary West-Wall Cascade + Grand Headwaters Cascade!)
+        // A. Dual Waterfall Plunge Boils (Estuary West-Wall Cascade + Grand Headwaters Cascade at z = -487.5!)
         vec2 dp1 = (p - vec2(-24.0, -144.2)) * vec2(0.14, 0.20);
-        vec2 dp2 = (p - vec2(0.0, -417.0)) * vec2(0.085, 0.12);
+        vec2 dp2 = (p - vec2(0.0, -487.5)) * vec2(0.072, 0.11);
         float er = min(length(dp1), length(dp2));
         float churn1 = texture(uCcdNoise, p * 0.14 + vec2(0.0, -t * 0.55)).b;
         float churn2 = texture(uCcdNoise, p * 0.34 + vec2(t * 0.22, -t * 0.85)).a;
@@ -1900,8 +2532,8 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
   group.add(foamMesh);
   disposables.push(foamGeo, foamMat);
 
-  // 3. 5,500 GPU-Animated Plunge Spray Mist Clouds & Sparkling Sunlit Droplets (CyberCreekDive e9 style!)
-  const MAX_PARTICLES = 5500;
+  // 3. 6,400 GPU-Animated Plunge Spray Mist Clouds, Rapids Whitewater Spray & Sparkling Sunlit Droplets!
+  const MAX_PARTICLES = 6400;
   const seeds = new Float32Array(MAX_PARTICLES * 4);
   const pPos = new Float32Array(MAX_PARTICLES * 3);
   const rng = createRng(991732);
@@ -1957,13 +2589,44 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         float sizeM;
         float al;
 
-        // Split particles cleanly between Estuary Tributary Cascade (45%) and Grand Headwaters Waterfall (55%)
-        float isHead = step(0.45, h1(s.w * 7.3 + s.x * 13.7));
+        // Split particles across Estuary Cascade (34%), Grand Headwaters Waterfall Plunge (44%), and 30m Whitewater Rapids Chute & Brink (22%)!
+        float zonePick = h1(s.w * 7.3 + s.x * 13.7);
+        float isRapids = step(0.78, zonePick);
+        float isHead = step(0.34, zonePick);
         float wfBaseX = mix(-24.0, 0.0, isHead);
-        float wfBaseZ = mix(-144.6, -488.5, isHead);
+        float wfBaseZ = mix(-144.6, -488.0, isHead);
         float wfSpread = mix(1.0, 1.65, isHead);
 
-        if (isMist > 0.5) {
+        if (isRapids > 0.5) {
+          // Sunlit whitewater mist & airborne cascade spray dancing directly above the 30m boulder rapids & waterfall lip!
+          float T = isMist > 0.5 ? (2.4 + 2.2 * v) : (0.75 + 0.70 * v);
+          float age = fract(t / T + s.x) * T;
+          float f = age / T;
+          float rz = mix(-524.0, -495.2, u);
+          float rt = clamp((-rz - 496.0) / 32.0, 0.0, 1.0);
+          float rCx = sin(rt * 3.5186) * 2.8 - sin(rt * 3.1416) * 0.85;
+          float rHw = 5.0 + rt * 2.1 + rt * rt * 5.2;
+          float rSurfY = mix(24.52, 25.44, rt);
+          float rx = rCx + (s.y - 0.5) * rHw * 1.65;
+          if (isMist > 0.5) {
+            p = vec3(
+              rx + sin(t * 1.1 + s.w * 18.0) * 0.65,
+              rSurfY + 0.15 + f * (2.6 + 2.4 * w),
+              rz + f * (4.2 + 3.2 * v)
+            );
+            sizeM = (1.1 + 1.8 * s.w) * (0.55 + 0.75 * f);
+            al = 0.095 * smoothstep(0.0, 0.18, f) * (1.0 - smoothstep(0.45, 1.0, f));
+          } else {
+            float vy0 = (2.1 + 2.6 * s.w);
+            p = vec3(
+              rx + (w - 0.5) * 1.4 * age,
+              max(rSurfY - 0.1, rSurfY + 0.1 + vy0 * age - 4.9 * age * age),
+              rz + (4.5 + 3.6 * v) * age
+            );
+            sizeM = 0.045 + 0.095 * s.w * s.w;
+            al = 0.72 * smoothstep(0.0, 0.12, f) * (1.0 - smoothstep(0.55, 1.0, f));
+          }
+        } else if (isMist > 0.5) {
           float onLedge = step(0.70, u);
           float T = 3.2 + 2.8 * v;
           float age = fract(t / T + s.x) * T;
@@ -2124,7 +2787,7 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     if (h < 3.6 || isInsidePiscineFootprint(x, z, 3.0, 3.0)) continue;
     // Keep the inland Forest River, Forest Drive Highway & West Coastal Trail clean for bespoke conifers,
     // while letting lush tropical emerald canopy blanket the ENTIRE filled olive-green coastal headland (z >= -205)!
-    if (z < -202.0 && z > -530.0 && x > -255.0 && x < forestRoadX(z) + 52.0) continue;
+    if (z < -202.0 && z > -690.0 && x > -255.0 && x < forestRoadX(z) + 52.0) continue;
     if (z < -108.0 && z >= -202.0 && Math.abs(x - creekCenterX(z)) < creekHalfWidth(z) + 2.6) continue;
     if (z < -152.0 && Math.abs(x - forestRoadX(z)) < 7.5) continue;
     if (isInsideCoastalTrailZone(x, z, 20.0)) continue;
@@ -2169,7 +2832,7 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     const z = cZ - 6.0 - Math.pow(rng(), 0.85) * (135.0 + t * 140.0);
     const h = okinawaHeight(x, z);
     if (h < 3.8 || isInsidePiscineFootprint(x, z, 3.0, 3.0) || isInsideCoastalTrailZone(x, z, 22.0)) continue;
-    if (z < -202.0 && z > -530.0 && x > -255.0 && x < forestRoadX(z) + 48.0) continue;
+    if (z < -202.0 && z > -690.0 && x > -255.0 && x < forestRoadX(z) + 48.0) continue;
     const wRd2 = distToWestPassRoad(x, z);
     if (wRd2 && wRd2.d < 6.8) continue;
     {
@@ -2372,7 +3035,7 @@ export function compileOkinawaCreek(sharedUniforms) {
         pos.y = h + floorCl;
       }
     }
-    if (pos.z < -484.0 && Math.abs(pos.x) < 32.0 && pos.y < 26.0) {
+    if (pos.z < -484.0 && pos.z > -497.5 && Math.abs(pos.x) < 28.0 && pos.y < 23.2) {
       pos.z = -484.0;
     }
   }
