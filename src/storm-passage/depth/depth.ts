@@ -1,4 +1,5 @@
 import {
+  Color,
   HalfFloatType,
   LinearMipmapLinearFilter,
   Mesh,
@@ -45,6 +46,8 @@ class Layer {
     const { x, y } = world.uSize.value
     target.setSize(Math.max(1, Math.round(x * scale)), Math.max(1, Math.round(y * scale)))
     renderer.setRenderTarget(target)
+    // Explicitly clear color+depth every frame (host renderer uses autoClear = false!)
+    renderer.clear(true, true, false)
     renderer.render(this.scene, camera)
   }
 }
@@ -72,6 +75,8 @@ export class Depth {
     world.uRuins.value = this.abyss.texture
   }
 
+  private readonly prevClearColor = new Color()
+
   render(renderer: WebGLRenderer, camera: PerspectiveCamera, events: Encounters, reveal: number) {
     const { world } = this
     const { whale, jellyfish, abyss } = events
@@ -79,11 +84,12 @@ export class Depth {
     amounts.set(whale.visibility, jellyfish.visibility, abyss.visibility * reveal, 0)
     if (!amounts.x && !amounts.y && !amounts.z) return
     amounts.w = Math.log2((world.uSize.value.y * this.scale) / 640)
+    renderer.getClearColor(this.prevClearColor)
     const alpha = renderer.getClearAlpha()
-    renderer.setClearAlpha(0)
+    renderer.setClearColor(0x000000, 0)
     if (amounts.x) this.whale.draw(renderer, camera, whale, world)
     if (amounts.y) this.jellyfish.draw(renderer, camera, jellyfish, world)
     if (amounts.z) this.abyss.draw(renderer, camera, abyss, world)
-    renderer.setClearAlpha(alpha)
+    renderer.setClearColor(this.prevClearColor, alpha)
   }
 }

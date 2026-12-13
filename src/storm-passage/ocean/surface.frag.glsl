@@ -167,6 +167,28 @@ void main() {
       vec3 water = mix(scatter,mirror,fresnel) + whiteFlash*(sun+strike)*(.09+fresnel);
       water *= (.49 + .58*shadow)*(.55+.45*vLight)*(1.-.78*shipShadow);
 
+      // Unified Reef-Bay Underwater Transmission during Storm Mode:
+      // Lets shallow coral reefs, whales, shark & shipwreck glow moodily beneath churning emerald storm swells
+      // while deep boundless open sea (>28m) remains 100% pure dark Storm Passage abyss!
+      float sRefrFade = smoothstep(48.0, 175.0, dist);
+      if (sRefrFade < 0.99) {
+        vec2 sRefrOff = normal.xz * (-0.036 / max(1.0 + dist * 0.035, 1.0)) * (1.0 - sRefrFade);
+        vec2 sRefrUv = clamp(screenUv + sRefrOff, vec2(0.002), vec2(0.998));
+        float sRefrDepth = texture2D(uRefractDepth, sRefrUv).r;
+        if (sRefrDepth < 0.9992) {
+          vec3 sRefrWorld = reconstructWorldPos(sRefrUv, sRefrDepth);
+          if (sRefrWorld.y < vWorld.y - 0.12) {
+            float sPath = clamp(length(sRefrWorld - vWorld), 0.3, 48.0);
+            vec3 sTv = exp(-vec3(0.28, 0.088, 0.072) * sPath) * (1.0 - sRefrFade);
+            float sTrans = (1.0 - 0.68 * fresnel) * smoothstep(0.04, 0.36, eye.y);
+            vec3 sUnder = texture2D(uRefractTex, sRefrUv).rgb;
+            sUnder *= vec3(0.34, 0.62, 0.68) * (0.50 + 0.40 * vLight + uFlash * 0.85);
+            float reefBlend = clamp(max(sTv.g, sTv.b) * sTrans * 0.84, 0.0, 0.78);
+            water = mix(water, sUnder + scatter * 0.35, reefBlend);
+          }
+        }
+      }
+
       float crowded = w0.b*.98+w1.b*.84+w2.b*.37+.077*detail;
       float cap = smoothstep(.914,1.12,crowded);
       float crest = smoothstep(.38,.74,w0.b) * smoothstep(.42,.86,top);

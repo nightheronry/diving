@@ -24,6 +24,8 @@ function shadowCamera(camera: Camera, size: number) {
     camera.updateMatrixWorld()
     transform.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     renderer.setRenderTarget(target)
+    // Explicitly clear depth buffer every frame (host renderer uses autoClear = false!)
+    renderer.clear(true, true, false)
     renderer.render(mesh, camera)
   }
   return { camera, transform, depth, render }

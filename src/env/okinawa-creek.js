@@ -658,7 +658,7 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
           vec3 viewDir = normalize(p - uCamPos);
           vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
           col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
-          float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0028 + 0.0014 * uStorm));
+          float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0046 + 0.0022 * uStorm));
           float calmHaze = clamp((1.0 - exp(-dist * 0.0014)) * 0.72 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
           col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
           if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
@@ -912,7 +912,7 @@ function createCcdRockMaterial(sharedUniforms, ccdNoiseTex) {
           vec3 viewDir = normalize(p - uCamPos);
           vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
           col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
-          float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0028 + 0.0014 * uStorm));
+          float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0046 + 0.0022 * uStorm));
           float calmHaze = clamp((1.0 - exp(-dist * 0.0014)) * 0.72 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
           col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
           if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
@@ -1737,7 +1737,7 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
         vec3 viewDir = normalize(vWPos - uCamPos);
         vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
         col *= mix(1.0, 0.22 + uLightning * 0.42, uStorm);
-        float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0028 + 0.0014 * uStorm));
+        float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0046 + 0.0022 * uStorm));
         float calmHaze = clamp((1.0 - exp(-dist * 0.0014)) * 0.72 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
         col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
         if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, vWPos);
