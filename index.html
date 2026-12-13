@@ -124,9 +124,9 @@
         </aside>
         <div class="instructions" id="hud-help">
           <h1>ABYSSAL REEF · WHALES & SHARK</h1>
-          <p class="kbd-hint">Click scene to lock pointer (or drag to look) · M Mute · F Dive Torch · C Cinema · P Quality · H Hide HUD</p>
-          <p class="kbd-hint">W A S D Swim · Space / E Ascend · Shift / Q Dive · 1–9 Vistas</p>
-          <p class="touch-hint">左下搖桿游動 · 滑動畫面轉視角（或按住畫面單指前進）</p>
+          <p class="kbd-hint">Click scene to lock · Click Boat / E Board · T Storm · F Dive Torch · C Cinema · P Quality · H Hide HUD</p>
+          <p class="kbd-hint">W A S D Swim / Sail · Space / E Ascend · Shift / Q Dive · V Boat Cam · 1–9 Vistas</p>
+          <p class="touch-hint">左下搖桿游動／駕駛 · 滑動畫面轉視角（輕點探險船即可登船）</p>
           <p class="touch-hint">右側 ▲上浮 / ▼下潛 / ⚡加速 · 輕點水面波紋 / 海床雕沙</p>
         </div>
         <div id="mobile-controls" class="mobile-controls" aria-label="Touch controls">
@@ -139,6 +139,15 @@
             <button id="btn-up" class="mobile-btn" type="button" aria-label="Ascend">▲<span>上浮</span></button>
             <button id="btn-down" class="mobile-btn" type="button" aria-label="Dive">▼<span>下潛</span></button>
           </div>
+        </div>
+        <div id="boat-prompt" class="boat-prompt" aria-hidden="true">🚢 點擊登船掌舵</div>
+        <div id="boat-bar" class="ccd-bar boat-bar" aria-hidden="true">
+          <span id="boat-telemetry" class="ccd-tag">🚢 0.0 kn · 021°</span>
+          <button id="boat-storm-btn" class="ccd-btn" type="button" title="切換晴空巡航 / Storm Passage 暴風雨模式 (Key T)">⛈️ 暴風雨 [T]</button>
+          <button id="boat-cam-btn" class="ccd-btn" type="button" title="切換船隻鏡頭：電影追尾 / 駕駛艙 / 遠景 (Key V)">🎥 電影追尾 [V]</button>
+          <button id="boat-lights-btn" class="ccd-btn" type="button" title="切換甲板泛光燈與探照燈 (Key L)">💡 船燈 [L]</button>
+          <button id="boat-rogue-btn" class="ccd-btn" type="button" title="召喚一道 7 公尺瘋狗浪迎面襲來">🌊 瘋狗浪</button>
+          <button id="boat-dive-btn" class="ccd-btn ccd-accent" type="button" title="下錨並從船尾躍入大海潛水 (Key E)">🤿 下錨跳海 [E]</button>
         </div>
         <div id="piscine-bar" class="ccd-bar piscine-bar" aria-hidden="true">
           <span class="ccd-tag">🏛️ Afterlight GI</span>
@@ -211,6 +220,7 @@
           <button class="vp-btn" data-vp="11">🌿 溪流中段</button>
           <button class="vp-btn" data-vp="12">🏝️ 海島瀑布</button>
           <button class="vp-btn" data-vp="13">🏛️ 海濱泳池</button>
+          <button class="vp-btn" data-vp="14">🚢 探險船</button>
         </div>
       </div>
     </div>

@@ -228,6 +228,39 @@ export class OceanAudioSystem {
     this.spoutFilter = BQ('bandpass', 420, 1.1, this.spoutEnv);
     makeNoiseLoop(1.05, this.spoutFilter);
 
+    // ========================================================================
+    // 5. STORM PASSAGE & EXPEDITION VESSEL BUS (Gale Wind, Rain, Thunder, Hull Slam, Diesel Thrum)
+    // ========================================================================
+    this.stormMasterFilter = BQ('lowpass', 5800, 0.65, this.masterGain);
+    this.stormBus = G(0.0, this.stormMasterFilter, G(0.65, wetReverb));
+    // Howling offshore gale wind (dual resonant bandpass sweeps)
+    const galeGain = G(0.42, this.stormBus);
+    const galeBP = BQ('bandpass', 390, 2.2, galeGain);
+    makeNoiseLoop(0.92, galeBP);
+    LFO(0.14, 160, galeBP.frequency);
+    LFO(0.085, 0.16, galeGain.gain);
+    // Driving rain hiss & sea spray roar
+    const rainGain = G(0.32, this.stormBus);
+    makeNoiseLoop(1.62, BQ('bandpass', 2400, 0.55, rainGain));
+    makeNoiseLoop(0.62, BQ('lowpass', 260, 0.75, G(0.48, this.stormBus)));
+
+    // Rolling Thunderclap & Bow Wave-Slam Splash Burst Channels
+    this.thunderEnv = G(0.0, this.stormMasterFilter, G(1.4, wetReverb));
+    this.thunderFilter = BQ('lowpass', 145, 0.8, this.thunderEnv);
+    makeNoiseLoop(0.42, this.thunderFilter);
+
+    this.slamEnv = G(0.0, this.stormMasterFilter, G(0.5, wetReverb));
+    this.slamFilter = BQ('bandpass', 460, 0.65, this.slamEnv);
+    makeNoiseLoop(1.18, this.slamFilter);
+
+    // Warm marine diesel engine thrum (active when piloting vessel)
+    this.engineGain = G(0.0, this.stormMasterFilter);
+    this.engineFilter = BQ('lowpass', 180, 1.1, this.engineGain);
+    this.engineOsc1 = N(OscillatorNode, { type: 'sawtooth', frequency: 42 }, G(0.18, this.engineFilter));
+    this.engineOsc2 = N(OscillatorNode, { type: 'triangle', frequency: 84 }, G(0.14, this.engineFilter));
+    this._lastSlamSound = 0;
+    this._stormLevel = 0;
+
     const now = ac.currentTime;
     this._lastStepTime = now;
     this._nextSurfPluck = now + 0.8;
@@ -304,8 +337,10 @@ export class OceanAudioSystem {
     v.env.gain.setTargetAtTime(0.0001, t + riseDur, Math.max(0.025, fallDur * 0.28));
   }
 
-  update(cameraPos, camRight, waveHeight, whalePod) {
+  update(cameraPos, camRight, waveHeight, whalePod, vessel = null) {
     // 1. Compute Smooth 3-Zone Depth Weights (水面 / 水下 / 深處) & Whale Proximity for HUD + Audio
+    const storm = vessel ? vessel.state.stormLevel : 0.0;
+    this._stormLevel = storm;
     const depth = waveHeight - cameraPos.y; // <= 0 in air, > 0 underwater
     const wSurface = 1.0 - smoothstep(-0.2, 5.5, depth);
     const wDeep = smoothstep(17.5, 25.0, depth);
@@ -315,7 +350,9 @@ export class OceanAudioSystem {
     this.zoneWeights.underwater = wUnderwater;
     this.zoneWeights.deep = wDeep;
 
-    if (wSurface >= wUnderwater && wSurface >= wDeep) {
+    if (storm > 0.45 && wSurface >= 0.4) {
+      this.currentZoneLabel = '⛈️ 暴風海面';
+    } else if (wSurface >= wUnderwater && wSurface >= wDeep) {
       this.currentZoneLabel = '水面';
     } else if (wDeep >= wUnderwater) {
       this.currentZoneLabel = '深處';
@@ -352,10 +389,58 @@ export class OceanAudioSystem {
     this._lastStepTime = now;
     const t = now + 0.04;
 
-    // Smoothly crossfade the 3 musical & ambient buses
-    this.surfaceBus.gain.setTargetAtTime(wSurface * 0.95, t, 0.35);
+    // Smoothly crossfade the 3 musical & ambient buses (duck sunny harp/surf during full Storm Passage)
+    const calmSurfWeight = wSurface * (1.0 - storm * 0.72);
+    this.surfaceBus.gain.setTargetAtTime(calmSurfWeight * 0.95, t, 0.35);
     this.underwaterBus.gain.setTargetAtTime(wUnderwater * 0.95, t, 0.35);
     this.deepBus.gain.setTargetAtTime(wDeep * 1.05, t, 0.40);
+
+    // Storm Passage & Expedition Vessel Acoustics (automatically low-passed deep underwater!)
+    if (this.stormBus && this.stormMasterFilter) {
+      const stormAir = 0.25 + 0.75 * wSurface;
+      this.stormBus.gain.setTargetAtTime(storm * stormAir * 0.92, t, 0.32);
+      const cutHz = wSurface > 0.45 ? 5800 : 185 + wSurface * 1200;
+      this.stormMasterFilter.frequency.setTargetAtTime(cutHz, t, 0.22);
+
+      if (vessel) {
+        const st = vessel.state;
+        // Warm marine diesel thrum while aboard or close to running vessel
+        const boatDist = Math.hypot(cameraPos.x - st.x, cameraPos.y - st.y, cameraPos.z - st.z);
+        const engProx = st.piloting ? 1.0 : clamp(1.0 - boatDist / 32.0, 0.0, 1.0);
+        const engPower = (st.piloting ? 0.32 : 0.0) + Math.abs(st.throttle) * 0.68;
+        const rpmFreq = 36 + Math.abs(st.speed) * 4.4 + Math.abs(st.throttle) * 18;
+        this.engineOsc1.frequency.setTargetAtTime(rpmFreq, t, 0.18);
+        this.engineOsc2.frequency.setTargetAtTime(rpmFreq * 2.0, t, 0.18);
+        this.engineGain.gain.setTargetAtTime(engProx * engPower * 0.18, t, 0.22);
+
+        // Delayed rolling thunderclap right after lightning flash!
+        if (st.thunderPending) {
+          st.thunderPending = false;
+          const delay = 0.35 + this._rand() * 0.85;
+          const tv = t + delay;
+          const pk = (0.38 + 0.42 * st.thunderStrength) * storm;
+          this.thunderEnv.gain.cancelScheduledValues(tv);
+          this.thunderEnv.gain.setValueAtTime(0.001, tv);
+          this.thunderEnv.gain.linearRampToValueAtTime(pk, tv + 0.14);
+          this.thunderEnv.gain.exponentialRampToValueAtTime(pk * 0.48, tv + 0.85);
+          this.thunderEnv.gain.setTargetAtTime(0.0001, tv + 0.9, 1.35);
+          this.thunderFilter.frequency.setValueAtTime(240, tv);
+          this.thunderFilter.frequency.exponentialRampToValueAtTime(68, tv + 2.8);
+        }
+
+        // Heavy bow wave-slam hull splash boom!
+        if (st.lastBowSlam > 0.65 && t - this._lastSlamSound > 1.25 && boatDist < 42.0) {
+          this._lastSlamSound = t;
+          const sv = Math.min(0.45, st.lastBowSlam * 0.18) * clamp(1.0 - boatDist / 42.0, 0.0, 1.0);
+          this.slamEnv.gain.cancelScheduledValues(t);
+          this.slamEnv.gain.setValueAtTime(0.001, t);
+          this.slamEnv.gain.linearRampToValueAtTime(sv, t + 0.05);
+          this.slamEnv.gain.setTargetAtTime(0.0001, t + 0.08, 0.38);
+          this.slamFilter.frequency.setValueAtTime(680, t);
+          this.slamFilter.frequency.exponentialRampToValueAtTime(210, t + 0.85);
+        }
+      }
+    }
 
     // 2. Camera Swim Velocity Water Rush
     if (!this._prevPosInit) {
@@ -401,7 +486,7 @@ export class OceanAudioSystem {
     }
     this._prevWSurface = wSurface;
 
-    if (wSurface > 0.15) {
+    if (wSurface > 0.15 && storm < 0.38) {
       if (t > this._nextSurfPluck) {
         const SURF_NOTES = [0, 4, 7, 11, 14, 16, 19, 23]; // A Major-9 / Lydian intervals
         const semi = SURF_NOTES[(this._rand() * SURF_NOTES.length) | 0];

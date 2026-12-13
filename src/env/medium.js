@@ -56,6 +56,17 @@ export function createSharedUniforms() {
     uCameraWorldMatrix: { value: new THREE.Matrix4() },
     uDiveTorchOn: { value: 0.0 },
     uOceanGI: { value: 1.0 },
+    // Expedition Vessel & Storm Passage Weather Uniforms (0 = Calm Sunny Tropics, 1 = Full Storm Passage)
+    uStorm: { value: 0.0 },
+    uLightning: { value: 0.0 },
+    uCamWaveY: { value: 0.0 },
+    uRogueWave: { value: new THREE.Vector4(0, 0, -0.78, -0.62) },
+    uRogueParam: { value: new THREE.Vector4(0, 7.2, 16.0, 0.0) },
+    uBoatPos: { value: new THREE.Vector3(16.0, 0.0, 22.0) },
+    uBoatFwd: { value: new THREE.Vector3(-0.35, 0.0, -0.937) },
+    uBoatRight: { value: new THREE.Vector3(0.937, 0.0, -0.35) },
+    uBoatUp: { value: new THREE.Vector3(0.0, 1.0, 0.0) },
+    uBoatLight: { value: new THREE.Vector4(0.18, 0.0, 0.0, 0.0) }, // x=deck/cabin glow, y=searchlight, z=throttle, w=speed(m/s)
   };
 }
 
@@ -184,6 +195,16 @@ uniform vec4 uWhaleWake0;
 uniform vec4 uWhaleWake1;
 uniform float uDiveTorchOn;
 uniform float uOceanGI;
+uniform float uStorm;
+uniform float uLightning;
+uniform float uCamWaveY;
+uniform vec4 uRogueWave;
+uniform vec4 uRogueParam;
+uniform vec3 uBoatPos;
+uniform vec3 uBoatFwd;
+uniform vec3 uBoatRight;
+uniform vec3 uBoatUp;
+uniform vec4 uBoatLight;
 ${FLORA_PHYSICS_GLSL}
 
 const vec3 SIG  = vec3(0.030, 0.0120, 0.0092);
@@ -258,13 +279,17 @@ vec3 fogIn(vec3 ro, vec3 rd, float d, float z, vec3 sun) {
 }
 
 vec3 sunE(float y, float z) {
-  return SUNC * exp(kd(z) * (min(y, 0.0) / max(uSunDir.y, 0.2))) * (0.50 + 0.50 * sat(-y / 30.0));
+  float stormDim = mix(1.0, 0.34, uStorm) + uLightning * 0.65 * exp(min(y, 0.0) * 0.05);
+  vec3 stormTint = mix(vec3(1.0), vec3(0.66, 0.84, 1.06), uStorm);
+  return SUNC * stormTint * stormDim * exp(kd(z) * (min(y, 0.0) / max(uSunDir.y, 0.2))) * (0.50 + 0.50 * sat(-y / 30.0));
 }
 
 vec3 sunE(vec3 p) {
   float crk = creekFactor(p);
   vec3 kVal = mix(kd(zone(p)), KD_CRK, crk);
-  return SUNC * exp(kVal * (min(p.y, 0.0) / max(uSunDir.y, 0.2))) * mix(0.50 + 0.50 * sat(-p.y / 30.0), 0.56, crk);
+  float stormDim = mix(1.0, 0.36, uStorm * (1.0 - crk * 0.65)) + uLightning * 0.65 * exp(min(p.y, 0.0) * 0.05);
+  vec3 stormTint = mix(vec3(1.0), vec3(0.66, 0.84, 1.06), uStorm * (1.0 - crk * 0.65));
+  return SUNC * stormTint * stormDim * exp(kVal * (min(p.y, 0.0) / max(uSunDir.y, 0.2))) * mix(0.50 + 0.50 * sat(-p.y / 30.0), 0.56, crk);
 }
 
 // Blue Hole cavern spatial factor centered around Southeast Dome (61.5, y, 64.5)
@@ -320,9 +345,10 @@ vec3 amb(vec3 p, vec3 n, float sky, float z) {
     * skyWeight
     * (0.20 + 0.80 * up * up)
     * 1.24
+    * mix(1.0, 0.52, uStorm * (1.0 - crk * 0.6))
     * mix(0.55 + 0.45 * sat(-p.y / 30.0), 1.05, crk)
     + vec3(0.003, 0.010, 0.016) * (1.0 - 0.92 * bh);
-  return skyFill + seafloorBounceGI(p, n, sky, z);
+  return skyFill + seafloorBounceGI(p, n, sky, z) * mix(1.0, 0.35, uStorm);
 }
 
 vec3 amb(vec3 p, vec3 n) {

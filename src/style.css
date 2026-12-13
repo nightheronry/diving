@@ -68,10 +68,10 @@ body {
 /* ---- Abyssal Telemetry & Vista Bar ---- */
 .hud-telemetry {
   position: fixed;
-  top: 18px;
-  right: 20px;
+  top: 16px;
+  right: 16px;
   display: flex;
-  gap: 10px;
+  gap: 7px;
   pointer-events: none;
   z-index: 20;
 }
@@ -82,10 +82,10 @@ body {
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(118, 210, 224, 0.22);
   border-radius: 8px;
-  padding: 6px 12px;
+  padding: 5px 10px;
   color: rgba(226, 245, 248, 0.92);
-  font-size: 12px;
-  letter-spacing: 0.06em;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -156,13 +156,13 @@ body {
 
 /* ---- Fix HUD Card Position & Single-Row Vista Bar ---- */
 #hud-help.instructions {
-  top: 18px;
-  left: 20px;
+  top: 16px;
+  left: 16px;
   right: auto;
   bottom: auto;
   transform: none;
-  max-width: 360px;
-  padding: 10px 14px;
+  max-width: 248px;
+  padding: 7px 11px;
   text-align: left;
   background: rgba(6, 19, 28, 0.56);
   backdrop-filter: blur(10px);
@@ -1295,4 +1295,58 @@ body.afterlight-open .afterlight-exit-btn:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---- Expedition Vessel Helm HUD & Storm Passage Prompt ---- */
+.boat-prompt {
+  position: fixed;
+  top: 56%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(6, 18, 28, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 186, 92, 0.45);
+  color: rgba(255, 236, 206, 0.96);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 24;
+  white-space: nowrap;
+}
+
+.boat-prompt.visible {
+  opacity: 1;
+}
+
+.boat-prompt.rogue-alert {
+  top: 16%;
+  border-color: rgba(255, 108, 72, 0.85);
+  background: rgba(38, 12, 10, 0.82);
+  color: #ffd8c4;
+  box-shadow: 0 0 24px rgba(255, 92, 46, 0.35);
+}
+
+.boat-bar .ccd-btn.storm-on {
+  background: linear-gradient(135deg, rgba(168, 48, 24, 0.92), rgba(214, 110, 32, 0.90));
+  border-color: rgba(255, 186, 104, 0.9);
+  color: #fff6e8;
+  box-shadow: 0 0 16px rgba(255, 134, 48, 0.38);
+}
+
+.boat-bar .ccd-btn.light-on {
+  background: rgba(154, 106, 26, 0.85);
+  border-color: rgba(255, 212, 118, 0.85);
+  color: #fff8e2;
+}
+
+.hud-hidden .boat-bar,
+.hud-hidden .boat-prompt {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }

@@ -15,6 +15,8 @@ import {
 import { OceanCinemaPipeline } from './env/ocean-cinema.js';
 import { createMarineSnowSystem } from './env/marine-snow.js';
 import { spawnSeabedDetritusAsync } from './env/seabed-detritus.js';
+import { createExpeditionVessel } from './env/expedition-vessel.js';
+import { sampleStormWave } from './ocean/storm-waves.js';
 
 // ============================================================================
 // Boot Loader UI Helpers (Non-Blocking Web Worker + Chunked Startup)
@@ -111,6 +113,10 @@ let okinawaCreek = null;
 let piscineDesOrmes = null;
 let seabedDetritus = null;
 let marineSnow = null;
+let vessel = null;
+let hoveringBoat = false;
+const _camWaveOut = { y: 0, dx: 0, dz: 0, nx: 0, ny: 1, nz: 0, foam: 0 };
+const _helmControls = { fwd: false, back: false, left: false, right: false };
 const oceanCinema = new OceanCinemaPipeline(sharedUniforms, isMobileDevice);
 let cinemaEnabled = true;
 let diveTorchOn = false;
@@ -720,18 +726,57 @@ const postMat = new THREE.ShaderMaterial({
       return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     }
 
+    // Photoreal Storm Passage Camera Lens Water Droplets (delicate sparse edge beads, never distracting!)
+    vec3 evalLensRaindrops(vec2 uv, float aspect, float storm) {
+      vec2 refractOff = vec2(0.0);
+      float specRim = 0.0;
+      if (storm < 0.08) return vec3(0.0);
+
+      // Keep center 55% of frame crystal clear; only 2-4 delicate organic water beads near outer corners!
+      float edgeMask = smoothstep(0.46, 0.88, length((uv - 0.5) * vec2(aspect, 1.0)));
+      if (edgeMask < 0.02) return vec3(0.0);
+
+      vec2 p1 = vec2(uv.x * aspect, uv.y) * vec2(3.6, 2.8);
+      p1.y += uTime * 0.065;
+      vec2 id1 = floor(p1);
+      vec2 f1 = fract(p1) - 0.5;
+      float h1 = fract(sin(dot(id1, vec2(127.1, 311.7))) * 43758.5453);
+      if (h1 > 0.84) {
+        vec2 cOff = vec2(fract(h1 * 17.3) - 0.5, fract(h1 * 31.7) - 0.5) * 0.44;
+        vec2 q = f1 - cOff;
+        float rad = mix(0.072, 0.135, fract(h1 * 11.9));
+        float d = length(q * vec2(1.0, 0.84));
+        if (d < rad) {
+          float n = d / rad;
+          float dome = sqrt(max(0.0, 1.0 - n * n));
+          refractOff += q * (dome * 0.042) * storm * edgeMask;
+          float rim = smoothstep(0.76, 0.96, n) * (1.0 - smoothstep(0.95, 1.0, n));
+          float glint = exp(-dot(q / rad - vec2(-0.34, 0.36), q / rad - vec2(-0.34, 0.36)) * 22.0);
+          specRim += (rim * 0.32 + glint * 0.55) * storm * edgeMask;
+        }
+      }
+      return vec3(refractOff, specRim);
+    }
+
     void main() {
-      float uwCam = 1.0 - smoothstep(uWaveHeight - 0.12, uWaveHeight + 0.12, uCamPos.y);
+      float uwCam = 1.0 - smoothstep(uCamWaveY - 0.12, uCamWaveY + 0.12, uCamPos.y);
       vec2 vc = vUv * 2.0 - 1.0;
       float r2 = dot(vc, vc);
 
+      // Storm Passage lens water-droplet refraction (above water only; 0 cost when calm!)
+      vec3 lensDrop = (uStorm > 0.04 && uwCam < 0.5) ? evalLensRaindrops(vUv, uPiscineAspect, uStorm * (1.0 - uwCam)) : vec3(0.0);
+      vec2 sampleUv = clamp(vUv + lensDrop.xy, 0.002, 0.998);
+
       // Direct un-blurred center sampling (keeps 1.4-pixel sand grains razor-sharp!),
       // with subtle waterproof wide-angle housing edge-only chromatic dispersion near outer corners!
-      vec3 hdr = texture(uSceneTex, vUv).rgb;
+      vec3 hdr = texture(uSceneTex, sampleUv).rgb;
       if (uOceanCinemaActive > 0.5 && r2 > 0.12) {
         vec2 fringe = vc * (r2 * r2) * uSceneTexel.x * (1.35 + 0.55 * uwCam);
-        hdr.r = mix(hdr.r, texture(uSceneTex, clamp(vUv + fringe, 0.002, 0.998)).r, 0.62);
-        hdr.b = mix(hdr.b, texture(uSceneTex, clamp(vUv - fringe, 0.002, 0.998)).b, 0.66);
+        hdr.r = mix(hdr.r, texture(uSceneTex, clamp(sampleUv + fringe, 0.002, 0.998)).r, 0.62);
+        hdr.b = mix(hdr.b, texture(uSceneTex, clamp(sampleUv - fringe, 0.002, 0.998)).b, 0.66);
+      }
+      if (lensDrop.z > 0.005) {
+        hdr += vec3(0.42, 0.56, 0.72) * (0.75 + uLightning * 1.4) * lensDrop.z * 0.35;
       }
 
       float sceneDepth = texture(uSceneDepth, vUv).r;
@@ -769,7 +814,8 @@ const postMat = new THREE.ShaderMaterial({
       float rayRangeWeight = smoothstep(2.5, 13.0, linZ);
       float bhCamPost = blueHoleFactor(uCamPos);
       float rayVis = mix(0.14 + 0.86 * farWeight, rayRangeWeight * 0.85, sat(bhCamPost * 0.95 + smoothstep(10.0, 28.0, linZ) * 0.45));
-      float bloomGain = mix(0.055 + 0.085 * farWeight, 0.145 + 0.085 * farWeight, uPiscineInside);
+      float stormAir = uStorm * (1.0 - uwCam) * (1.0 - uPiscineInside);
+      float bloomGain = mix(mix(0.055 + 0.085 * farWeight, 0.145 + 0.085 * farWeight, uPiscineInside), 0.115, stormAir);
       // Underwater Dive-Torch volumetric cone stays visible at all ranges when Key F is active!
       float rayApply = uDiveTorchOn > 0.5 ? max(rayVis, 0.65) : rayVis;
       hdr += rays * uwCam * rayApply + bloom * bloomGain;
@@ -779,8 +825,8 @@ const postMat = new THREE.ShaderMaterial({
       if (uOceanCinemaActive > 0.5 && uPiscineInside < 0.3) {
         vec3 meter = texture(uOceanMeterTex, vec2(0.5)).rgb;
         float overshoot = clamp((meter.r - meter.b) / max(0.25, meter.r), -0.25, 0.32);
-        autoExpMult = mix(1.0, clamp(meter.r * (1.0 + 0.18 * overshoot), 0.84, 1.32), 0.72);
-        hdr += evalOceanSunStarburst(vUv, meter.g, uwCam) * (1.0 - uPiscineInside);
+        autoExpMult = mix(1.0, clamp(meter.r * (1.0 + 0.18 * overshoot), 0.84, 1.32), 0.72 * (1.0 - stormAir * 0.75));
+        hdr += evalOceanSunStarburst(vUv, meter.g, uwCam) * (1.0 - uPiscineInside) * (1.0 - stormAir);
       }
 
       // Cleanroom Afterlight Piscine des Ormes exterior-threshold atmosphere
@@ -810,22 +856,25 @@ const postMat = new THREE.ShaderMaterial({
         hdr += evalPiscineSunStarburst(vUv) * uPiscineInside;
       }
 
-      // Soft waterproof housing optical vignette
-      float vigStrength = mix(mix(0.12, 0.17, uOceanCinemaActive), 0.26, uPiscineInside);
+      // Soft waterproof housing optical vignette (deepens cinematically in Storm Passage!)
+      float vigStrength = mix(mix(0.12, 0.17, uOceanCinemaActive), 0.26, uPiscineInside) + stormAir * 0.14;
       hdr *= 1.0 - vigStrength * r2;
 
       // Depth-adaptive + iris-adapted exposure + documentary filmic color balance
       float ek = smoothstep(1.5, 26.0, max(0.0, uWaveHeight - uCamPos.y));
       float baseExpo = mix(mix(1.04, 1.12, uPiscineInside), 1.10 * (0.88 + 0.12 * ek), uwCam);
+      baseExpo *= 1.0 + stormAir * (0.04 + uLightning * 0.20);
       vec3 expHdr = hdr * baseExpo * autoExpMult;
 
       if (uOceanCinemaActive > 0.5 && uPiscineInside < 0.5) {
-        // Documentary underwater filmic curve: crisp chiaroscuro toe + vibrant clean coral/aqua highlights
+        // Documentary underwater / Storm Passage filmic curve: crisp chiaroscuro toe + vibrant warm/aqua highlights
         float lum = dot(max(expHdr, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
         float shadowToe = 1.0 - smoothstep(0.02, 0.34, lum);
         vec3 uwBalance = mix(vec3(1.03, 1.01, 0.98), vec3(0.82, 1.00, 1.12), shadowToe * uwCam);
-        vec3 contrasted = max(vec3(0.0), expHdr - vec3(0.008 * uwCam * shadowToe));
-        expHdr = max(vec3(0.0), mix(vec3(lum), contrasted, 1.08) * uwBalance);
+        vec3 stormBalance = mix(vec3(1.04, 1.01, 0.96), vec3(0.84, 0.96, 1.10), shadowToe);
+        vec3 gradeBal = mix(uwBalance, stormBalance, stormAir);
+        vec3 contrasted = max(vec3(0.0), expHdr - vec3((0.008 * uwCam + 0.006 * stormAir) * shadowToe));
+        expHdr = max(vec3(0.0), mix(vec3(lum), contrasted, mix(1.08, 1.14, stormAir)) * gradeBal);
       }
 
       vec3 mapped = acesFilmic(expHdr);
@@ -1453,8 +1502,180 @@ window.__afterlight = {
   isReady: () => afterlightReady,
 };
 
+const boatBarEl = document.getElementById('boat-bar');
+const boatTelemetryEl = document.getElementById('boat-telemetry');
+const boatStormBtn = document.getElementById('boat-storm-btn');
+const boatCamBtn = document.getElementById('boat-cam-btn');
+const boatLightsBtn = document.getElementById('boat-lights-btn');
+const boatRogueBtn = document.getElementById('boat-rogue-btn');
+const boatDiveBtn = document.getElementById('boat-dive-btn');
+const boatPromptEl = document.getElementById('boat-prompt');
+const BOAT_CAM_LABELS = ['🎥 電影追尾 [V]', '🧭 駕駛艙 [V]', '🦅 遠景巡航 [V]'];
+
+function syncBoatBarUI() {
+  if (!vessel) return;
+  const st = vessel.state;
+  const active = st.piloting && !afterlightOpen && ccdBlend < 0.35;
+  if (boatBarEl) {
+    boatBarEl.classList.toggle('visible', active);
+    boatBarEl.setAttribute('aria-hidden', active ? 'false' : 'true');
+  }
+  if (boatTelemetryEl && active) {
+    const knots = Math.abs(st.speed * 1.94384).toFixed(1);
+    const hdgDeg = (((Math.round((st.heading * 180) / Math.PI) % 360) + 360) % 360).toString().padStart(3, '0');
+    const wx = st.stormTarget > 0.5 ? '⛈️ 暴風' : '☀️ 平靜';
+    boatTelemetryEl.textContent = `🚢 ${knots} kn · ${hdgDeg}° · ${wx}`;
+  }
+  if (boatStormBtn) {
+    const isStorm = st.stormTarget > 0.5;
+    boatStormBtn.classList.toggle('storm-on', isStorm);
+    boatStormBtn.textContent = isStorm ? '⛵ 切回晴空 [T]' : '⛈️ 暴風雨 [T]';
+  }
+  if (boatCamBtn) {
+    boatCamBtn.textContent = BOAT_CAM_LABELS[st.camMode] || BOAT_CAM_LABELS[0];
+  }
+  if (boatLightsBtn) {
+    const lOn = st.lightsOn || st.stormTarget > 0.5;
+    boatLightsBtn.classList.toggle('light-on', lOn);
+    boatLightsBtn.textContent = lOn ? '💡 船燈開 [L]' : '💡 船燈 [L]';
+  }
+  if (boatPromptEl) {
+    if (active && st.rogueAlert) {
+      boatPromptEl.textContent = '⚠️ 瘋狗浪逼近 · 船頭迎浪！';
+      boatPromptEl.classList.add('visible', 'rogue-alert');
+      boatPromptEl.setAttribute('aria-hidden', 'false');
+    } else if (!active && !afterlightOpen && ccdBlend < 0.35 && hoveringBoat) {
+      boatPromptEl.textContent = '🚢 點擊登船掌舵';
+      boatPromptEl.classList.remove('rogue-alert');
+      boatPromptEl.classList.add('visible');
+      boatPromptEl.setAttribute('aria-hidden', 'false');
+    } else if (!active && !afterlightOpen && ccdBlend < 0.35 && vessel.getLadderDistance(camera.position) < 9.5) {
+      boatPromptEl.textContent = '🪜 按 E 或點擊船身登船掌舵';
+      boatPromptEl.classList.remove('rogue-alert');
+      boatPromptEl.classList.add('visible');
+      boatPromptEl.setAttribute('aria-hidden', 'false');
+    } else {
+      boatPromptEl.classList.remove('visible', 'rogue-alert');
+      boatPromptEl.setAttribute('aria-hidden', 'true');
+    }
+  }
+}
+
+function boardVessel() {
+  if (!vessel) return;
+  if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (cyberCreek) cyberCreek.stopFollow();
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  flyBlend = null;
+  _velocity.set(0, 0, 0);
+  vessel.setPiloting(true);
+  activeVp = 14;
+  vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 14));
+  if (oceanCinema) oceanCinema.resetHistory();
+  syncBoatBarUI();
+}
+
+function disembarkVessel({ moveCamera = true } = {}) {
+  if (!vessel || !vessel.state.piloting) return;
+  vessel.setPiloting(false);
+  if (moveCamera) {
+    const pose = vessel.getSternDivePose();
+    camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    yaw = pose.yaw;
+    pitch = pose.pitch;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    _velocity.set(0, -1.8, 0);
+    flyBlend = null;
+    if (waterHeightfield) {
+      waterHeightfield.addWorldDrop(pose.pos[0], pose.pos[2], 0.055, -0.35);
+    }
+    if (oceanCinema) oceanCinema.resetHistory();
+  }
+  syncBoatBarUI();
+}
+
+boatStormBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  unlockAudio();
+  if (!vessel) return;
+  vessel.setStormMode(vessel.state.stormTarget > 0.5 ? 0 : 1);
+  if (vessel.state.stormTarget > 0.5 && vessel.state.throttle < 0.45) {
+    vessel.state.throttle = 0.58;
+  }
+  syncBoatBarUI();
+});
+boatCamBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!vessel) return;
+  vessel.setCameraMode(vessel.state.camMode + 1);
+  syncBoatBarUI();
+});
+boatLightsBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!vessel) return;
+  vessel.toggleLights();
+  syncBoatBarUI();
+});
+boatRogueBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  unlockAudio();
+  if (!vessel) return;
+  if (vessel.state.stormTarget < 0.5) vessel.setStormMode(1);
+  vessel.triggerRogueWave();
+  syncBoatBarUI();
+});
+boatDiveBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  unlockAudio();
+  disembarkVessel({ moveCamera: true });
+});
+
+window.__vessel = {
+  board: () => boardVessel(),
+  disembark: (moveCamera = true) => disembarkVessel({ moveCamera }),
+  setStorm: (on, instant = false) => {
+    if (!vessel) return;
+    vessel.setStormMode(on);
+    if (instant) {
+      vessel.state.stormLevel = vessel.state.stormTarget;
+      sharedUniforms.uStorm.value = vessel.state.stormLevel;
+    }
+    syncBoatBarUI();
+  },
+  setCameraMode: (m) => {
+    if (!vessel) return;
+    vessel.setCameraMode(m);
+    syncBoatBarUI();
+  },
+  setThrottle: (t) => { if (vessel) vessel.state.throttle = t; },
+  triggerRogueWave: () => { if (vessel) { vessel.triggerRogueWave(); syncBoatBarUI(); } },
+  triggerLightning: (s = 1.0) => { if (vessel) vessel.triggerLightning(s); },
+  getState: () => vessel ? ({
+    piloting: vessel.state.piloting,
+    stormLevel: vessel.state.stormLevel,
+    stormTarget: vessel.state.stormTarget,
+    camMode: vessel.state.camMode,
+    speed: vessel.state.speed,
+    heading: vessel.state.heading,
+    x: vessel.state.x,
+    y: vessel.state.y,
+    z: vessel.state.z,
+    pitch: vessel.state.pitch,
+    roll: vessel.state.roll,
+    rogueAlert: vessel.state.rogueAlert,
+    lightsOn: vessel.state.lightsOn,
+  }) : null,
+};
+
 function setViewpoint(index, instant = false) {
   if (!VIEWPOINTS.length || !terrain) return;
+  if (index === 14) {
+    boardVessel();
+    return;
+  }
+  if (vessel && vessel.state.piloting) {
+    disembarkVessel({ moveCamera: false });
+  }
   if (index === 13) {
     openAfterlight();
     return;
@@ -1512,6 +1733,19 @@ vpButtons.forEach((btn, idx) => {
 
 const _pointerRaycaster = new THREE.Raycaster();
 const _pointerNdc = new THREE.Vector2();
+
+function pickVesselAtEvent(e) {
+  if (!bootReady || !vessel || afterlightOpen || ccdBlend > 0.45) return false;
+  const rect = renderer.domElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  _pointerNdc.set(
+    ((e.clientX - rect.left) / rect.width) * 2.0 - 1.0,
+    -((e.clientY - rect.top) / rect.height) * 2.0 + 1.0
+  );
+  _pointerRaycaster.setFromCamera(_pointerNdc, camera);
+  const hits = _pointerRaycaster.intersectObjects(vessel.getPickTargets(), false);
+  return hits.length > 0 && hits[0].distance < 135.0;
+}
 
 function triggerWaterDropAtEvent(e, strength = 0.095) {
   if (!bootReady || !terrain || !waterHeightfield || !deformableSand) return false;
@@ -1583,7 +1817,17 @@ container.addEventListener('mousedown', (e) => {
   ccdMouseDownX = e.clientX;
   ccdMouseDownY = e.clientY;
   ccdMouseDownT = performance.now();
+  const pilotingBoat = !!(vessel && vessel.state.piloting);
   const inCreekView = ccdBlend > 0.5 && cyberCreek;
+  if (pilotingBoat) {
+    isSculptingSand = false;
+    return;
+  }
+  // Clicking directly on the Expedition Vessel boards smoothly without forcing pointer lock!
+  if (!inCreekView && document.pointerLockElement !== renderer.domElement && pickVesselAtEvent(e)) {
+    isSculptingSand = false;
+    return;
+  }
   isSculptingSand = inCreekView ? false : triggerWaterDropAtEvent(e, 0.11);
   // Outside the creek, request pointer lock when dragging on open water/cliffs; inside CyberCreekDive keep cursor visible to click any fish/crab/shrimp!
   if (
@@ -1601,10 +1845,15 @@ container.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mouseup', (e) => {
-  if (isDragging && ccdBlend > 0.5 && cyberCreek && document.pointerLockElement !== renderer.domElement) {
+  if (isDragging && document.pointerLockElement !== renderer.domElement) {
     const travel = Math.hypot(e.clientX - ccdMouseDownX, e.clientY - ccdMouseDownY);
     if (travel < 7 && performance.now() - ccdMouseDownT < 380) {
-      cyberCreek.pickAt(e.clientX, e.clientY);
+      if (ccdBlend > 0.5 && cyberCreek) {
+        cyberCreek.pickAt(e.clientX, e.clientY);
+      } else if (vessel && !vessel.state.piloting && pickVesselAtEvent(e)) {
+        unlockAudio();
+        boardVessel();
+      }
     }
   }
   isDragging = false;
@@ -1612,16 +1861,21 @@ window.addEventListener('mouseup', (e) => {
 });
 
 window.addEventListener('wheel', (e) => {
-  if (ccdBlend > 0.5 && cyberCreek && cyberCreek.isFollowing()) {
+  const dy = THREE.MathUtils.clamp(e.deltaY * (e.deltaMode ? 30 : 1), -200, 200);
+  if (vessel && vessel.state.piloting) {
     e.preventDefault();
-    const dy = THREE.MathUtils.clamp(e.deltaY * (e.deltaMode ? 30 : 1), -200, 200);
+    vessel.adjustOrbit(0, 0, dy * 0.0014);
+  } else if (ccdBlend > 0.5 && cyberCreek && cyberCreek.isFollowing()) {
+    e.preventDefault();
     cyberCreek.adjustFollowOrbit(0, 0, -dy * 0.0025);
   }
 }, { passive: false });
 
 window.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement === renderer.domElement) {
-    if (cyberCreek && cyberCreek.isFollowing()) {
+    if (vessel && vessel.state.piloting) {
+      vessel.adjustOrbit(-e.movementX * 0.0032, e.movementY * 0.0024, 0);
+    } else if (cyberCreek && cyberCreek.isFollowing()) {
       cyberCreek.adjustFollowOrbit(e.movementX * 0.003, -e.movementY * 0.003, 0);
     } else {
       yaw -= e.movementX * 0.0022;
@@ -1634,7 +1888,9 @@ window.addEventListener('mousemove', (e) => {
     const dy = e.clientY - lastMouseY;
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
-    if (ccdBlend > 0.5 && cyberCreek && cyberCreek.isFollowing()) {
+    if (vessel && vessel.state.piloting) {
+      vessel.adjustOrbit(-dx * 0.0052, dy * 0.0038, 0);
+    } else if (ccdBlend > 0.5 && cyberCreek && cyberCreek.isFollowing()) {
       cyberCreek.adjustFollowOrbit(-dx * 0.0055, -dy * 0.0055, 0);
     } else if (isSculptingSand) {
       triggerWaterDropAtEvent(e, 0.085);
@@ -1643,6 +1899,13 @@ window.addEventListener('mousemove', (e) => {
       pitch = Math.max(-1.42, Math.min(1.42, pitch - dy * 0.0038));
       flyBlend = null;
       if (ccdBlend < 0.5) triggerWaterDropAtEvent(e, 0.065);
+    }
+  } else if (vessel && !vessel.state.piloting && (frameCount & 3) === 0) {
+    const hit = pickVesselAtEvent(e);
+    if (hit !== hoveringBoat) {
+      hoveringBoat = hit;
+      renderer.domElement.style.cursor = hit ? 'pointer' : '';
+      syncBoatBarUI();
     }
   }
 });
@@ -1854,7 +2117,11 @@ function handleTouch(e) {
       for (let i = 0; i < e.changedTouches.length; i++) {
         const ct = e.changedTouches[i];
         if (ct.identifier === touchId && performance.now() - touchStartTime < 240 && touchTravel < 14) {
-          triggerWaterDropAtEvent(ct, 0.11);
+          if (vessel && !vessel.state.piloting && pickVesselAtEvent(ct)) {
+            boardVessel();
+          } else {
+            triggerWaterDropAtEvent(ct, 0.11);
+          }
         }
       }
     }
@@ -1971,6 +2238,28 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyC') {
     setCinemaEnabled(!cinemaEnabled);
   }
+  if (e.code === 'KeyT' && vessel) {
+    vessel.setStormMode(vessel.state.stormTarget > 0.5 ? 0 : 1);
+    if (vessel.state.stormTarget > 0.5 && vessel.state.piloting && vessel.state.throttle < 0.45) {
+      vessel.state.throttle = 0.58;
+    }
+    syncBoatBarUI();
+  }
+  if (e.code === 'KeyV' && vessel && vessel.state.piloting) {
+    vessel.setCameraMode(vessel.state.camMode + 1);
+    syncBoatBarUI();
+  }
+  if (e.code === 'KeyL' && vessel) {
+    vessel.toggleLights();
+    syncBoatBarUI();
+  }
+  if (e.code === 'KeyE' && vessel && !afterlightOpen && ccdBlend < 0.35) {
+    if (vessel.state.piloting) {
+      disembarkVessel({ moveCamera: true });
+    } else if (vessel.getLadderDistance(camera.position) < 9.5) {
+      boardVessel();
+    }
+  }
   if (e.code === 'KeyB' && piscineDesOrmes) {
     piscineDesOrmes.setGIBounce(!piscineDesOrmes.getGIBounce());
     syncPiscineBarUI();
@@ -2016,7 +2305,15 @@ function depositFloraWake(x, y, z, vx, vy, vz, radius = 3.2) {
 let frameCount = 0;
 
 function updateCameraAndUniforms(dt, elapsed) {
-  if (flyBlend) {
+  const pilotingBoat = !!(vessel && vessel.state.piloting);
+  if (pilotingBoat) {
+    vessel.updateHelmCamera(camera, dt);
+    _velocity.set(0, 0, 0);
+    // Sync yaw/pitch from helm camera so disembarking preserves smooth look continuity
+    const eul = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+    yaw = eul.y;
+    pitch = eul.x;
+  } else if (flyBlend) {
     flyBlend.t = Math.min(1.0, flyBlend.t + dt * 1.45);
     const s = flyBlend.t * flyBlend.t * (3.0 - 2.0 * flyBlend.t);
     camera.position.lerpVectors(flyBlend.startPos, flyBlend.endPos, s);
@@ -2102,8 +2399,19 @@ function updateCameraAndUniforms(dt, elapsed) {
     if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
   }
 
-  camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  if (!pilotingBoat) {
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  }
   camera.updateMatrixWorld();
+
+  // Compute exact synchronized sea-surface Y directly at camera XZ so deep storm troughs stay 100% crisp air!
+  const baseWaveH = sharedUniforms.uWaveHeight.value;
+  if (vessel && (vessel.state.stormLevel > 0.002 || vessel.state.rogue.active > 0.005)) {
+    sampleStormWave(camera.position.x, camera.position.z, elapsed, vessel.state.stormLevel, vessel.state.rogue, baseWaveH, _camWaveOut);
+    sharedUniforms.uCamWaveY.value = _camWaveOut.y;
+  } else {
+    sharedUniforms.uCamWaveY.value = baseWaveH;
+  }
 
   _camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
   _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
@@ -2215,17 +2523,21 @@ function updateCameraAndUniforms(dt, elapsed) {
   abyssalOceanMat.uniforms.derivatives1.value = oceanSystem.cascades[1].derivatives.texture;
   abyssalOceanMat.uniforms.derivatives2.value = oceanSystem.cascades[2].derivatives.texture;
 
-  // Step spatial & 3-zone crossfading ocean audio system
-  oceanAudio.update(camera.position, _camRight, sharedUniforms.uWaveHeight.value, whalePod);
+  // Step spatial & 3-zone crossfading ocean audio system (including Storm Passage wind/rain/thunder & vessel diesel!)
+  oceanAudio.update(camera.position, _camRight, sharedUniforms.uCamWaveY.value, whalePod, vessel);
 
   if (frameCount % 8 === 0) {
+    if (vessel) syncBoatBarUI();
     const p = camera.position;
     if (depthValEl) {
-      depthValEl.textContent = p.y >= 0 ? `+${p.y.toFixed(1)} m (Air)` : `${(-p.y).toFixed(1)} m`;
+      const relY = p.y - sharedUniforms.uCamWaveY.value;
+      depthValEl.textContent = relY >= 0 ? `+${relY.toFixed(1)} m (Air)` : `${(-relY).toFixed(1)} m`;
     }
     if (zoneValEl) {
       let zName = 'Open Coral Reef';
-      if (Math.hypot(p.x - 56.0, p.z + 130.0) < 28.0 && p.y > -1.0) {
+      if (vessel && vessel.state.piloting) {
+        zName = vessel.state.stormLevel > 0.35 ? '⛈️ 暴風海道 · 探險船' : '🚢 探險船 · 海面巡航';
+      } else if (Math.hypot(p.x - 56.0, p.z + 130.0) < 28.0 && p.y > -1.0) {
         zName = `Afterlight · 濱海廢棄泳池${piscineDesOrmes?.getTorch() ? ' 🔦' : ''}`;
       } else if (p.z < -150 && Math.abs(p.x) < 20) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 瀑布深潭';
       else if (p.z < -134 && Math.abs(p.x) < 32) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 翡翠溪流';
@@ -2443,6 +2755,13 @@ function animate(now = performance.now()) {
   }
   if (aquariumManager) aquariumManager.update(dt, camera.position);
   if (marineSnow) marineSnow.update();
+  if (vessel) {
+    _helmControls.fwd = keys.has('KeyW') || keys.has('ArrowUp') || (joyTouchId !== null && joyY > 0.15);
+    _helmControls.back = keys.has('KeyS') || keys.has('ArrowDown') || (joyTouchId !== null && joyY < -0.15);
+    _helmControls.left = keys.has('KeyA') || keys.has('ArrowLeft') || (joyTouchId !== null && joyX < -0.15);
+    _helmControls.right = keys.has('KeyD') || keys.has('ArrowRight') || (joyTouchId !== null && joyX > 0.15);
+    vessel.update(dt, elapsed, _helmControls, waterHeightfield);
+  }
   waterHeightfield.update(dt, camera.position, whalePod);
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
   const causticInterval = perfState.quality === 'tv' ? 1 / 15 : perfState.quality === 'low' ? 1 / 30 : 0;
@@ -2828,6 +3147,12 @@ async function boot() {
     oceanMesh.frustumCulled = false;
     oceanMesh.renderOrder = -10;
     oceanScene.add(oceanMesh);
+
+    // Expedition Dive Vessel (Plan A: Storm Passage-grade boat + 4-pt buoyancy + explosive spray + 3D storm rain!)
+    vessel = createExpeditionVessel(sharedUniforms, { isMobile: isMobileDevice });
+    scene.add(vessel.vesselGroup);
+    oceanScene.add(vessel.effectsGroup);
+    vessel.update(0.016, 0.0, _helmControls, null);
 
     oceanAudio = new OceanAudioSystem();
     updateAudioBadge();
