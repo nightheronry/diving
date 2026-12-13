@@ -89,9 +89,10 @@ void main() {
     ripCurv = clamp(-rInfo.a * 0.35 + length(ripSlope) * 0.85, 0.0, 1.4) * rMask;
   }
 
-  // Sheltered 316m Alpine Forest River Canyon & Dual Waterfall Plunge-Pool Rings!
-  float riverZ = smoothstep(108.0, 132.0, -vWorld.z) * (1.0 - smoothstep(426.0, 446.0, -vWorld.z));
-  float riverMask = riverZ * (1.0 - smoothstep(42.0, 64.0, abs(vWorld.x)));
+  // Sheltered 380m Alpine Forest Lake, River Gorge & Dual Waterfall Plunge-Pool!
+  float riverZ = smoothstep(108.0, 134.0, -vWorld.z) * (1.0 - smoothstep(505.0, 535.0, -vWorld.z));
+  float riverX = (1.0 - smoothstep(235.0, 290.0, -vWorld.x)) * (1.0 - smoothstep(42.0, 68.0, vWorld.x));
+  float riverMask = riverZ * riverX;
   float wfFoam = 0.0;
   if (riverMask > 0.005) {
     // Organic turbulent noise warp so waterfall plunge eddies break into natural foam (never bullseye rings!)
@@ -103,28 +104,28 @@ void main() {
     float wf1R = length(wf1Vec);
     vec2 wf1Dir = wf1R > 0.08 ? (wf1Vec / wf1R) : vec2(0.0, 1.0);
     float ring1 = exp(-wf1R * 0.10) * (1.0 - smoothstep(8.0, 22.0, wf1R));
-    ripSlope += wf1Dir * (cos(wf1R * 2.2 - uTime * 4.8 + eddyN * 4.0) * 0.24 * ring1);
+    ripSlope += wf1Dir * (cos(wf1R * 2.2 - uTime * 4.8 + eddyN * 4.0) * 0.22 * ring1);
     wfFoam += exp(-wf1R * 0.26) * (0.75 + 0.55 * eddyN2);
 
-    // 2. Colossal 26m Grand Headwaters Cascade Waterfall at (0.0, -418.0)
-    vec2 wf2Vec = vWorld.xz - vec2(0.0, -418.0);
+    // 2. Colossal 26m Grand Headwaters Cascade Waterfall at (0.0, -490.0)
+    vec2 wf2Vec = vWorld.xz - vec2(0.0, -490.0);
     float wf2R = length(wf2Vec);
     vec2 wf2Dir = wf2R > 0.08 ? (wf2Vec / wf2R) : vec2(0.0, 1.0);
     float ring2 = exp(-wf2R * 0.055) * (1.0 - smoothstep(14.0, 42.0, wf2R));
-    ripSlope += wf2Dir * (cos(wf2R * 1.9 - uTime * 4.5 + eddyN * 4.5) * 0.28 * ring2 * (0.4 + 0.8 * eddyN2));
+    ripSlope += wf2Dir * (cos(wf2R * 1.9 - uTime * 4.5 + eddyN * 4.5) * 0.26 * ring2 * (0.4 + 0.8 * eddyN2));
     wfFoam += exp(-wf2R * 0.14) * (0.85 + 0.70 * eddyN2) + exp(-wf2R * 0.055) * smoothstep(0.45, 0.85, eddyN2) * 0.45;
 
-    // Gentle downstream alpine river current micro-ripples drifting south toward the estuary
-    vec2 flowUv = vWorld.xz * 0.14 + vec2(0.0, -uTime * 0.22);
-    vec2 flowRip = (texture2D(uN2, flowUv).rg - 0.5) * 0.46;
+    // Gentle capillary micro-ripples ported from land.glsl lake() for crisp vertical molten-gold sun shimmer!
+    vec2 flowUv = vWorld.xz * vec2(0.18, 0.34) + vec2(0.02 * uTime, -0.14 * uTime);
+    vec2 flowRip = (texture2D(uN2, flowUv).rg - 0.5) * mix(0.42, 0.18, uForestDrive);
     ripSlope += flowRip * riverMask;
   }
 
-  // Calm open-ocean swells inside the sheltered Forest River Gorge so the river reads like mirrored emerald glass!
-  float riverCalm = 1.0 - riverMask * 0.86;
+  // Calm open-ocean swells inside the sheltered Alpine Lake & Forest River so sunset reflects like liquid gold!
+  float riverCalm = 1.0 - riverMask * mix(0.86, 0.96, uForestDrive);
   n0 *= riverCalm;
-  n1 *= mix(1.0, 0.28, riverMask);
-  n2 *= mix(1.0, 0.45, riverMask);
+  n1 *= mix(1.0, mix(0.28, 0.09, uForestDrive), riverMask);
+  n2 *= mix(1.0, mix(0.45, 0.16, uForestDrive), riverMask);
 
   // Boat wake & hull wash field (shared across both Calm & Storm!)
   vec2 local = hullSpace(vWorld.xz);
@@ -319,15 +320,23 @@ void main() {
       vec3 reflDir = refl;
       reflDir.y = max(abs(reflDir.y), 0.015);
       vec3 calmMirror = calmSkyRadiance(normalize(reflDir));
-      // Inside the Forest River Gorge, reflect deep alpine pine-emerald & warm golden-autumn foliage instead of pale horizon haze!
+      // Inside the Forest River & Alpine Mirror Lake:
+      // In Forest Drive Sunset mode (uForestDrive -> 1), reflect the EXACT golden-hour sunset sky & blazing vertical sun column!
       if (riverMask > 0.01) {
-        float lowRefl = 1.0 - smoothstep(0.02, 0.38, reflDir.y);
+        float lowRefl = 1.0 - smoothstep(0.02, 0.36, reflDir.y);
         float bankBand = smoothstep(-0.35, 0.45, sin(vWorld.z * 0.085 + vWorld.x * 0.12));
         vec3 pineShadow = vec3(0.024, 0.088, 0.072);
         vec3 autumnGold = vec3(0.24, 0.145, 0.045);
         vec3 alpineSky = vec3(0.16, 0.36, 0.48);
-        vec3 riverRefl = mix(alpineSky, mix(pineShadow, autumnGold, bankBand * 0.42), lowRefl);
-        calmMirror = mix(calmMirror, riverRefl, riverMask * 0.88);
+        vec3 dayRiverRefl = mix(alpineSky, mix(pineShadow, autumnGold, bankBand * 0.42), lowRefl);
+        // Exact land.glsl lake() golden-hour reflection: real sunset sky + crisp vertical molten-gold sun shimmer path!
+        vec3 sunsetRefl = forestDriveSky(normalize(reflDir));
+        float sunAzDiff = abs(dot(normalize(reflDir.xz + vec2(1e-5)), normalize(FD_SUN.xz)));
+        float sunGlitter = pow(sat(sunAzDiff), 380.0) * smoothstep(0.0, 0.28, 1.0 - reflDir.y);
+        float sunCoreCol = pow(sat(sunAzDiff), 1400.0) * (0.65 + 0.75 * texture2D(uN2, vWorld.xz * vec2(0.45, 1.1) + uTime * vec2(0.03, -0.18)).r);
+        sunsetRefl += vec3(2.8, 1.75, 0.62) * sunGlitter + vec3(6.8, 4.9, 2.1) * sunCoreCol;
+        vec3 targetRefl = mix(dayRiverRefl, sunsetRefl, uForestDrive);
+        calmMirror = mix(calmMirror, targetRefl, riverMask * mix(0.88, 0.98, uForestDrive));
       }
 
       // Refracted crystal-clear Coral Canyon, Whales, Shark, Shipwreck & Island Reef!
@@ -345,37 +354,68 @@ void main() {
       float hasBottom = step(refrDepth, 0.9994);
       float waterPath = hasBottom > 0.5 ? clamp(length(refrWorld - vWorld), 0.25, 160.0) : 95.0;
       float depthHere = hasBottom > 0.5 ? clamp(vWorld.y - refrWorld.y, 0.2, 60.0) : 55.0;
-      // Richer deep alpine emerald-jade absorption inside the river so shallow pebble beds never look washed-out cyan!
-      vec3 sigT = mix(vec3(0.28, 0.056, 0.030), vec3(0.62, 0.26, 0.34), riverMask);
-      float pathScale = mix(0.135, 0.34, riverMask);
+      // Exact land.glsl lake() deep dark alpine water vec3(0.012, 0.064, 0.087) when in Forest Drive Sunset,
+      // and rich twilight indigo-violet coastal ocean in Coastal Trail Sunset!
+      vec3 sigT = mix(vec3(0.28, 0.056, 0.030), mix(vec3(0.62, 0.26, 0.34), vec3(0.95, 0.52, 0.44), uForestDrive), riverMask);
+      float pathScale = mix(0.135, mix(0.34, 0.62, uForestDrive), riverMask);
       vec3 Tv = exp(-sigT * (waterPath * pathScale)) * hasBottom;
       vec3 pelagicDeep = mix(vec3(0.008, 0.105, 0.215), vec3(0.022, 0.245, 0.365), smoothstep(0.0, 0.65, noV));
+      vec3 coastSeaDeep = mix(vec3(0.016, 0.036, 0.082), vec3(0.042, 0.064, 0.118), smoothstep(0.0, 0.65, noV));
+      pelagicDeep = mix(pelagicDeep, coastSeaDeep, uCoastalTrail);
       vec3 riverJade = mix(vec3(0.008, 0.068, 0.058), vec3(0.018, 0.138, 0.105), smoothstep(0.0, 0.65, noV));
-      pelagicDeep = mix(pelagicDeep, riverJade, riverMask);
-      vec3 shallowScatter = mix(vec3(0.035, 0.34, 0.44), vec3(0.024, 0.155, 0.112), riverMask) * exp(-sigT * (depthHere * 0.12)) * 0.48;
+      vec3 lakeSunsetBase = vec3(0.008, 0.026, 0.034) * (0.75 + 0.35 * noV);
+      pelagicDeep = mix(pelagicDeep, mix(riverJade, lakeSunsetBase, uForestDrive), riverMask);
+      vec3 shallowScatter = mix(vec3(0.035, 0.34, 0.44), mix(vec3(0.024, 0.155, 0.112), vec3(0.015, 0.032, 0.026), uForestDrive), riverMask) * exp(-sigT * (depthHere * 0.12)) * 0.48;
+      shallowScatter *= mix(1.0, 0.42, uCoastalTrail);
       float crestSSS = pow(sat(dot(-eye, normalize(-uAirSunDir + normal * 0.38))), 4.0) * smoothstep(-0.08, 0.35, vWorld.y);
-      vec3 underCalm = sceneUnder * Tv * mix(1.0, 0.65, riverMask) + (pelagicDeep + shallowScatter) * (1.0 - Tv) + vec3(0.06, 0.48, 0.52) * crestSSS * 0.35 * (1.0 - riverMask * 0.7);
+      vec3 underCalm = sceneUnder * Tv * mix(mix(1.0, 0.48, uCoastalTrail), mix(0.65, 0.26, uForestDrive), riverMask) + (pelagicDeep + shallowScatter) * (1.0 - Tv) + vec3(0.06, 0.48, 0.52) * crestSSS * 0.35 * (1.0 - riverMask * 0.8) * (1.0 - uCoastalTrail * 0.6);
 
-      // Crisp warm sunlight specular sparkles
-      vec3 Hsun = normalize(eye + uAirSunDir);
+      // Crisp warm sunlight specular sparkles (shifts cleanly to FD_SUN in Forest Drive & COAST_SUN in Coastal Trail!)
+      vec3 activeSun = normalize(mix(mix(uAirSunDir, FD_SUN, uForestDrive), COAST_SUN, uCoastalTrail));
+      vec3 Hsun = normalize(eye + activeSun);
       float nh = max(dot(normal, Hsun), 0.0);
-      vec3 sunGlint = vec3(1.4, 1.28, 1.05) * (pow(nh, 420.0) * 6.5 + pow(nh, 64.0) * 0.38) * (1.0 - refrFade * 0.7);
+      vec3 sunGlintCol = mix(mix(vec3(1.4, 1.28, 1.05), vec3(4.2, 2.25, 0.72), uForestDrive), vec3(3.6, 2.35, 1.05), uCoastalTrail);
+      float sunPowHi = mix(mix(420.0, 260.0, uForestDrive), 180.0, uCoastalTrail);
+      vec3 sunGlint = sunGlintCol * (pow(nh, sunPowHi) * mix(mix(6.5, 9.5, uForestDrive), 8.2, uCoastalTrail) + pow(nh, 36.0) * mix(mix(0.38, 0.65, uForestDrive), 0.72, uCoastalTrail)) * (1.0 - refrFade * 0.35);
 
-      float riverFres = mix(F, clamp(F * 1.18 + 0.08, 0.0, 0.78), riverMask);
+      // In Coastal Trail Sunset mode, add broad sparkling molten-gold sunpath shimmer across the sea (Images 5-8!)
+      if (uCoastalTrail > 0.01) {
+        float cAz = sat(dot(normalize(reflDir.xz + vec2(1e-5)), normalize(COAST_SUN.xz)));
+        float cRipple = texture2D(uN2, vWorld.xz * vec2(0.28, 0.62) + uTime * vec2(-0.04, 0.14)).r;
+        float cPath = pow(cAz, 140.0) * (0.55 + 0.90 * cRipple) * smoothstep(0.0, 0.36, 1.0 - reflDir.y);
+        float cCore = pow(cAz, 640.0) * (0.70 + 0.95 * cRipple);
+        sunGlint += (vec3(2.2, 1.45, 0.65) * cPath + vec3(4.8, 3.6, 1.75) * cCore) * uCoastalTrail;
+      }
+
+      float baseF = mix(F, clamp(F * 1.28 + 0.12, 0.0, 0.94), uCoastalTrail);
+      float riverFres = mix(baseF, clamp(F * mix(1.18, 1.55, uForestDrive) + mix(0.08, 0.22, uForestDrive), 0.0, 0.96), riverMask);
       vec3 cWater = mix(underCalm, calmMirror, riverFres) * (1.0 - 0.55 * shipShadow) + sunGlint;
 
       // Warm lantern reflections on calm river water near Pier, Arched Bridge & Ranger Lookout
       if (riverMask > 0.05) {
-        float cRiverLamp = lamp(vec3(13.0, 14.8, -242.0) - vWorld, normal, eye) * 1.8
-          + lamp(vec3(26.0, 4.6, -152.0) - vWorld, normal, eye) * 1.2
-          + lamp(vec3(-26.0, 6.2, -316.0) - vWorld, normal, eye) * 1.2;
+        float cRiverLamp = lamp(vec3(2.0, 14.8, -445.0) - vWorld, normal, eye) * 1.8
+          + lamp(vec3(24.0, 4.6, -152.0) - vWorld, normal, eye) * 1.2;
         cWater += vec3(1.0, 0.64, 0.24) * cRiverLamp * riverMask;
       }
 
-      // Crisp snowy boat V-wake, waterfall rings & diver ripples in calm turquoise sea & emerald river
-      float cFoam = sat(wash * 0.88 + ripCurv * 0.68 + wfFoam * 0.85);
-      vec3 cFoamCol = vec3(0.86, 0.94, 0.99) * (0.72 + 0.35 * sat(dot(normal, uAirSunDir)));
-      cWater = mix(cWater, cFoamCol, cFoam * 0.86);
+      // Crisp snowy boat V-wake, waterfall rings, diver ripples & volcanic cliff/sea-stack surf foam!
+      float seaStackSurf = 0.0;
+      if (uCoastalTrail > 0.01 || (vWorld.x < -55.0 && vWorld.x > -280.0 && vWorld.z > -165.0 && vWorld.z < 40.0)) {
+        float foamNoise = texture2D(uFoam, vWorld.xz * 0.085 + vec2(uTime * 0.04, -uTime * 0.05)).r;
+        float sw = 0.5 + 0.5 * sin(uTime * 1.7 + vWorld.x * 0.18 - vWorld.z * 0.15);
+        // Sea-stack whitewater surf rings (matches Images 6, 7, 8 surging foam around dark basalt stacks!)
+        float dS1 = length(vWorld.xz - vec2(-148.0, -76.0));
+        float dS2 = length(vWorld.xz - vec2(-172.0, -64.0));
+        float dS3 = length(vWorld.xz - vec2(-128.0, -82.0));
+        float dS4 = length(vWorld.xz - vec2(-196.0, -42.0));
+        float ring = smoothstep(13.5, 4.2, dS1) + smoothstep(15.0, 4.8, dS2) + smoothstep(11.5, 3.6, dS3) + smoothstep(16.0, 5.2, dS4);
+        // Cliff-foot foaming surf ribbon along western basalt shoreline (z ≈ -96..-124)
+        float cliffBand = smoothstep(14.0, 2.0, abs(vWorld.z + 104.0 - sin(vWorld.x * 0.04) * 6.0)) * smoothstep(-60.0, -95.0, vWorld.x) * smoothstep(-230.0, -180.0, vWorld.x);
+        seaStackSurf = sat((ring + cliffBand * 0.85) * (0.45 + 0.75 * foamNoise) * (0.72 + 0.28 * sw));
+      }
+      float cFoam = sat(wash * 0.88 + ripCurv * 0.68 + wfFoam * 0.85 + seaStackSurf * 0.92);
+      vec3 cFoamCol = mix(mix(vec3(0.86, 0.94, 0.99), vec3(0.95, 0.74, 0.54), uForestDrive), vec3(0.98, 0.92, 0.88), uCoastalTrail) * (0.72 + 0.35 * sat(dot(normal, activeSun)));
+      cWater = mix(cWater, cFoamCol, cFoam * 0.88);
 
       // Subtle warm glow on calm water if lights are manually switched on
       if (dist < 70.0 && uLightsOn > 0.01) {

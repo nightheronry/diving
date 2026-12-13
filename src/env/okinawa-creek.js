@@ -287,23 +287,70 @@ function createCcdSandTexture(size = 512) {
 // 2. Natural Gentle Reef-to-Bay Shelf + Dramatic Volcanic Waterfall Island
 // ============================================================================
 
-export const RIVER_HEAD_Z = -422.0;
+export const RIVER_HEAD_Z = -494.0;
+
+// Exact ammosu/forest-drive-bench lakeside Forest Highway spline (single source of truth for road, terrain, car & boat!)
+export function forestRoadX(z) {
+  const s = clamp(-140.0 - z, 0.0, 340.0);
+  // Graceful lakeside S-curve hugging the wide golden mirror lake on the LEFT and granite pine cliffs on the RIGHT!
+  return 21.0 + Math.sin((s - 45.0) * 0.0155) * 9.5 + Math.sin(s * 0.031) * 2.2;
+}
+
+export function forestRoadY(z) {
+  const s = clamp(-140.0 - z, 0.0, 340.0);
+  // Classic cover.jpg low waterside elevation (2.4..3.3m just above lake!), climbing gently to Arched Bridge at z=-450!
+  const baseGrade = 2.55 + 0.52 * Math.sin(s * 0.022) + 0.16 * Math.cos(s * 0.052);
+  const bridgeClimb = smoothstep(262.0, 310.0, s) * 8.2;
+  return baseGrade + bridgeClimb;
+}
+
+// Volcanic Coastal Clifftop Trail spline on the West Headland (x: -46 -> -178, facing SW over sunset ocean!)
+export function coastalTrailZ(x) {
+  const t = clamp((-46.0 - x) / 132.0, 0.0, 1.0);
+  return -126.0 + t * 18.0 + Math.sin(t * Math.PI * 2.15) * 3.8;
+}
+
+export function coastalTrailY(x) {
+  const t = clamp((-46.0 - x) / 132.0, 0.0, 1.0);
+  // Rises from sheltered citrus-orchard lane (11.2m) -> sunlit silver-grass ridge crest (15.6m) -> basalt cliff lip (13.4m)
+  return 11.2 + Math.sin(t * Math.PI * 0.88) * 4.4 - smoothstep(0.65, 1.0, t) * 1.4;
+}
+
+export function isInsideCoastalTrailZone(x, z, padZ = 18.0) {
+  if (x > -38.0 || x < -190.0) return false;
+  const tz = coastalTrailZ(x);
+  return z > tz - padZ && z < tz + padZ * 0.9;
+}
 
 export function creekCenterX(z) {
   if (z > -106.0) return 0.0;
-  // Graceful S-curving navigable alpine forest river channel extending 316m deep inland (-106 -> -422)!
-  // Stays near x=0 at the estuary mouth (-106..-128) so underwater CyberCreekDive alignment is 100% preserved.
-  const mouth = smoothstep(-114.0, -142.0, z);
-  const head = 1.0 - smoothstep(-388.0, -422.0, z);
+  // River mouth stays centered at x=0 (-106..-136) for CyberCreekDive parity, then opens wide westward into the Alpine Mirror Lake
+  // while the navigable east channel flows cleanly alongside the Lakeside Forest Highway!
+  const mouth = smoothstep(-114.0, -144.0, z);
+  const head = 1.0 - smoothstep(-456.0, -492.0, z);
   const s = -122.0 - z;
-  return (Math.sin(s * 0.020) * 12.5 + Math.sin(s * 0.009 + 0.35) * 5.5) * mouth * head;
+  return (Math.sin(s * 0.016) * 8.0 - 4.0) * mouth * head;
 }
 
 export function creekHalfWidth(z) {
-  // Wide sunlit ~33m navigable river channel expanding to a 59m-wide Headwaters Waterfall Lagoon!
-  const baseW = 16.4 - smoothstep(-140.0, -220.0, z) * 0.6;
-  const basin = smoothstep(-358.0, -402.0, z) * 13.0;
+  // Estuary throat ~16.5m half-width -> opens cleanly beside the Forest Drive Highway & wide Alpine Mirror Lake!
+  const baseW = 16.5;
+  const basin = smoothstep(-430.0, -474.0, z) * 14.0;
   return baseW + basin;
+}
+
+// Navigable water east & west shoreline bounds (boat can freely explore the ENTIRE wide Alpine Mirror Lake & River!)
+export function riverWaterBounds(z) {
+  if (z > -148.0) {
+    const cx = creekCenterX(z);
+    const hw = creekHalfWidth(z);
+    return { minX: cx - hw, maxX: cx + hw };
+  }
+  const lakeOpen = smoothstep(-148.0, -188.0, z) * (1.0 - smoothstep(-422.0, -458.0, z));
+  const roadEdgeW = forestRoadX(z) - 5.4;
+  const minX = lerp(creekCenterX(z) - creekHalfWidth(z), -225.0, lakeOpen);
+  const maxX = z < -452.0 ? creekCenterX(z) + creekHalfWidth(z) : roadEdgeW;
+  return { minX, maxX };
 }
 
 /**
@@ -376,94 +423,92 @@ export function okinawaHeight(x, z) {
 
   const baseTerrain = -45.5 + (landY + 45.5) * shelfRamp;
 
-  // Carve wide, sun-drenched OPEN ALPINE FOREST RIVER VALLEY (not a dark vertical canyon slot!)
-  // Stage 1: Wide V-shaped forested river valley + gentle mossy floodplains (z = -96 .. -540) so golden sky,
-  // tall Ponderosa pines, autumn birches/maples, Forest Drive Highway, and the towering Snow-Capped Peak dominate the view!
+  // Carve the wide Alpine Mirror Lake (West) + Lakeside Forest Drive Highway Terrace & Rugged Granite Pine Ridge (East)!
   const cx = creekCenterX(z);
   const adx = Math.abs(x - cx);
   const halfWidth = creekHalfWidth(z);
-  const poolDist = Math.hypot((x - 0.0) * 0.72, (z + 408.0) * 0.78);
+  const poolDist = Math.hypot((x - 0.0) * 0.72, (z + 480.0) * 0.78);
   const plungeDip = 2.2 * Math.exp(-(poolDist * poolDist) / 140.0);
-  const creekBedY = -3.4 - smoothstep(-116.0, -175.0, z) * 1.0 - plungeDip + (detailN - 0.5) * 0.24;
+  const creekBedY = -3.6 - smoothstep(-116.0, -175.0, z) * 1.2 - plungeDip + (detailN - 0.5) * 0.24;
 
-  // Keep Piscine des Ormes coastal zone (x > 34, z > -154) untouched by valley widening
+  // Keep Piscine des Ormes coastal zone (x > 34, z > -154) untouched
   const piscineKeep = smoothstep(32.0, 44.0, x) * (1.0 - smoothstep(-142.0, -162.0, z));
-  const valleyZ = smoothstep(-106.0, -134.0, z) * (1.0 - smoothstep(-490.0, -565.0, z));
-  const valleyX = 1.0 - smoothstep(halfWidth + 55.0, halfWidth + 135.0, adx);
-  const valleyMask = valleyZ * valleyX * (1.0 - piscineKeep * 0.95);
-
   let y = baseTerrain;
-  if (valleyMask > 0.001) {
-    const distBank = Math.max(0.0, adx - halfWidth);
-    // Gentle 10° riverbank terrace rising from +1.25m at water's edge to +6.6m across a 28m floodplain,
-    // then graceful forested alpine foothills climbing to +36m at distBank=110m (opening a huge sky corridor!).
-    const shoreRise = smoothstep(halfWidth * 0.74, halfWidth + 3.8, adx);
-    const floodplainY = 1.25 + smoothstep(0.0, 28.0, distBank) * 5.4 + (macroN - 0.5) * 1.45;
-    const foothillY = smoothstep(22.0, 105.0, distBank) * (27.5 + ridgeN * 9.5 + macroN * 6.5);
-    let openValleyY = lerp(creekBedY, floodplainY + foothillY + (detailN - 0.5) * 0.65, shoreRise);
 
-    // Behind the Headwaters Waterfall (z < -422): rise smoothly into a +26m basalt cascade amphitheater
-    // opening onto a +30m glacial saddle so the +220m Snow-Capped Alpine Peak towers straight ahead!
-    if (z < -418.0) {
-      const headBack = smoothstep(-420.0, -432.0, z);
-      const saddleX = smoothstep(18.0, 95.0, Math.abs(x));
-      const saddleY = 25.5 + saddleX * 14.0 + (macroN - 0.5) * 3.2;
-      openValleyY = lerp(openValleyY, Math.max(openValleyY, saddleY), headBack);
+  // Stage 1: Wide Alpine Mirror Lake & Open Sunset Horizon Corridor (z = -132 .. -680, x = -340 .. +180)
+  // Opens a vast tranquil sunset lake to the LEFT of the Forest Drive Highway so the low -28.2° sunset reflects
+  // across the glassy water and the exact 39-summit glacier mountain range rises unobstructed behind the lake!
+  const roadX = forestRoadX(z);
+  const roadY = forestRoadY(z);
+  const lakeZoneZ = smoothstep(-136.0, -168.0, z) * (1.0 - smoothstep(-580.0, -680.0, z));
+  const lakeZoneX = smoothstep(-340.0, -245.0, x) * (1.0 - smoothstep(roadX + 58.0, roadX + 145.0, x));
+  const lakeMask = lakeZoneZ * lakeZoneX * (1.0 - piscineKeep * 0.96);
+
+  if (lakeMask > 0.001) {
+    const eastFromRoad = x - roadX; // negative = toward lake (left); positive = toward granite pine cliff (right)!
+    let valleyY;
+    if (eastFromRoad <= 0) {
+      // Road left verge drops smoothly down to the glassy golden mirror lake (-4.8m deep) across 245m westward!
+      const dropToLake = smoothstep(-3.8, -9.8, eastFromRoad);
+      // Iconic small mossy shoreline promontory right at z=-295 for the Lone Lakeside Shore Pine (cover.jpg dead-center!)
+      const pinePromDist = Math.hypot((eastFromRoad + 6.4) * 0.9, (z + 295.0) * 0.14);
+      const pineProm = Math.exp(-(pinePromDist * pinePromDist)) * 5.2;
+      // Far west lake shoreline rises gently into low distant forested foothills (never blocking the -28.2° sunset!)
+      const farWestShore = smoothstep(-215.0, -285.0, x) * (14.5 + macroN * 8.0);
+      // Far north lakeshore stays low behind the northern waterfall basin so the exact Matterhorn Snow Peak towers above!
+      const farNorthRise = smoothstep(-466.0, -520.0, z) * (16.0 + macroN * 6.5) * smoothstep(22.0, 85.0, Math.abs(x));
+      valleyY = lerp(roadY - 0.18, creekBedY, dropToLake) + pineProm + farWestShore + farNorthRise;
+    } else {
+      // Right side of Forest Drive Highway: crisp 4.2m asphalt terrace -> rugged dark granite cliff & pine-forested slope!
+      const pastCurb = smoothstep(3.9, 9.5, eastFromRoad);
+      const cliffRise = smoothstep(4.5, 42.0, eastFromRoad) * (24.0 + ridgeN * 12.0 + macroN * 8.0);
+      const outerSlope = smoothstep(38.0, 120.0, eastFromRoad) * (22.0 + macroN * 14.0);
+      valleyY = roadY - 0.16 + pastCurb * (1.8 + (detailN - 0.5) * 1.1) + cliffRise + outerSlope;
     }
-    const vSmooth = valleyMask * valleyMask * (3.0 - 2.0 * valleyMask);
-    y = lerp(y, openValleyY, vSmooth);
+    const vSmooth = lakeMask * lakeMask * (3.0 - 2.0 * lakeMask);
+    y = lerp(y, valleyY, vSmooth);
   }
 
-  // Deepen clean navigable estuary throat (z = -94 .. -138) matching CyberCreekDive mouth smoothly
-  const inMouthZ = smoothstep(-94.0, -112.0, z) * (1.0 - smoothstep(-132.0, -150.0, z));
-  const mouthBank = 1.0 - smoothstep(halfWidth * 0.65, halfWidth + 6.5, adx);
+  // Carve crisp navigable Estuary Mouth throat (z = -94 .. -168) connecting Ocean Bay directly into the Alpine Mirror Lake!
+  const inMouthZ = smoothstep(-94.0, -112.0, z) * (1.0 - smoothstep(-154.0, -176.0, z));
+  const mouthBank = 1.0 - smoothstep(halfWidth * 0.65, halfWidth + 7.5, adx);
   if (inMouthZ * mouthBank > 0.001) {
     const mSmooth = inMouthZ * mouthBank;
     y = lerp(y, creekBedY, mSmooth * mSmooth * (3.0 - 2.0 * mSmooth));
   }
 
-  // Grade crisp scenic Forest Drive riverside highway terraces:
-  // East Bank (-134 .. -228) gently climbs y = 4.2m -> 10.6m up to Bridge Abutment at z = -242!
-  // West Bank (-256 .. -388) gently descends y = 10.6m -> 4.6m past Ranger Lookout!
-  const roadE = smoothstep(-130.0, -142.0, z) * (1.0 - smoothstep(-226.0, -238.0, z));
-  if (roadE > 0.001) {
-    const roadX = cx + halfWidth + 11.2;
-    const roadDist = Math.abs(x - roadX);
-    const pad = (1.0 - smoothstep(4.6, 11.8, roadDist)) * roadE;
+  // Exact flat graded roadbed pad along the entire Lakeside Forest Highway (z = -140 .. -442) so asphalt sits 100% flush!
+  const roadPadZ = smoothstep(-136.0, -146.0, z) * (1.0 - smoothstep(-436.0, -446.0, z));
+  if (roadPadZ > 0.001) {
+    const rd = Math.abs(x - roadX);
+    const pad = (1.0 - smoothstep(3.9, 7.6, rd)) * roadPadZ;
     if (pad > 0.001) {
-      const tClimb = smoothstep(-136.0, -234.0, z);
-      const targetRoadY = lerp(4.2, 10.6, tClimb);
-      y = lerp(y, targetRoadY, pad * 0.94);
-    }
-  }
-  const roadW = smoothstep(-246.0, -258.0, z) * (1.0 - smoothstep(-378.0, -392.0, z));
-  if (roadW > 0.001) {
-    const roadX = cx - halfWidth - 11.2;
-    const roadDist = Math.abs(x - roadX);
-    const pad = (1.0 - smoothstep(4.6, 11.8, roadDist)) * roadW;
-    if (pad > 0.001) {
-      const tDesc = smoothstep(-250.0, -384.0, z);
-      const targetRoadY = lerp(10.6, 4.6, tDesc);
-      y = lerp(y, targetRoadY, pad * 0.94);
+      y = lerp(y, roadY - 0.14, pad * 0.96);
     }
   }
 
-  // Sculpt stepped dark mossy basalt cliff directly behind the Grand Headwaters Waterfall (z = -423 .. -444)
-  const cliffZoneZ = smoothstep(-421.0, -427.0, z) * (1.0 - smoothstep(-438.0, -454.0, z));
+  // Sculpt stepped dark mossy basalt cliff directly behind the Grand Headwaters Waterfall (z = -492 .. -522)
+  const cliffZoneZ = smoothstep(-488.0, -496.0, z) * (1.0 - smoothstep(-512.0, -532.0, z));
   const cliffZoneX = 1.0 - smoothstep(14.0, 38.0, Math.abs(x));
   if (cliffZoneZ * cliffZoneX > 0.001) {
-    const step1 = smoothstep(-422.5, -426.0, z) * 12.2;
-    const step2 = smoothstep(-426.5, -431.0, z) * 14.5;
+    const step1 = smoothstep(-490.0, -494.0, z) * 12.2;
+    const step2 = smoothstep(-495.0, -500.0, z) * 14.5;
     const notch = (1.0 - smoothstep(4.0, 11.0, Math.abs(x))) * 2.4;
     const cliffY = -2.0 + step1 + step2 - notch + (detailN - 0.5) * 1.4;
     y = lerp(y, Math.max(y, cliffY), cliffZoneZ * cliffZoneX);
+  }
+
+  // Keep far-northern lake backdrop (z < -515) low so our exact 39-summit Forest-Drive Glacier Mountain Range owns the horizon!
+  if (z < -510.0) {
+    const backClear = smoothstep(-510.0, -560.0, z) * (1.0 - smoothstep(180.0, 360.0, Math.abs(x + 40.0)));
+    y = lerp(y, Math.min(y, 14.0 + macroN * 8.0), backClear * 0.92);
   }
 
   // Sculpt West Estuary Coastal Cliff Shoulder at (x = -24, z = -152) backing the Estuary Tributary Waterfall!
   const estWfZ = smoothstep(-149.0, -155.0, z) * (1.0 - smoothstep(-164.0, -172.0, z));
   const estWfX = 1.0 - smoothstep(5.0, 14.0, Math.abs(x + 25.0));
   if (estWfZ * estWfX > 0.001) {
-    const estCliffY = 2.0 + smoothstep(-149.5, -155.5, z) * 15.0 + (detailN - 0.5) * 0.9;
+    const estCliffY = 2.0 + smoothstep(-149.5, -155.5, z) * 14.5 + (detailN - 0.5) * 0.9;
     y = lerp(y, Math.max(y, estCliffY), estWfZ * estWfX * 0.85);
   }
 
@@ -493,6 +538,48 @@ export function okinawaHeight(x, z) {
       // Depress slightly below sea level inside the pool hall so terrain never pokes through pool floor or promenade!
       const targetPadY = lx < -13.5 ? -2.2 : -0.75;
       y = lerp(y, Math.min(y, targetPadY), padW);
+    }
+  }
+
+  // Sculpt West Coastal Clifftop Trail Bluff (x ∈ [-192, -38]) for Jeju-style basalt walls, citrus orchard,
+  // backlit silver-grass meadow & sheer hexagonal basalt sea cliffs overlooking the open southwest ocean!
+  const ctX = smoothstep(-36.0, -52.0, x) * (1.0 - smoothstep(-176.0, -196.0, x));
+  if (ctX > 0.001) {
+    const tz = coastalTrailZ(x);
+    const ty = coastalTrailY(x);
+    const seaOff = z - tz; // >0 = South toward open sunset ocean; <0 = North toward green volcanic ridge!
+    const ctZ = smoothstep(tz - 38.0, tz - 18.0, z) * (1.0 - smoothstep(tz + 18.0, tz + 36.0, z));
+    const ctMask = ctX * ctZ;
+    if (ctMask > 0.001) {
+      const cliffZone = smoothstep(-114.0, -138.0, x); // West half hugs dramatic sheer volcanic sea-cliff edge!
+      let targetY;
+      if (seaOff >= 0) {
+        // Seaward left slope: lush rolling grass knoll in orchard/meadow -> sheer basalt drop straight into sea!
+        const bankEnd = lerp(10.5, 1.8, cliffZone);
+        const dropEnd = lerp(22.0, 7.6, cliffZone);
+        const dropT = smoothstep(bankEnd, dropEnd, seaOff);
+        const meadowLift = (1.0 - cliffZone) * Math.sin(clamp(seaOff / 10.5, 0, 1) * Math.PI) * 1.10;
+        targetY = lerp(ty - 0.10 + meadowLift, -5.2, dropT) + (detailN - 0.5) * (0.22 + 0.9 * dropT);
+      } else {
+        // Inland right side (North): terraced orchard bench -> verdant rolling volcanic mountain ridge!
+        const inland = -seaOff;
+        const orchardFlat = smoothstep(2.2, 12.0, inland) * 2.2;
+        const ridgeClimb = smoothstep(10.0, 34.0, inland) * (15.5 + ridgeN * 8.5 + macroN * 6.0);
+        targetY = ty - 0.10 + orchardFlat + ridgeClimb + (detailN - 0.5) * 0.55;
+      }
+      // Keep the winding footpath itself super smooth & flush
+      const pathFlat = 1.0 - smoothstep(1.5, 3.4, Math.abs(seaOff));
+      targetY = lerp(targetY, ty - 0.10, pathFlat * 0.96);
+      const sMask = ctMask * ctMask * (3.0 - 2.0 * ctMask);
+      y = lerp(y, targetY, sMask);
+    }
+  }
+  // Keep the open SW coastal sunset bay cleanly underwater immediately past the basalt cliff drop (x < -126, z > tz + 5.5)!
+  if (x < -122.0 && z > -118.0) {
+    const tz = coastalTrailZ(Math.max(x, -178.0));
+    const openSeaW = smoothstep(-122.0, -138.0, x) * smoothstep(tz + 5.2, tz + 9.8, z);
+    if (openSeaW > 0.001) {
+      y = lerp(y, -9.5, openSeaW);
     }
   }
 
@@ -718,25 +805,43 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
         vec3 col;
         if (aboveWater > 0.5) {
           vec3 V = normalize(uCamPos - p);
-          float ndl = max(dot(bn, CCD_SUN), 0.0);
-          ndl = mix(ndl, max(dot(bn, CCD_SUN) * 0.65 + 0.35, 0.0), moss * 0.55);
+          vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
+          vec3 ctSunDir = normalize(vec3(-0.6200, 0.1450, 0.7711));
+          vec3 actSunDir = normalize(mix(mix(CCD_SUN, fdSunDir, uForestDrive), ctSunDir, uCoastalTrail));
+          vec3 actSunCol = mix(mix(CCD_SUNC, vec3(3.45, 1.66, 0.62), uForestDrive), vec3(2.85, 1.75, 0.88), uCoastalTrail);
+          float ndl = max(dot(bn, actSunDir), 0.0);
+          ndl = mix(ndl, max(dot(bn, actSunDir) * 0.65 + 0.35, 0.0), moss * 0.55);
           float skyHemi = bn.y * 0.5 + 0.5;
-          vec3 skyAmb = mix(vec3(0.055, 0.098, 0.105), vec3(0.24, 0.46, 0.70), skyHemi);
+          vec3 skyAmb = mix(
+            mix(vec3(0.055, 0.098, 0.105), vec3(0.24, 0.46, 0.70), skyHemi),
+            mix(vec3(0.068, 0.058, 0.048), vec3(0.24, 0.31, 0.44), skyHemi),
+            uForestDrive
+          );
+          vec3 ctAmb = mix(vec3(0.11, 0.095, 0.092), vec3(0.32, 0.38, 0.52), skyHemi);
+          skyAmb = mix(skyAmb, ctAmb, uCoastalTrail);
           float bounceMask = (1.0 - ss(0.0, 12.0, p.y)) * clamp(-bn.y * 0.5 + 0.55, 0.0, 1.0);
-          vec3 waterBounce = vec3(0.06, 0.24, 0.26) * bounceMask * 0.50;
+          vec3 waterBounce = mix(mix(vec3(0.06, 0.24, 0.26), vec3(0.28, 0.16, 0.06), uForestDrive), vec3(0.32, 0.22, 0.12), uCoastalTrail) * bounceMask * 0.50;
 
-          col = alb * (CCD_SUNC * ndl * (0.72 + 0.28 * ao) + skyAmb * ao * 0.95 + waterBounce);
+          col = alb * (actSunCol * ndl * (0.72 + 0.28 * ao) + skyAmb * ao * 0.95 + waterBounce);
 
-          vec3 H = normalize(V + CCD_SUN);
+          vec3 H = normalize(V + actSunDir);
           float specPow = mix(34.0, 140.0, wet);
           float specStr = mix(0.03, 0.32, wet) * (1.0 - moss * 0.7);
-          col += CCD_SUNC * pow(max(dot(bn, H), 0.0), specPow) * specStr;
+          col += actSunCol * pow(max(dot(bn, H), 0.0), specPow) * specStr;
 
           vec3 viewDir = normalize(p - uCamPos);
-          vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+          float fdSunDot = max(0.0, dot(viewDir, fdSunDir));
+          float fdSunAng = length(viewDir - fdSunDir);
+          vec3 fdMistCol = vec3(0.16, 0.24, 0.40) * 0.38 + vec3(0.82, 0.44, 0.16) * (0.38 + 0.90 * pow(fdSunDot, 5.0) + 1.65 * exp(-fdSunAng * 5.2)) * 0.68;
+          float ctSunDot = max(0.0, dot(viewDir, ctSunDir));
+          float ctSunAng = length(viewDir - ctSunDir);
+          vec3 ctMistCol = mix(vec3(0.30, 0.36, 0.50), vec3(0.96, 0.68, 0.38) * (0.48 + 0.85 * pow(ctSunDot, 3.0) + 1.10 * exp(-ctSunAng * 4.2)), 0.55) * 0.78;
+          vec3 calmHorizon = mix(mix(vec3(0.26, 0.56, 0.80), fdMistCol, uForestDrive), ctMistCol, uCoastalTrail);
+          vec3 skyHorizon = mix(calmHorizon, vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
           col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
           float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0046 + 0.0022 * uStorm));
-          float calmHaze = clamp((1.0 - exp(-dist * 0.0014)) * 0.72 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
+          float lowMist = exp(-max(0.0, p.y) * 0.025) * uForestDrive;
+          float calmHaze = clamp((1.0 - exp(-max(0.0, dist - 12.0) * (0.0012 + 0.0016 * lowMist))) * mix(0.70, 0.88, max(uForestDrive, uCoastalTrail)) + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
           col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
           if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
         } else {
@@ -980,17 +1085,32 @@ function createCcdRockMaterial(sharedUniforms, ccdNoiseTex) {
         vec3 col;
         if (aboveWater > 0.5) {
           vec3 V = normalize(uCamPos - p);
-          float ndl = max(dot(bn, CCD_SUN), 0.0);
-          ndl = mix(ndl, max(dot(bn, CCD_SUN) * 0.62 + 0.38, 0.0), mm * 0.60);
-          vec3 skyAmb = mix(vec3(0.055, 0.095, 0.10), vec3(0.25, 0.46, 0.70), bn.y * 0.5 + 0.5);
-          col = alb * (CCD_SUNC * ndl * mix(0.68, 1.0, ao) + skyAmb * ao);
-          vec3 H = normalize(V + CCD_SUN);
-          col += CCD_SUNC * pow(max(dot(bn, H), 0.0), mix(36.0, 130.0, wet)) * mix(0.035, 0.34, wet) * (1.0 - mm * 0.75);
+          vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
+          vec3 ctSunDir = normalize(vec3(-0.6200, 0.1450, 0.7711));
+          vec3 actSunDir = normalize(mix(mix(CCD_SUN, fdSunDir, uForestDrive), ctSunDir, uCoastalTrail));
+          vec3 actSunCol = mix(mix(CCD_SUNC, vec3(3.25, 1.58, 0.58), uForestDrive), vec3(2.75, 1.68, 0.85), uCoastalTrail);
+          float ndl = max(dot(bn, actSunDir), 0.0);
+          ndl = mix(ndl, max(dot(bn, actSunDir) * 0.62 + 0.38, 0.0), mm * 0.60);
+          float skyHemi = bn.y * 0.5 + 0.5;
+          vec3 skyAmb = mix(
+            mix(vec3(0.055, 0.095, 0.10), vec3(0.25, 0.46, 0.70), skyHemi),
+            mix(vec3(0.062, 0.052, 0.044), vec3(0.20, 0.28, 0.42), skyHemi),
+            uForestDrive
+          );
+          skyAmb = mix(skyAmb, mix(vec3(0.095, 0.082, 0.080), vec3(0.28, 0.34, 0.48), skyHemi), uCoastalTrail);
+          col = alb * (actSunCol * ndl * mix(0.68, 1.0, ao) + skyAmb * ao);
+          vec3 H = normalize(V + actSunDir);
+          col += actSunCol * pow(max(dot(bn, H), 0.0), mix(36.0, 130.0, wet)) * mix(0.035, 0.34, wet) * (1.0 - mm * 0.75);
           vec3 viewDir = normalize(p - uCamPos);
-          vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+          float fdU = max(0.0, dot(viewDir, fdSunDir));
+          float fdA = length(viewDir - fdSunDir);
+          vec3 fdMistCol = vec3(0.16, 0.24, 0.40) * 0.38 + vec3(0.82, 0.44, 0.16) * (0.38 + 0.90 * pow(fdU, 5.0) + 1.65 * exp(-fdA * 5.2)) * 0.68;
+          vec3 ctMistCol = mix(vec3(0.30, 0.36, 0.50), vec3(0.95, 0.68, 0.38), 0.48 + 0.42 * max(0.0, dot(viewDir, ctSunDir))) * 0.78;
+          vec3 calmHorizon = mix(mix(vec3(0.26, 0.56, 0.80), fdMistCol, uForestDrive), ctMistCol, uCoastalTrail);
+          vec3 skyHorizon = mix(calmHorizon, vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
           col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
           float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0046 + 0.0022 * uStorm));
-          float calmHaze = clamp((1.0 - exp(-dist * 0.0014)) * 0.72 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
+          float calmHaze = clamp((1.0 - exp(-max(0.0, dist - 14.0) * 0.0014)) * 0.76 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
           col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
           if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
         } else {
@@ -1025,16 +1145,20 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
   const rng = createRng(884217);
 
   const pushRock = (x, y, z, sx, sy, sz, rx, ry, rz, rockType, mossBias, wetBias, archIdx) => {
-    // Strictly keep the entire 316m navigable river channel clear of obstructing boulders!
-    if (z < -102.0 && z > -425.0 && Math.abs(x - creekCenterX(z)) < creekHalfWidth(z) + 1.2) return;
+    // Strictly keep the entire navigable Alpine Mirror Lake, River, Forest Highway & West Coastal Trail corridor clear!
+    if (z < -102.0 && z > -496.0) {
+      const b = riverWaterBounds(z);
+      if (x > b.minX - 2.0 && x < b.maxX + 9.0) return;
+    }
+    if (isInsideCoastalTrailZone(x, z, 15.0)) return;
     const idx = archIdx !== undefined ? archIdx : (rng() * archetypes.length) | 0;
     buckets[idx].push({ x, y, z, sx, sy, sz, rx, ry, rz, rockType, mossBias, wetBias });
   };
 
-  // A. Grounded Volcanic Cliff Buttresses flanking the Grand Headwaters Waterfall Amphitheater (z = -423..-444)!
+  // A. Grounded Volcanic Cliff Buttresses flanking the Grand Headwaters Waterfall Amphitheater (z = -492..-514)!
   for (let i = 0; i < 95; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const z = -423.5 - rng() * 19.0;
+    const z = -493.5 - rng() * 19.0;
     const xDist = 9.5 + rng() * 24.0;
     const x = side * xDist;
     const h = okinawaHeight(x, z);
@@ -1051,10 +1175,10 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
 
   // Hero waterfall cliff shoulders firmly rooted into terrain height (ZERO floating boulders!)
   const heroWaterfallRocks = [
-    [-11.8, -425.5, 4.4, 3.6, 3.6, 0.12, 1.4, -0.08],
-    [11.8, -425.2, 4.6, 3.8, 3.7, -0.12, 0.4, 0.08],
-    [-14.5, -428.5, 4.6, 3.2, 3.8, 0.08, 1.9, 0.10],
-    [14.5, -428.2, 4.6, 3.4, 3.8, -0.10, 0.6, -0.08],
+    [-11.8, -495.5, 4.4, 3.6, 3.6, 0.12, 1.4, -0.08],
+    [11.8, -495.2, 4.6, 3.8, 3.7, -0.12, 0.4, 0.08],
+    [-14.5, -498.5, 4.6, 3.2, 3.8, 0.08, 1.9, 0.10],
+    [14.5, -498.2, 4.6, 3.4, 3.8, -0.10, 0.6, -0.08],
     [-29.5, -151.5, 3.4, 2.8, 2.8, 0.10, 0.9, 0.08],
     [-19.2, -152.0, 3.0, 2.6, 2.6, -0.08, 2.1, -0.06],
   ];
@@ -1307,16 +1431,20 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
           float ndl = max(dot(n, CCD_SUN) * 0.55 + 0.45, 0.0);
           float fres = pow(1.0 - abs(dot(n, V)), 2.5);
 
-          vec3 glassyTeal = vec3(0.08, 0.34, 0.42) * (0.75 + 0.52 * ndl);
-          vec3 aeratedWhite = vec3(0.86, 0.94, 0.98) * CCD_SUNC * (0.58 + 0.42 * ndl);
+          vec3 glassyTeal = mix(vec3(0.08, 0.34, 0.42), vec3(0.20, 0.24, 0.26), max(uForestDrive, uCoastalTrail)) * (0.75 + 0.52 * ndl);
+          vec3 wfSun = mix(mix(CCD_SUNC, vec3(1.85, 1.12, 0.62), uForestDrive), vec3(1.75, 1.24, 0.78), uCoastalTrail);
+          vec3 aeratedWhite = vec3(0.86, 0.94, 0.98) * wfSun * (0.58 + 0.42 * ndl);
           vec3 col = mix(glassyTeal, aeratedWhite, aero);
-          col += CCD_SUNC * (sparkle * 0.38 + fres * 0.20);
+          col += wfSun * (sparkle * 0.38 + fres * 0.20);
 
           float dist = length(uCamPos - vWPos);
           col *= mix(1.0, 0.25 + uLightning * 0.45, uStorm);
-          vec3 wfMist = mix(vec3(0.46, 0.72, 0.88), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+          vec3 fdWfMist = vec3(0.72, 0.44, 0.22);
+          vec3 ctWfMist = vec3(0.76, 0.56, 0.38);
+          vec3 calmWfMist = mix(mix(vec3(0.46, 0.72, 0.88), fdWfMist, uForestDrive), ctWfMist, uCoastalTrail);
+          vec3 wfMist = mix(calmWfMist, vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
           float haze = 1.0 - exp(-dist * mix(0.0018, 0.0038, uStorm));
-          col = mix(col, wfMist, haze * mix(0.38, 0.92, uStorm));
+          col = mix(col, wfMist, haze * mix(0.45, 0.92, uStorm));
 
           fragColor = vec4(col, clamp(alpha, 0.0, 0.95));
         }
@@ -1333,11 +1461,11 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
     // Estuary West-Cliff Tributary Waterfall (visible from Ocean Surface & Island Panorama, cleanly clear of boat channel!)
     { xCenter: -24.2, zTop: -151.0, yTop: 15.6, yBot: 6.2, topWidth: 5.2, botWidth: 6.8, forwardThrow: 3.4, curveBow: 0.72, seed: 0.13, speed: 1.0, op: 0.94 },
     { xCenter: -24.0, zTop: -148.0, yTop: 7.8, yBot: -0.45, topWidth: 6.2, botWidth: 8.6, forwardThrow: 3.8, curveBow: 0.85, seed: 1.71, speed: 1.15, op: 0.95 },
-    // Grand Headwaters Cascade Waterfall at end of 316m Forest River Gorge (tucked cleanly over stepped basalt lip!)
-    { xCenter: 0.0, zTop: -427.0, yTop: 24.4, yBot: 10.6, topWidth: 9.2, botWidth: 12.2, forwardThrow: 4.4, curveBow: 0.95, seed: 2.35, speed: 1.02, op: 0.96 },
-    { xCenter: -0.2, zTop: -423.2, yTop: 11.8, yBot: -0.5, topWidth: 11.8, botWidth: 15.6, forwardThrow: 4.8, curveBow: 1.15, seed: 3.89, speed: 1.18, op: 0.97 },
-    { xCenter: 7.4, zTop: -425.2, yTop: 18.8, yBot: -0.4, topWidth: 2.2, botWidth: 3.6, forwardThrow: 3.8, curveBow: 0.45, seed: 5.23, speed: 0.94, op: 0.86 },
-    { xCenter: -7.4, zTop: -425.4, yTop: 18.2, yBot: -0.4, topWidth: 2.2, botWidth: 3.6, forwardThrow: 3.8, curveBow: 0.45, seed: 7.11, speed: 0.90, op: 0.84 },
+    // Grand Headwaters Cascade Waterfall at north end of the Alpine Mirror Lake (z = -494!)
+    { xCenter: 0.0, zTop: -496.0, yTop: 24.4, yBot: 10.6, topWidth: 9.2, botWidth: 12.2, forwardThrow: 4.4, curveBow: 0.95, seed: 2.35, speed: 1.02, op: 0.96 },
+    { xCenter: -0.2, zTop: -492.2, yTop: 11.8, yBot: -0.5, topWidth: 11.8, botWidth: 15.6, forwardThrow: 4.8, curveBow: 1.15, seed: 3.89, speed: 1.18, op: 0.97 },
+    { xCenter: 7.4, zTop: -494.2, yTop: 18.8, yBot: -0.4, topWidth: 2.2, botWidth: 3.6, forwardThrow: 3.8, curveBow: 0.45, seed: 5.23, speed: 0.94, op: 0.86 },
+    { xCenter: -7.4, zTop: -494.4, yTop: 18.2, yBot: -0.4, topWidth: 2.2, botWidth: 3.6, forwardThrow: 3.8, curveBow: 0.45, seed: 7.11, speed: 0.90, op: 0.84 },
   ];
 
   const disposables = [];
@@ -1527,7 +1655,7 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         // Split particles cleanly between Estuary Tributary Cascade (45%) and Grand Headwaters Waterfall (55%)
         float isHead = step(0.45, h1(s.w * 7.3 + s.x * 13.7));
         float wfBaseX = mix(-24.0, 0.0, isHead);
-        float wfBaseZ = mix(-144.6, -417.5, isHead);
+        float wfBaseZ = mix(-144.6, -488.5, isHead);
         float wfSpread = mix(1.0, 1.65, isHead);
 
         if (isMist > 0.5) {
@@ -1689,8 +1817,9 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     const z = cZ - Math.pow(rng(), 0.90) * 105.0;
     const h = okinawaHeight(x, z);
     if (h < 3.6 || isInsidePiscineFootprint(x, z, 3.0, 3.0)) continue;
-    // Keep the navigable Forest River Gorge & riverside highway corridor clean for bespoke Forest Drive pines/maples!
-    if (z < -114.0 && z > -435.0 && Math.abs(x - creekCenterX(z)) < creekHalfWidth(z) + 22.0) continue;
+    // Keep the entire Alpine Mirror Lake, River, Forest Drive Highway & West Coastal Trail clean for bespoke flora!
+    if (z < -114.0 && z > -530.0 && x > -255.0 && x < forestRoadX(z) + 52.0) continue;
+    if (isInsideCoastalTrailZone(x, z, 20.0)) continue;
 
     const sx = (okinawaHeight(x + 1.2, z) - okinawaHeight(x - 1.2, z)) / 2.4;
     const sz = (okinawaHeight(x, z + 1.2) - okinawaHeight(x, z - 1.2)) / 2.4;
@@ -1719,7 +1848,7 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     const cZ = islandCoastZ(x);
     const z = cZ - 6.0 - Math.pow(rng(), 0.85) * (135.0 + t * 140.0);
     const h = okinawaHeight(x, z);
-    if (h < 3.8 || isInsidePiscineFootprint(x, z, 3.0, 3.0)) continue;
+    if (h < 3.8 || isInsidePiscineFootprint(x, z, 3.0, 3.0) || isInsideCoastalTrailZone(x, z, 22.0)) continue;
 
     const sc = (1.9 + rng() * 2.4) * (1.0 + t * 1.35);
     placements.push({
@@ -1806,20 +1935,28 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
         alb = mix(alb, sunTip, ss(0.58, 1.0, crown) * (0.42 + 0.58 * vMeta.x));
 
         float ao = vMeta.z * (0.28 + 0.72 * ss(0.0, 0.80, vUv.y)) * (0.58 + 0.42 * fineLeaves);
-        float front = max(dot(n, CCD_SUN) * 0.62 + 0.38, 0.0);
-        float back = max(dot(-V, CCD_SUN) * 0.5 + 0.5, 0.0);
+        vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
+        vec3 ctSunDir = normalize(vec3(-0.6200, 0.1450, 0.7711));
+        vec3 actSun = normalize(mix(mix(CCD_SUN, fdSunDir, uForestDrive), ctSunDir, uCoastalTrail));
+        vec3 actSunC = mix(mix(CCD_SUNC, vec3(2.85, 1.42, 0.56), uForestDrive), vec3(2.45, 1.52, 0.78), uCoastalTrail);
+        float front = max(dot(n, actSun) * 0.62 + 0.38, 0.0);
+        float back = max(dot(-V, actSun) * 0.5 + 0.5, 0.0);
         vec3 skyAmb = mix(vec3(0.024, 0.062, 0.042), vec3(0.14, 0.30, 0.46), n.y * 0.5 + 0.5);
+        skyAmb = mix(skyAmb, mix(vec3(0.055, 0.048, 0.040), vec3(0.22, 0.26, 0.38), n.y * 0.5 + 0.5), max(uForestDrive, uCoastalTrail));
 
-        vec3 col = alb * (CCD_SUNC * front * mix(0.48, 1.0, ao) + skyAmb * ao * 1.05);
-        col += alb * vec3(1.35, 1.55, 0.42) * CCD_SUNC * back * back * 0.22 * ao;
-        col += CCD_SUNC * pow(max(dot(n, normalize(V + CCD_SUN)), 0.0), 32.0) * 0.028 * ao;
+        vec3 col = alb * (actSunC * front * mix(0.48, 1.0, ao) + skyAmb * ao * 1.05);
+        col += alb * vec3(1.35, 1.55, 0.42) * actSunC * back * back * 0.22 * ao;
+        col += actSunC * pow(max(dot(n, normalize(V + actSun)), 0.0), 32.0) * 0.028 * ao;
 
         float dist = length(uCamPos - vWPos);
         vec3 viewDir = normalize(vWPos - uCamPos);
-        vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+        vec3 fdMistCol = vec3(0.68, 0.42, 0.20);
+        vec3 ctMistCol = vec3(0.72, 0.54, 0.38);
+        vec3 calmHorizon = mix(mix(vec3(0.26, 0.56, 0.80), fdMistCol, uForestDrive), ctMistCol, uCoastalTrail);
+        vec3 skyHorizon = mix(calmHorizon, vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
         col *= mix(1.0, 0.22 + uLightning * 0.42, uStorm);
         float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0046 + 0.0022 * uStorm));
-        float calmHaze = clamp((1.0 - exp(-dist * 0.0014)) * 0.72 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
+        float calmHaze = clamp((1.0 - exp(-max(0.0, dist - 14.0) * 0.0014)) * 0.74 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
         col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
         if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, vWPos);
 

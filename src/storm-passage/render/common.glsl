@@ -1,4 +1,4 @@
-uniform float uTime, uFlash, uStorm, uStormMix, uLightsOn, uCamWaveY;
+uniform float uTime, uFlash, uStorm, uStormMix, uForestDrive, uCoastalTrail, uLightsOn, uCamWaveY;
 uniform vec3 uLight, uAirSunDir, uSunDir, uBolt, uHull, uDeckL, uDeckR, uStern, uCabin;
 uniform vec3 uSearch, uForward;
 uniform vec4 uAxis;
@@ -58,32 +58,187 @@ float glint(vec3 ray, vec3 source, float width) {
 float lightPath(vec3 ray, vec3 source) {
   return max(0.,dot(normalize(ray.xz + vec2(.0001)),normalize(source.xz)));
 }
-// Sunny tropical ocean sky & horizon radiance (used when uStormMix < 1.0 so sea, sky & boat match seamlessly!)
+// Exact ammosu/forest-drive-bench (gpt-6.3-astra-persistent) Golden-Hour Sunset Sun, Sky & Volumetric Clouds!
+// route.hpp: azimuth = -28.2 deg (left of -Z forward), altitude = +5.7 deg!
+const vec3 FD_SUN = vec3(-0.4702, 0.0993, -0.8769);
+// Volcanic Coastal Trail Golden Sunset over the Southwestern Sea (Images 1-8 exact sun elevation & azimuth!)
+const vec3 COAST_SUN = vec3(-0.6200, 0.1450, 0.7711);
+
+float fdSkyHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float fdSkyNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(fdSkyHash(i), fdSkyHash(i + vec2(1.0, 0.0)), u.x),
+    mix(fdSkyHash(i + vec2(0.0, 1.0)), fdSkyHash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+float fdSkyFbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  mat2 r = mat2(0.80, -0.60, 0.60, 0.80);
+  for (int i = 0; i < 4; i++) {
+    v += a * fdSkyNoise(p);
+    p = r * p * 2.02 + vec2(13.7, 7.1);
+    a *= 0.52;
+  }
+  return v;
+}
+
+vec3 forestDriveMist(vec3 ray) {
+  vec3 d = normalize(ray);
+  float u = max(0.0, dot(d, FD_SUN));
+  float a = length(d - FD_SUN);
+  // Exact air.glsl golden-amber valley mist + cool blue twilight scatter (calibrated for single-gamma resolve!)
+  vec3 ambient = vec3(0.14, 0.21, 0.36) * (0.67 + 0.32 * u * u);
+  vec3 mist = vec3(0.76, 0.40, 0.14) * (0.36 + 0.88 * pow(u, 5.0) + 1.65 * exp(-a * 5.4));
+  return ambient * 0.38 + mist * 0.68;
+}
+
+vec3 forestDriveSky(vec3 rd) {
+  vec3 d = normalize(rd);
+  float h = max(0.0, d.y);
+  float mu = max(0.0, dot(d, FD_SUN));
+  float theta = length(d - FD_SUN);
+
+  // Exact sky.comp deep cobalt-indigo twilight zenith -> dusty rose-violet mid -> fiery amber sunset horizon!
+  vec3 zenith = vec3(0.026, 0.078, 0.245);
+  vec3 midSky = vec3(0.145, 0.235, 0.435);
+  vec3 warmBand = vec3(0.92, 0.46, 0.15);
+  vec3 horizGlow = vec3(1.18, 0.62, 0.21);
+  float low = 1.0 - smoothstep(0.02, 0.36, h);
+  vec3 col = mix(mix(midSky, zenith, smoothstep(0.14, 0.66, h)), warmBand, clamp(low * 0.72 + pow(mu, 5.5) * 0.38, 0.0, 1.0));
+  col = mix(col, horizGlow, (1.0 - smoothstep(0.0, 0.14, h)) * (0.50 + 0.50 * pow(mu, 2.0)));
+  // Blazing sunset solar aureole (sky.comp!)
+  col += vec3(1.15, 0.42, 0.088) * exp(-theta * 4.6) * 0.95;
+  col += vec3(2.80, 1.48, 0.44) * exp(-theta * 15.0) * 0.92;
+
+  // Dramatic sculpted rose-gold & silver-rim sunset cumulus clouds framing upper-left & top sky (cover.jpg!)
+  if (d.y > 0.04) {
+    vec2 plane = (d.xz / (d.y + 0.14)) * 1.35 + vec2(0.010 * uTime, -0.006 * uTime);
+    float cBase = fdSkyFbm(plane * vec2(0.82, 1.12) + vec2(3.4, -2.2));
+    float cBillow = fdSkyFbm(plane * vec2(2.10, 2.45) + vec2(cBase * 0.92, -cBase * 0.58));
+    float opening = smoothstep(0.13, 0.30, theta);
+    float heightEnv = smoothstep(0.08, 0.20, h) * (1.0 - smoothstep(0.54, 0.85, h));
+    float rho = smoothstep(0.40, 0.68, cBase * 0.62 + cBillow * 0.52) * heightEnv * (0.22 + 0.78 * opening);
+    if (rho > 0.004) {
+      vec2 sunOff = FD_SUN.xz * 0.16;
+      float cSun = fdSkyFbm((plane + sunOff) * vec2(0.82, 1.12) + vec2(3.4, -2.2));
+      float litEdge = exp(-max(0.0, cSun - 0.34) * 4.2);
+      float phase = 0.22 + 0.78 * pow(mu, 3.5) + 1.45 * pow(mu, 12.0);
+      vec3 direct = vec3(3.35, 1.48, 0.56) * phase * litEdge;
+      vec3 scatter = vec3(0.92, 0.34, 0.20) * (0.34 + 0.66 * phase) * (0.48 + 0.52 * litEdge);
+      vec3 shade = mix(vec3(0.085, 0.095, 0.185), vec3(0.24, 0.30, 0.48), smoothstep(0.12, 0.42, h));
+      vec3 cloudCol = direct * 0.72 + scatter * 0.64 + shade * (1.0 - 0.55 * litEdge);
+      col = mix(col, cloudCol, clamp(rho * 0.94, 0.0, 0.96));
+    }
+  }
+
+  // Crisp glowing low solar disc sitting cleanly in the mountain valley V-notch!
+  float sunDisc = smoothstep(0.99935, 0.99990, mu);
+  col += vec3(18.0, 11.8, 4.8) * sunDisc;
+  return col;
+}
+
+vec3 coastalTrailMist(vec3 ray) {
+  vec3 d = normalize(ray);
+  float u = max(0.0, dot(d, COAST_SUN));
+  float a = length(d - COAST_SUN);
+  vec3 coolSky = vec3(0.32, 0.38, 0.52);
+  vec3 warmGlow = vec3(0.96, 0.68, 0.38) * (0.45 + 0.85 * pow(u, 3.0) + 1.15 * exp(-a * 4.2));
+  return mix(coolSky, warmGlow, clamp(0.42 + 0.55 * pow(u, 1.6), 0.0, 1.0)) * 0.78;
+}
+
+vec3 coastalTrailSky(vec3 rd) {
+  vec3 d = normalize(rd);
+  float h = max(0.0, d.y);
+  float mu = max(0.0, dot(d, COAST_SUN));
+  float theta = length(d - COAST_SUN);
+
+  // Exact Jeju Coastal Trail Golden Sunset Palette (Images 1-8):
+  // Soft periwinkle-blue upper sky -> dusty lavender-blush mid -> luminous honey-peach horizon!
+  vec3 zenith = vec3(0.14, 0.25, 0.48);
+  vec3 midSky = vec3(0.34, 0.42, 0.58);
+  vec3 blushBand = vec3(0.84, 0.58, 0.46);
+  vec3 goldHoriz = vec3(1.24, 0.86, 0.46);
+  vec3 col = mix(midSky, zenith, smoothstep(0.12, 0.68, h));
+  float horizW = 1.0 - smoothstep(0.0, 0.36, h);
+  col = mix(col, blushBand, horizW * (0.55 + 0.35 * pow(mu, 1.5)));
+  col = mix(col, goldHoriz, (1.0 - smoothstep(0.0, 0.18, h)) * (0.52 + 0.48 * pow(mu, 2.2)));
+
+  // Soft wide golden sunset solar glow (exact luminous haze behind miscanthus plumes in Images 2, 4, 5-8!)
+  col += vec3(1.28, 0.78, 0.30) * exp(-theta * 3.6) * 0.82;
+  col += vec3(2.40, 1.68, 0.72) * exp(-theta * 11.5) * 0.95;
+
+  // Soft wispy peach-pink & lavender backlit coastal sunset clouds
+  if (d.y > 0.03) {
+    vec2 plane = (d.xz / (d.y + 0.16)) * 1.15 + vec2(-0.008 * uTime, 0.006 * uTime);
+    float c1 = fdSkyFbm(plane * vec2(0.85, 1.4) + vec2(-2.1, 4.7));
+    float c2 = fdSkyFbm(plane * vec2(2.0, 2.6) + vec2(c1 * 0.7, -c1 * 0.5));
+    float env = smoothstep(0.05, 0.22, h) * (1.0 - smoothstep(0.55, 0.88, h));
+    float rho = smoothstep(0.46, 0.76, c1 * 0.65 + c2 * 0.45) * env;
+    if (rho > 0.004) {
+      vec3 cLit = mix(vec3(0.95, 0.62, 0.52), vec3(1.85, 1.25, 0.72), pow(mu, 2.2));
+      vec3 cShade = vec3(0.32, 0.34, 0.48);
+      vec3 cloudCol = mix(cShade, cLit, clamp(0.35 + 0.65 * pow(mu, 1.4) + (1.0 - c1) * 0.35, 0.0, 1.0));
+      col = mix(col, cloudCol, clamp(rho * 0.78, 0.0, 0.82));
+    }
+  }
+
+  float sunDisc = smoothstep(0.9988, 0.99982, mu);
+  col += vec3(12.5, 9.6, 5.2) * sunDisc;
+  return col;
+}
+
+// Sunny tropical ocean sky <-> Forest Drive Sunset <-> Coastal Trail Sunset <-> Storm Passage!
 vec3 calmHorizonMist(vec3 ray) {
   float sunAz = pow(lightPath(ray, uAirSunDir), 5.0);
-  return mix(vec3(0.26, 0.56, 0.80), vec3(0.58, 0.78, 0.90), sunAz * 0.52);
+  vec3 trop = mix(vec3(0.26, 0.56, 0.80), vec3(0.58, 0.78, 0.90), sunAz * 0.52);
+  vec3 col = trop;
+  if (uForestDrive > 0.002) {
+    col = mix(col, forestDriveMist(ray), uForestDrive);
+  }
+  if (uCoastalTrail > 0.002) {
+    col = mix(col, coastalTrailMist(ray), uCoastalTrail);
+  }
+  return col;
 }
 vec3 calmSkyRadiance(vec3 rd) {
   vec3 d = normalize(rd);
-  float h = max(0.0, d.y);
-  vec3 zenith = vec3(0.045, 0.24, 0.56);
-  vec3 midSky = vec3(0.16, 0.48, 0.78);
-  vec3 horiz  = calmHorizonMist(d);
-  vec3 col = mix(horiz, midSky, smoothstep(0.0, 0.22, h));
-  col = mix(col, zenith, smoothstep(0.18, 0.82, h));
-  // Soft sunlit tropical cumulus wisps using sky.jpg luminance
-  float a = atan(d.x, -d.z);
-  float lift = min(0.95, 2.1 * h / (1.0 + 1.4 * h));
-  vec2 cuv = vec2(fract(a * 0.15915494 + uTime * 0.0025) * 0.90 + 0.05, 0.06 + lift * 0.82);
-  float cTex = texture2D(uSky, cuv).g;
-  float cloudMask = smoothstep(0.32, 0.76, cTex) * smoothstep(0.03, 0.20, h) * (1.0 - smoothstep(0.68, 0.96, h));
-  float sunDot = max(dot(d, uAirSunDir), 0.0);
-  vec3 cloudCol = mix(vec3(0.62, 0.76, 0.88), vec3(1.06, 0.99, 0.90), 0.45 + 0.55 * pow(sunDot, 2.5));
-  col = mix(col, cloudCol, cloudMask * 0.48);
-  // Warm sunlit haze & crisp solar disc
-  col += vec3(1.15, 0.86, 0.52) * pow(sunDot, 10.0) * 0.34;
-  col += vec3(2.4, 2.05, 1.55) * pow(sunDot, 220.0) * 1.15;
-  col += vec3(4.2, 3.8, 3.0) * smoothstep(0.9993, 0.99992, sunDot);
+  vec3 col = vec3(0.0);
+  float presetW = clamp(uForestDrive + uCoastalTrail, 0.0, 1.0);
+  if (presetW < 0.998) {
+    float h = max(0.0, d.y);
+    vec3 zenith = vec3(0.045, 0.24, 0.56);
+    vec3 midSky = vec3(0.16, 0.48, 0.78);
+    float sunAz = pow(lightPath(d, uAirSunDir), 5.0);
+    vec3 horiz = mix(vec3(0.26, 0.56, 0.80), vec3(0.58, 0.78, 0.90), sunAz * 0.52);
+    vec3 trop = mix(horiz, midSky, smoothstep(0.0, 0.22, h));
+    trop = mix(trop, zenith, smoothstep(0.18, 0.82, h));
+    float a = atan(d.x, -d.z);
+    float lift = min(0.95, 2.1 * h / (1.0 + 1.4 * h));
+    vec2 cuv = vec2(fract(a * 0.15915494 + uTime * 0.0025) * 0.90 + 0.05, 0.06 + lift * 0.82);
+    float cTex = texture2D(uSky, cuv).g;
+    float cloudMask = smoothstep(0.32, 0.76, cTex) * smoothstep(0.03, 0.20, h) * (1.0 - smoothstep(0.68, 0.96, h));
+    float sunDot = max(dot(d, uAirSunDir), 0.0);
+    vec3 cloudCol = mix(vec3(0.62, 0.76, 0.88), vec3(1.06, 0.99, 0.90), 0.45 + 0.55 * pow(sunDot, 2.5));
+    trop = mix(trop, cloudCol, cloudMask * 0.48);
+    trop += vec3(1.15, 0.86, 0.52) * pow(sunDot, 10.0) * 0.34;
+    trop += vec3(2.4, 2.05, 1.55) * pow(sunDot, 220.0) * 1.15;
+    trop += vec3(4.2, 3.8, 3.0) * smoothstep(0.9993, 0.99992, sunDot);
+    col = trop;
+  }
+  if (uForestDrive > 0.002) {
+    col = mix(col, forestDriveSky(d), uForestDrive);
+  }
+  if (uCoastalTrail > 0.002) {
+    col = mix(col, coastalTrailSky(d), uCoastalTrail);
+  }
   return col;
 }
 vec3 stormMist(vec3 ray) {

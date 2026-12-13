@@ -18,7 +18,7 @@ import { Chase } from './simulation/camera.ts'
 import { Encounters } from './simulation/encounters.ts'
 import { clamp, damp, smooth } from './simulation/math.ts'
 import { Vessel, type Helm } from './simulation/vessel.ts'
-import { creekCenterX, creekHalfWidth } from '../env/okinawa-creek.js'
+import { forestRoadX, riverWaterBounds } from '../env/okinawa-creek.js'
 
 export interface HelmInput {
   fwd: boolean
@@ -193,14 +193,14 @@ export async function createStormPassageUnified(
   }
 
   function enterForestRiver(
-    z = -142.0,
+    z = -206.0,
     heading: number | null = null,
-    { speed = 4.2, camYaw = 0.22, camTilt = 0.015, camRange = 17.6, keepStorm = false } = {},
+    { speed = 4.2, camYaw = 0.28, camTilt = 0.015, camRange = 17.8, keepStorm = false, xOverride = null as number | null } = {},
   ) {
     ocean.sea.rogue.amplitude = 0
     state.rogueAlert = false
-    const x = creekCenterX(z)
-    const hdg = heading !== null ? heading : Math.atan2(creekCenterX(z - 14) - x, 14)
+    const x = xOverride !== null ? xOverride : (z < -158 ? forestRoadX(z) - 26.0 : 0.0)
+    const hdg = heading !== null ? heading : -0.14
     vessel.resetAt(x, z, hdg)
     vessel.anchored = false
     vessel.speed = speed
@@ -217,6 +217,8 @@ export async function createStormPassageUnified(
       world.uStormMix.value = 0
       sharedUniforms.uStorm.value = 0
     }
+    sharedUniforms.uForestDrive.value = 1.0
+    world.uForestDrive.value = 1.0
     spray.resetSurface()
     chase.snap(camYaw, camTilt, camRange, hdg)
     ocean.sea.update(spTime, 0.05, state.stormLevel)
@@ -311,21 +313,22 @@ export async function createStormPassageUnified(
     spTime += safeDt
     world.uTime.value = spTime
 
-    // Distance from Coral Canyon / Reef sanctuary origin (0, 0) & Forest River status
+    // Distance from Coral Canyon / Reef sanctuary origin (0, 0) & Alpine Lake / Forest River status
     const distBay = Math.hypot(vessel.position.x, vessel.position.z)
     state.distFromBay = distBay
-    const cxHere = creekCenterX(vessel.position.z)
-    const hwHere = creekHalfWidth(vessel.position.z)
-    state.inRiver = vessel.position.z < -108 && Math.abs(vessel.position.x - cxHere) <= hwHere + 8
+    const wb = riverWaterBounds(vessel.position.z)
+    state.inRiver = vessel.position.z < -108 && vessel.position.x >= wb.minX - 10 && vessel.position.x <= wb.maxX + 10
     state.riverDist = state.inRiver ? Math.max(0, -106 - vessel.position.z) : 0
 
     // Organic open-sea storm buildup when sailing beyond sheltered reef bay (>145m) if not manually overridden
-    // Keep sheltered Alpine Forest River sunny & calm by default (player can still toggle Storm with Key T!)
+    // Keep sheltered Alpine Forest River & Mirror Lake golden-sunset calm by default (player can still toggle Storm with Key T!)
     const autoOpenSeaStorm = state.inRiver ? 0 : smooth(145, 340, distBay)
     state.stormTarget = state.manualStorm !== null ? state.manualStorm : autoOpenSeaStorm
     state.stormLevel = damp(state.stormLevel, state.stormTarget, 0.85, safeDt)
 
     world.uStormMix.value = state.stormLevel
+    world.uForestDrive.value = sharedUniforms.uForestDrive?.value ?? 0.0
+    world.uCoastalTrail.value = sharedUniforms.uCoastalTrail?.value ?? 0.0
     world.uLightsOn.value = state.lightsOn ? 1.0 : 0.0
 
     // 1. Step real 3-band JONSWAP IFFT ocean & offshore encounters & rogue wave

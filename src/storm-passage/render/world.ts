@@ -38,6 +38,8 @@ export function worldUniforms(maps: Awaited<ReturnType<typeof loadMaps>>) {
     uFlash: { value: 0 },
     uStorm: { value: 0 },
     uStormMix: { value: 0 },
+    uForestDrive: { value: 0 },
+    uCoastalTrail: { value: 0 },
     uLightsOn: { value: 1 },
     uCamWaveY: { value: 0 },
     uAirSunDir: { value: new Vector3(-0.42, 0.44, -0.79).normalize() },

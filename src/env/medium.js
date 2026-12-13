@@ -58,6 +58,8 @@ export function createSharedUniforms() {
     uOceanGI: { value: 1.0 },
     // Expedition Vessel & Storm Passage Weather Uniforms (0 = Calm Sunny Tropics, 1 = Full Storm Passage)
     uStorm: { value: 0.0 },
+    uForestDrive: { value: 0.0 },
+    uCoastalTrail: { value: 0.0 },
     uLightning: { value: 0.0 },
     uCamWaveY: { value: 0.0 },
     uRogueWave: { value: new THREE.Vector4(0, 0, -0.78, -0.62) },
@@ -196,6 +198,8 @@ uniform vec4 uWhaleWake1;
 uniform float uDiveTorchOn;
 uniform float uOceanGI;
 uniform float uStorm;
+uniform float uForestDrive;
+uniform float uCoastalTrail;
 uniform float uLightning;
 uniform float uCamWaveY;
 uniform vec4 uRogueWave;

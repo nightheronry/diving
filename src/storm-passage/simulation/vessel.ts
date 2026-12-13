@@ -1,5 +1,5 @@
 import { Euler, Quaternion, Vector3 } from 'three'
-import { creekCenterX, creekHalfWidth } from '../../env/okinawa-creek.js'
+import { riverWaterBounds } from '../../env/okinawa-creek.js'
 import { clamp, damp, smooth } from './math.ts'
 import type { Sea } from '../ocean/spectrum.ts'
 
@@ -101,24 +101,24 @@ export class Vessel {
     this.position.addScaledVector(this.course, dt)
 
     // ZERO open-sea boundaries (+Z, +X, -X are 100% infinite borderless ocean!).
-    // Along the northern island coast (z < -104), open the wide 316m navigable Forest River Gorge
-    // all the way to the Headwaters Waterfall Turning Basin (z = -410), while protecting outer coastal cliffs!
+    // Along the northern island coast (z < -104), open the wide 380m navigable Alpine Mirror Lake & Forest River
+    // right alongside the Lakeside Forest Highway all the way to the Grand Headwaters Waterfall Basin (z = -480)!
     if (this.position.z < -104 && Math.abs(this.position.x) < 960) {
-      const cx = creekCenterX(this.position.z)
-      const hw = creekHalfWidth(this.position.z)
-      const inRiverMouth = this.position.z >= -124 && Math.abs(this.position.x - cx) <= hw + 1.5
-      const inRiverDeep = this.position.z < -124 && Math.abs(this.position.x - cx) <= hw + 10.0
+      const { minX, maxX } = riverWaterBounds(this.position.z)
+      const inRiverMouth = this.position.z >= -124 && this.position.x >= minX - 1.5 && this.position.x <= maxX + 1.5
+      const inRiverDeep = this.position.z < -124 && this.position.x >= minX - 10.0 && this.position.x <= maxX + 10.0
       if (inRiverMouth || inRiverDeep) {
-        // Elastic riverbank clearance keeping the 3.8m-beam trawler cleanly off rocky shores & pier pilings
-        const navHalf = Math.max(6.8, hw - 3.6)
-        const dx = this.position.x - cx
-        if (Math.abs(dx) > navHalf) {
-          this.position.x = cx + Math.sign(dx) * navHalf
+        const navMin = minX + 3.6
+        const navMax = maxX - 3.6
+        if (this.position.x < navMin) {
+          this.position.x = navMin
+          this.speed *= 0.94
+        } else if (this.position.x > navMax) {
+          this.position.x = navMax
           this.speed *= 0.94
         }
-        // Headwaters Grand Waterfall Turning Basin boundary (52m wide for full 360° turn!)
-        if (this.position.z < -409.5) {
-          this.position.z = -409.5
+        if (this.position.z < -478.0) {
+          this.position.z = -478.0
           if (this.course.z < 0) this.speed *= 0.72
         }
       } else {

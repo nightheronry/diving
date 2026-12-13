@@ -20,6 +20,8 @@ export default defineConfig({
           if (
             id.includes('/src/env/okinawa-creek.js') ||
             id.includes('/src/env/forest-river-valley.js') ||
+            id.includes('/src/env/forest-drive-car.js') ||
+            id.includes('/src/env/coastal-trail.js') ||
             id.includes('/src/env/piscine-des-ormes.js')
           ) return 'island-coast';
           if (id.includes('/src/cybercreek/')) return 'cybercreek-engine';

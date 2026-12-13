@@ -112,7 +112,16 @@ let oceanMesh = null;
 let oceanAudio = null;
 let okinawaCreek = null;
 let forestRiverValley = null;
+let forestDriveCar = null;
+let coastalTrail = null;
+let coastalStrolling = false;
+let coastalStrollX = -56.0;
+let coastalActiveVista = 0;
 let piscineDesOrmes = null;
+const _FD_SUN_DIR = new THREE.Vector3(-0.4702, 0.0993, -0.8769).normalize();
+const _CT_SUN_DIR = new THREE.Vector3(-0.6200, 0.1450, 0.7711).normalize();
+const _fdSunWorld = new THREE.Vector3();
+const _fdSunProj = new THREE.Vector3();
 let seabedDetritus = null;
 let marineSnow = null;
 let vessel = null;
@@ -585,6 +594,10 @@ const postUniforms = {
   uPiscineSunW: { value: new THREE.Vector3(-0.71, 0.33, 0.62).normalize() },
   uPiscineAspect: { value: 16 / 9 },
   uPiscineTanHalfFov: { value: Math.tan(THREE.MathUtils.degToRad(31)) },
+  uForestSunUV: { value: new THREE.Vector2(0.34, 0.56) },
+  uForestSunVis: { value: 0.0 },
+  uCoastalSunUV: { value: new THREE.Vector2(0.32, 0.72) },
+  uCoastalSunVis: { value: 0.0 },
 };
 
 const postMat = new THREE.ShaderMaterial({
@@ -619,6 +632,10 @@ const postMat = new THREE.ShaderMaterial({
     uniform vec3 uPiscineSunW;
     uniform float uPiscineAspect;
     uniform float uPiscineTanHalfFov;
+    uniform vec2 uForestSunUV;
+    uniform float uForestSunVis;
+    uniform vec2 uCoastalSunUV;
+    uniform float uCoastalSunVis;
 
     ${MEDIUM_GLSL}
 
@@ -810,6 +827,74 @@ const postMat = new THREE.ShaderMaterial({
       return mix(c, filtered, 0.71 * smoothstep(0.055, 0.24, width));
     }
 
+    // Direct port of ammosu/forest-drive-bench (lens.glsl solarStreak() + ghosts() + resolve.comp tone()!)
+    float fdLineLobe(float y, float width) {
+      float px = max(uSceneTexel.x, 0.0004);
+      float fp = sqrt(width * width + 0.49 * px * px);
+      return exp(-(y * y) / max(fp * fp, 1e-8)) * (width / max(fp, 1e-5));
+    }
+
+    vec3 evalForestAnamorphicFlare(vec2 uv, float vis) {
+      if (vis < 0.002) return vec3(0.0);
+      float aspect = uPiscineAspect;
+      vec2 q = (uv - uForestSunUV) * vec2(1.0, 1.0 / max(aspect, 0.5));
+      vec2 src = (uForestSunUV - 0.5) * vec2(1.0, 1.0 / max(aspect, 0.5));
+      float t = abs(q.x);
+      float curve = src.y * q.x * (0.011 - 0.024 * q.x);
+      float y = q.y + curve;
+      float focus = 0.90 + 0.14 * clamp(length(src) * 2.2, 0.0, 1.0);
+      float endFade = 1.0 - smoothstep(0.18, 0.85, t);
+      float spread = 1.0 - 0.42 * smoothstep(0.05, 0.45, t);
+      float fall = exp(-t * (2.6 + t * 1.15)) * (0.34 + 0.66 * endFade);
+
+      // Exact razor-thin horizontal sapphire-blue cylindrical anamorphic streak (lens.glsl lines 48-55!)
+      float core = fdLineLobe(y, (0.00055 + 0.00040 * spread) * focus);
+      float blue = fdLineLobe(y + 0.00014, (0.0012 + 0.0015 * spread) * focus);
+      float wing = fdLineLobe(y + 0.00042, (0.0028 + 0.0038 * spread) * focus);
+      float broad = fdLineLobe(y, 0.011 * focus);
+      float amber = fdLineLobe(y - 0.00048, 0.0010 * focus);
+      vec3 streak = vec3(0.32, 0.64, 1.25) * core * 1.45
+        + vec3(0.06, 0.28, 0.92) * blue * 1.35
+        + vec3(0.022, 0.095, 0.34) * wing
+        + vec3(0.018, 0.036, 0.11) * broad
+        + vec3(0.62, 0.30, 0.09) * amber * exp(-t * 9.0);
+
+      // Golden solar radial halo + subtle chromatic anamorphic ghosts
+      float r = length(q);
+      vec3 halo = vec3(0.56, 0.26, 0.068) * (exp(-r * 12.0) * 0.85 + 0.55 * exp(-r * 34.0));
+      vec2 ghostPos = (uv - 0.5) * vec2(1.0, 1.0 / max(aspect, 0.5));
+      float g1 = exp(-pow(length((ghostPos + src * 0.62) / vec2(0.045, 0.058)), 2.0));
+      float g2 = exp(-pow(length((ghostPos + src * 1.15) / vec2(0.026, 0.035)), 2.0));
+      vec3 ghostCol = vec3(0.045, 0.11, 0.16) * g1 + vec3(0.11, 0.055, 0.032) * g2;
+      return (streak * fall + halo + ghostCol) * vis;
+    }
+
+    // Soft warm backlit coastal sunset sun-bloom (Images 2, 4, 5-8 — NO harsh horizontal car-lens streak!)
+    vec3 evalCoastalSunBloom(vec2 uv, float vis) {
+      if (vis < 0.002) return vec3(0.0);
+      vec2 q = (uv - uCoastalSunUV) * vec2(uPiscineAspect, 1.0);
+      float r = length(q);
+      vec3 warmCore = vec3(1.55, 1.05, 0.42) * exp(-r * 11.0) * 0.72;
+      vec3 peachVeil = vec3(0.95, 0.54, 0.22) * exp(-r * 3.4) * 0.28;
+      return (warmCore + peachVeil) * vis;
+    }
+
+    // Direct port of resolve.comp tone() warm-highlight / cool-shadow film print curve!
+    vec3 forestDriveTone(vec3 c) {
+      c = max(c, vec3(0.0));
+      float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      vec3 v = pow(c * vec3(0.997, 1.012, 1.023), vec3(0.889));
+      vec3 f = v / (v + vec3(0.309));
+      f = f * 1.062 - 0.017;
+      float value = dot(f, vec3(0.2126, 0.7152, 0.0722));
+      float strength = 0.966 + 0.072 * smoothstep(0.12, 0.63, value);
+      vec3 color = mix(vec3(value), f, strength);
+      color += vec3(0.019, 0.029, 0.044) * exp(-y * 7.3);
+      float hot = smoothstep(0.508, 0.915, value);
+      color += vec3(0.002, -0.004, -0.014) * hot;
+      return clamp(max(vec3(0.012, 0.019, 0.027), color), 0.0, 1.0);
+    }
+
     void main() {
       float uwCam = 1.0 - smoothstep(uCamWaveY - 0.12, uCamWaveY + 0.12, uCamPos.y);
       vec2 vc = vUv * 2.0 - 1.0;
@@ -918,16 +1003,26 @@ const postMat = new THREE.ShaderMaterial({
         hdr += evalPiscineSunStarburst(vUv) * uPiscineInside;
       }
 
-      // Soft optical vignette (morphs smoothly into exact Storm Passage film.glsl 0.186 vignette!)
+      // Soft optical vignette (morphs smoothly into Forest Drive, Coastal Trail & Storm Passage!)
+      float fdAir = uForestDrive * (1.0 - uwCam) * (1.0 - stormAir) * (1.0 - uPiscineInside);
+      float ctAir = uCoastalTrail * (1.0 - uwCam) * (1.0 - stormAir) * (1.0 - uPiscineInside);
+      if (fdAir > 0.005) {
+        hdr += evalForestAnamorphicFlare(vUv, uForestSunVis * fdAir);
+      }
+      if (ctAir > 0.005) {
+        hdr += evalCoastalSunBloom(vUv, uCoastalSunVis * ctAir);
+      }
       float calmVig = mix(mix(0.12, 0.17, uOceanCinemaActive), 0.26, uPiscineInside);
+      calmVig = mix(calmVig, 0.22, max(fdAir, ctAir));
       float vigStrength = mix(calmVig, 0.186, stormAir);
       hdr *= 1.0 - vigStrength * r2;
 
-      // Depth-adaptive exposure in Calm/Underwater -> exact Storm Passage uStormIris in Storm!
+      // Depth-adaptive exposure in Calm/Underwater -> ACES -> Storm Passage -> exact display-sRGB forestDriveTone()!
       float ek = smoothstep(1.5, 26.0, max(0.0, uWaveHeight - uCamPos.y));
       float baseExpo = mix(mix(1.04, 1.12, uPiscineInside), 1.10 * (0.88 + 0.12 * ek), uwCam);
+      baseExpo = mix(baseExpo, 0.96, ctAir);
       vec3 calmHdr = hdr * baseExpo * autoExpMult;
-      if (uOceanCinemaActive > 0.5 && uPiscineInside < 0.5 && stormAir < 0.99) {
+      if (uOceanCinemaActive > 0.5 && uPiscineInside < 0.5 && stormAir < 0.99 && fdAir < 0.5 && ctAir < 0.5) {
         float lum = dot(max(calmHdr, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
         float shadowToe = 1.0 - smoothstep(0.02, 0.34, lum);
         vec3 uwBalance = mix(vec3(1.03, 1.01, 0.98), vec3(0.82, 1.00, 1.12), shadowToe * uwCam);
@@ -937,8 +1032,11 @@ const postMat = new THREE.ShaderMaterial({
       vec3 stormHdr = hdr * uStormIris;
       vec3 mapped = mix(acesFilmic(calmHdr), stormGrade(stormHdr), stormAir);
 
-      // Output gamma 1/2.2 + subtle organic sensor grain / Storm Passage film dither
+      // Output gamma 1/2.2 FIRST, THEN blend display-sRGB forestDriveTone() (NO DOUBLE GAMMA!)
       vec3 srgb = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
+      if (fdAir > 0.002) {
+        srgb = mix(srgb, forestDriveTone(hdr * 0.72), fdAir);
+      }
       float dither = (ign(gl_FragCoord.xy + fract(uTime * 17.3) * 13.0) - 0.5);
       float grainAmp = mix(
         mix(1.2 / 255.0, 2.6 / 255.0 * (1.0 - 0.65 * dot(srgb, vec3(0.3, 0.6, 0.1))), uOceanCinemaActive),
@@ -1220,6 +1318,7 @@ function applyPerfSettings() {
 
   if (okinawaCreek?.setQuality) okinawaCreek.setQuality(perfState.quality);
   if (forestRiverValley?.setQuality) forestRiverValley.setQuality(perfState.quality);
+  if (coastalTrail?.setQuality) coastalTrail.setQuality(perfState.quality);
   if (piscineDesOrmes?.setQuality) piscineDesOrmes.setQuality(perfState.quality);
   if (oceanCinema) oceanCinema.setQuality(perfState.quality);
   if (seabedDetritus) seabedDetritus.setQuality(perfState.quality);
@@ -1634,6 +1733,7 @@ function syncBoatBarUI() {
 
 function boardVessel() {
   if (!vessel) return;
+  if (forestDriveCar?.state.driving) forestDriveCar.exitCar();
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
   if (cyberCreek) cyberCreek.stopFollow();
   if (document.pointerLockElement) document.exitPointerLock?.();
@@ -1707,8 +1807,44 @@ boatDiveBtn?.addEventListener('click', (e) => {
   disembarkVessel({ moveCamera: true });
 });
 
-function enterForestRiverCruise(z = -152.0, heading = null, opts = {}) {
+function enterForestDriveMode(zStart = -214.0, autoCruise = true) {
+  if (!forestDriveCar) return;
+  if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
+  if (cyberCreek) cyberCreek.stopFollow();
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  flyBlend = null;
+  _velocity.set(0, 0, 0);
+  if (vessel) vessel.setStormMode(0, true);
+  sharedUniforms.uForestDrive.value = 1.0;
+  forestDriveCar.enterCar(zStart, autoCruise);
+  activeVp = 17;
+  vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 17));
+  if (oceanCinema) oceanCinema.resetHistory();
+  syncBoatBarUI();
+}
+
+function exitForestDriveMode() {
+  if (!forestDriveCar || !forestDriveCar.state.driving) return;
+  forestDriveCar.exitCar();
+  camera.fov = 62;
+  camera.updateProjectionMatrix();
+  syncBoatBarUI();
+}
+
+window.__drive = {
+  enter: (zStart = -214.0, autoCruise = true) => enterForestDriveMode(zStart, autoCruise),
+  exit: () => exitForestDriveMode(),
+  setZ: (z, autoCruise = false) => {
+    if (!forestDriveCar) return;
+    forestDriveCar.enterCar(z, autoCruise);
+  },
+  getState: () => forestDriveCar ? ({ ...forestDriveCar.state }) : null,
+};
+
+function enterForestRiverCruise(z = -206.0, heading = null, opts = {}) {
   if (!vessel) return;
+  if (forestDriveCar?.state.driving) exitForestDriveMode();
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
   if (cyberCreek) cyberCreek.stopFollow();
   if (document.pointerLockElement) document.exitPointerLock?.();
@@ -1722,11 +1858,11 @@ function enterForestRiverCruise(z = -152.0, heading = null, opts = {}) {
 }
 
 window.__river = {
-  enter: (z = -142.0, heading = null, opts = {}) => enterForestRiverCruise(z, heading, opts),
-  atPier: () => enterForestRiverCruise(-138.0, null, { speed: 3.8, camYaw: 0.22, camTilt: 0.015, camRange: 17.6 }),
-  atBridge: () => enterForestRiverCruise(-196.0, null, { speed: 4.5, camYaw: 0.18, camTilt: 0.01, camRange: 17.8 }),
-  atLookout: () => enterForestRiverCruise(-284.0, null, { speed: 4.2, camYaw: -0.22, camTilt: 0.015, camRange: 17.8 }),
-  atBasin: () => enterForestRiverCruise(-372.0, 0.0, { speed: 1.8, camYaw: 0.22, camTilt: 0.01, camRange: 18.8 }),
+  enter: (z = -206.0, heading = null, opts = {}) => enterForestRiverCruise(z, heading, opts),
+  atPier: () => enterForestRiverCruise(-156.0, -0.05, { speed: 3.6, camYaw: 0.24, camTilt: 0.015, camRange: 17.6, xOverride: -2.0 }),
+  atLake: () => enterForestRiverCruise(-214.0, -0.16, { speed: 4.2, camYaw: 0.28, camTilt: 0.015, camRange: 17.8, xOverride: -14.0 }),
+  atBridge: () => enterForestRiverCruise(-412.0, 0.0, { speed: 4.5, camYaw: 0.18, camTilt: 0.01, camRange: 18.0, xOverride: 0.0 }),
+  atBasin: () => enterForestRiverCruise(-462.0, 0.0, { speed: 1.8, camYaw: 0.22, camTilt: 0.01, camRange: 18.8, xOverride: 0.0 }),
 };
 
 window.__vessel = {
@@ -1826,11 +1962,139 @@ window.__humpback = {
   }) : null,
 };
 
+const coastalBarEl = document.getElementById('coastal-bar');
+const coastalVpBtns = Array.from(document.querySelectorAll('#coastal-bar [data-ct-vp]'));
+const coastalStrollBtn = document.getElementById('ct-stroll-btn');
+const coastalExitBtn = document.getElementById('ct-exit-btn');
+
+function syncCoastalBarUI() {
+  if (!coastalBarEl) return;
+  const visible =
+    sharedUniforms.uCoastalTrail.value > 0.35 &&
+    !afterlightOpen &&
+    !(vessel && vessel.state.piloting) &&
+    !(forestDriveCar && forestDriveCar.state.driving) &&
+    ccdBlend < 0.35;
+  coastalBarEl.classList.toggle('visible', visible);
+  coastalBarEl.setAttribute('aria-hidden', visible ? 'false' : 'true');
+  coastalVpBtns.forEach((b, i) => b.classList.toggle('active', !coastalStrolling && i === coastalActiveVista));
+  if (coastalStrollBtn) {
+    coastalStrollBtn.classList.toggle('active', coastalStrolling);
+    coastalStrollBtn.textContent = coastalStrolling ? '⏸️ 停止漫步' : '🚶 漫步巡遊';
+  }
+}
+
+function enterCoastalTrailVista(vistaIdx = 2, instant = true, stroll = false) {
+  if (!coastalTrail) return;
+  if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
+  if (forestDriveCar?.state.driving) exitForestDriveMode();
+  if (cyberCreek) cyberCreek.stopFollow();
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  if (vessel) vessel.setStormMode(0, true);
+  flyBlend = null;
+  _velocity.set(0, 0, 0);
+
+  const idx = THREE.MathUtils.clamp(vistaIdx, 0, coastalTrail.VISTAS.length - 1);
+  coastalActiveVista = idx;
+  coastalStrolling = !!stroll;
+  const v = coastalTrail.VISTAS[idx];
+  const dx = v.look[0] - v.pos[0];
+  const dy = v.look[1] - v.pos[1];
+  const dz = v.look[2] - v.pos[2];
+  const targetYaw = Math.atan2(-dx, -dz);
+  const targetPitch = Math.atan2(dy, Math.hypot(dx, dz));
+  coastalStrollX = v.pos[0];
+
+  sharedUniforms.uForestDrive.value = 0.0;
+  sharedUniforms.uCoastalTrail.value = 1.0;
+  camera.fov = 56;
+  camera.updateProjectionMatrix();
+
+  if (instant) {
+    camera.position.set(v.pos[0], v.pos[1], v.pos[2]);
+    yaw = targetYaw;
+    pitch = targetPitch;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  } else {
+    let dyaw = targetYaw - yaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    flyBlend = {
+      startPos: camera.position.clone(),
+      endPos: new THREE.Vector3(v.pos[0], v.pos[1], v.pos[2]),
+      startYaw: yaw,
+      endYaw: yaw + dyaw,
+      startPitch: pitch,
+      endPitch: targetPitch,
+      t: 0,
+    };
+  }
+  activeVp = 18;
+  vpButtons.forEach((btn, i) => btn.classList.toggle('active', i === 18));
+  if (oceanCinema) oceanCinema.resetHistory();
+  syncBoatBarUI();
+  syncCoastalBarUI();
+}
+
+coastalVpBtns.forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    unlockAudio();
+    enterCoastalTrailVista(Number(btn.dataset.ctVp), false, false);
+  });
+});
+coastalStrollBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  unlockAudio();
+  if (!coastalStrolling) {
+    coastalStrollX = THREE.MathUtils.clamp(camera.position.x, -168.0, -54.0);
+    if (coastalStrollX < -160.0) coastalStrollX = -56.0;
+    coastalStrolling = true;
+  } else {
+    coastalStrolling = false;
+  }
+  syncCoastalBarUI();
+});
+coastalExitBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  coastalStrolling = false;
+  setViewpoint(5, false);
+});
+
+window.__coastalTrail = {
+  enter: (vistaIdx = 2, instant = true) => enterCoastalTrailVista(vistaIdx, instant, false),
+  orchard: () => enterCoastalTrailVista(0, true, false),
+  meadow: () => enterCoastalTrailVista(1, true, false),
+  cliff: () => enterCoastalTrailVista(2, true, false),
+  stroll: (on = true) => { coastalStrolling = !!on; syncCoastalBarUI(); },
+};
+
 function setViewpoint(index, instant = false) {
   if (!VIEWPOINTS.length || !terrain) return;
-  if (index === 16) {
-    enterForestRiverCruise(-138.0, null, { speed: 3.8, camYaw: 0.22, camTilt: 0.015, camRange: 17.6 });
+  coastalStrolling = false;
+  if (index === 18) {
+    const farFromTrail = Math.hypot(camera.position.x + 115.0, camera.position.z + 115.0) > 65.0;
+    enterCoastalTrailVista(2, instant || farFromTrail, false);
     return;
+  }
+  sharedUniforms.uCoastalTrail.value = 0.0;
+  syncCoastalBarUI();
+  const baseFov = camera.aspect < 1.0 ? THREE.MathUtils.clamp(62 / Math.sqrt(camera.aspect), 62, 84) : 62;
+  if (Math.abs(camera.fov - baseFov) > 0.2) {
+    camera.fov = baseFov;
+    camera.updateProjectionMatrix();
+  }
+  if (index === 17) {
+    enterForestDriveMode(-214.0, true);
+    return;
+  }
+  if (index === 16) {
+    enterForestRiverCruise(-214.0, -0.16, { speed: 4.2, camYaw: 0.28, camTilt: 0.015, camRange: 17.8, xOverride: -14.0 });
+    return;
+  }
+  if (forestDriveCar?.state.driving) {
+    exitForestDriveMode();
   }
   if (index === 15) {
     flyToHumpbackWhale(instant);
@@ -2425,10 +2689,15 @@ window.addEventListener('keydown', (e) => {
     vessel.toggleLights();
     syncBoatBarUI();
   }
-  if (e.code === 'KeyE' && vessel && !afterlightOpen && ccdBlend < 0.35) {
-    if (vessel.state.piloting) {
+  if (e.code === 'Space' && forestDriveCar?.state.driving) {
+    forestDriveCar.state.autoCruise = !forestDriveCar.state.autoCruise;
+  }
+  if (e.code === 'KeyE' && !afterlightOpen && ccdBlend < 0.35) {
+    if (forestDriveCar?.state.driving) {
+      exitForestDriveMode();
+    } else if (vessel && vessel.state.piloting) {
       disembarkVessel({ moveCamera: true });
-    } else if (vessel.getLadderDistance(camera.position) < 9.5) {
+    } else if (vessel && vessel.getLadderDistance(camera.position) < 9.5) {
       boardVessel();
     }
   }
@@ -2478,7 +2747,13 @@ let frameCount = 0;
 
 function updateCameraAndUniforms(dt, elapsed) {
   const pilotingBoat = !!(vessel && vessel.state.piloting);
-  if (pilotingBoat) {
+  const drivingCar = !!(forestDriveCar && forestDriveCar.state.driving);
+  if (drivingCar) {
+    _velocity.set(0, 0, 0);
+    const eul = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+    yaw = eul.y;
+    pitch = eul.x;
+  } else if (pilotingBoat) {
     vessel.updateHelmCamera(camera, dt);
     _velocity.set(0, 0, 0);
     // Sync yaw/pitch from helm camera so disembarking preserves smooth look continuity
@@ -2551,7 +2826,29 @@ function updateCameraAndUniforms(dt, elapsed) {
     if (_moveDir.lengthSq() > 1e-4) {
       _moveDir.normalize();
       if (cyberCreek && cyberCreek.isFollowing()) cyberCreek.stopFollow();
+      if (coastalStrolling) {
+        coastalStrolling = false;
+        syncCoastalBarUI();
+      }
     }
+    if (coastalStrolling && okinawaCreek?.coastalTrailZ && okinawaCreek?.coastalTrailY) {
+      coastalStrollX -= dt * 3.8;
+      if (coastalStrollX < -168.0) coastalStrollX = -54.0;
+      const cz = okinawaCreek.coastalTrailZ(coastalStrollX);
+      const cy = okinawaCreek.coastalTrailY(coastalStrollX) + 1.70 + Math.sin(elapsed * 6.4) * 0.032;
+      camera.position.set(coastalStrollX, cy, cz);
+      const lx = coastalStrollX - 18.0;
+      const lz = okinawaCreek.coastalTrailZ(lx) + THREE.MathUtils.smoothstep(-coastalStrollX, 90.0, 145.0) * 6.5;
+      const ly = okinawaCreek.coastalTrailY(lx) + 1.25;
+      const tYaw = Math.atan2(-(lx - coastalStrollX), -(lz - cz));
+      const tPitch = Math.atan2(ly - cy, Math.hypot(lx - coastalStrollX, lz - cz));
+      let dy = tYaw - yaw;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      yaw += dy * (1.0 - Math.exp(-dt * 3.5));
+      pitch += (tPitch - pitch) * (1.0 - Math.exp(-dt * 3.5));
+      _velocity.set(0, 0, 0);
+    } else {
     // Touch: scale smoothly by joystick magnitude / 1-finger cruise, and sprint when boosting or 2 fingers
     const joyMag = hasJoy ? Math.min(1.0, Math.hypot(joyX, joyY)) : 0.85;
     if (hasJoy || touchId >= 0 || mobileUp || mobileDown) {
@@ -2569,12 +2866,61 @@ function updateCameraAndUniforms(dt, elapsed) {
       okinawaCreek.resolveCollision(camera.position, 1.15);
     }
     if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
+    }
   }
 
-  if (!pilotingBoat) {
+  if (!pilotingBoat && !drivingCar) {
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
   }
   camera.updateMatrixWorld();
+
+  // Smoothly blend Forest Drive sunset & Volcanic Coastal Trail golden sunset based on player location!
+  const aboveWaterMask = THREE.MathUtils.smoothstep(camera.position.y, -0.35, 0.55);
+  const inCoastTrailX = THREE.MathUtils.smoothstep(-camera.position.x, 38.0, 52.0) * (1.0 - THREE.MathUtils.smoothstep(-camera.position.x, 182.0, 206.0));
+  const inCoastTrailZ = THREE.MathUtils.smoothstep(-camera.position.z, 92.0, 104.0) * (1.0 - THREE.MathUtils.smoothstep(-camera.position.z, 138.0, 152.0));
+  const inCoastTrailY = THREE.MathUtils.smoothstep(camera.position.y, 4.5, 9.0);
+  const targetCT = (!drivingCar && !pilotingBoat && !afterlightOpen) ? (inCoastTrailX * inCoastTrailZ * inCoastTrailY) : 0.0;
+
+  const inValleyZ = THREE.MathUtils.smoothstep(-camera.position.z, 136.0, 174.0);
+  const targetFD = (drivingCar ? 1.0 : inValleyZ * aboveWaterMask * (1.0 - targetCT)) * (afterlightOpen ? 0.0 : 1.0);
+  sharedUniforms.uForestDrive.value = THREE.MathUtils.lerp(
+    sharedUniforms.uForestDrive.value,
+    targetFD,
+    drivingCar ? 1.0 : 1.0 - Math.exp(-dt * 4.5)
+  );
+  sharedUniforms.uCoastalTrail.value = THREE.MathUtils.lerp(
+    sharedUniforms.uCoastalTrail.value,
+    targetCT,
+    1.0 - Math.exp(-dt * 5.0)
+  );
+  if (sharedUniforms.uForestDrive.value > 0.005) {
+    _fdSunWorld.copy(camera.position).addScaledVector(_FD_SUN_DIR, 600.0);
+    _fdSunProj.copy(_fdSunWorld).project(camera);
+    const frontFace = _fdSunProj.z < 1.0 && _fdSunProj.z > -1.0;
+    const sx = _fdSunProj.x * 0.5 + 0.5;
+    const sy = _fdSunProj.y * 0.5 + 0.5;
+    postMat.uniforms.uForestSunUV.value.set(sx, sy);
+    const edgeVis =
+      (1.0 - THREE.MathUtils.smoothstep(Math.abs(sx - 0.5), 0.48, 0.78)) *
+      (1.0 - THREE.MathUtils.smoothstep(Math.abs(sy - 0.5), 0.45, 0.72));
+    postMat.uniforms.uForestSunVis.value = frontFace ? edgeVis : 0.0;
+  } else {
+    postMat.uniforms.uForestSunVis.value = 0.0;
+  }
+  if (sharedUniforms.uCoastalTrail.value > 0.005) {
+    _fdSunWorld.copy(camera.position).addScaledVector(_CT_SUN_DIR, 600.0);
+    _fdSunProj.copy(_fdSunWorld).project(camera);
+    const frontFace = _fdSunProj.z < 1.0 && _fdSunProj.z > -1.0;
+    const sx = _fdSunProj.x * 0.5 + 0.5;
+    const sy = _fdSunProj.y * 0.5 + 0.5;
+    postMat.uniforms.uCoastalSunUV.value.set(sx, sy);
+    const edgeVis =
+      (1.0 - THREE.MathUtils.smoothstep(Math.abs(sx - 0.5), 0.52, 0.84)) *
+      (1.0 - THREE.MathUtils.smoothstep(Math.abs(sy - 0.5), 0.48, 0.78));
+    postMat.uniforms.uCoastalSunVis.value = frontFace ? edgeVis : 0.0;
+  } else {
+    postMat.uniforms.uCoastalSunVis.value = 0.0;
+  }
 
   // Compute exact synchronized 3-band JONSWAP IFFT sea-surface Y directly at camera XZ!
   const baseWaveH = sharedUniforms.uWaveHeight.value;
@@ -2685,6 +3031,7 @@ function updateCameraAndUniforms(dt, elapsed) {
 
   if (frameCount % 8 === 0) {
     if (vessel) syncBoatBarUI();
+    syncCoastalBarUI();
     const p = camera.position;
     if (depthValEl) {
       const relY = p.y - sharedUniforms.uCamWaveY.value;
@@ -2692,7 +3039,13 @@ function updateCameraAndUniforms(dt, elapsed) {
     }
     if (zoneValEl) {
       let zName = 'Open Coral Reef';
-      if (vessel && vessel.state.piloting) {
+      if (forestDriveCar && forestDriveCar.state.driving) {
+        const modeTag = forestDriveCar.state.autoCruise ? '自動巡航' : '手動駕駛';
+        zName = `🚗 森林公路 · 夕陽林道 ${forestDriveCar.state.kmh} km/h (${modeTag})`;
+      } else if (sharedUniforms.uCoastalTrail.value > 0.45) {
+        const segTag = p.x > -86 ? '橘園石牆' : p.x > -126 ? '金色芒草坡' : '玄武岩海崖';
+        zName = `🍊 火山海岸步道 · ${segTag}`;
+      } else if (vessel && vessel.state.piloting) {
         const dBay = Math.round(vessel.state.distFromBay);
         if (vessel.state.inRiver) {
           if (vessel.state.stormLevel > 0.35) {
@@ -2934,6 +3287,9 @@ function animate(now = performance.now()) {
     _helmControls.left = keys.has('KeyA') || keys.has('ArrowLeft') || (joyTouchId !== null && joyX < -0.15);
     _helmControls.right = keys.has('KeyD') || keys.has('ArrowRight') || (joyTouchId !== null && joyX > 0.15);
     vessel.update(dt, elapsed, _helmControls, camera, waterHeightfield, { ccdBlend, afterlightOpen });
+    if (forestDriveCar) {
+      forestDriveCar.update(dt, elapsed, _helmControls, camera);
+    }
   }
   waterHeightfield.update(dt, camera.position, whalePod);
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
@@ -2948,10 +3304,11 @@ function animate(now = performance.now()) {
   // Strictly gated off while piloting the surface Expedition Trawler so boats cruise freely up the 316m Forest River!
   if (cyberCreek) {
     const pilotingBoat = Boolean(vessel && vessel.state.piloting);
+    const drivingCar = Boolean(forestDriveCar && forestDriveCar.state.driving);
     const zEnter = THREE.MathUtils.smoothstep(-camera.position.z, 114.5, 122.5);
     const xChannel = 1.0 - THREE.MathUtils.smoothstep(Math.abs(camera.position.x), 8.5, 16.0);
     const uwMask = 1.0 - THREE.MathUtils.smoothstep(camera.position.y, -0.28, -0.05);
-    ccdBlend = pilotingBoat ? 0.0 : (cyberCreek.isFollowing() ? 1.0 : zEnter * xChannel * uwMask);
+    ccdBlend = (pilotingBoat || drivingCar) ? 0.0 : (cyberCreek.isFollowing() ? 1.0 : zEnter * xChannel * uwMask);
     if (ccdCanvasEl) {
       ccdCanvasEl.style.opacity = ccdBlend > 0.002 ? ccdBlend.toFixed(4) : '0';
     }
@@ -3005,6 +3362,9 @@ function animate(now = performance.now()) {
   }
   if (piscineDesOrmes) {
     piscineDesOrmes.renderPrePasses(renderer, scene, camera, backdropMesh);
+  }
+  if (forestDriveCar && forestDriveCar.state.driving) {
+    forestDriveCar.renderMirrorPass(renderer, scene, oceanScene);
   }
 
   // 3. Render Opaque Underwater/Above-Water Scene into Refraction Target (for Snell & Water Refraction)
@@ -3114,6 +3474,8 @@ async function boot() {
       sandMod,
       creekMod,
       forestMod,
+      carMod,
+      coastalMod,
       piscineMod,
       ecologyMod,
       wildlifeMod,
@@ -3128,6 +3490,8 @@ async function boot() {
       import('./env/deformable-sand.js'),
       import('./env/okinawa-creek.js'),
       import('./env/forest-river-valley.js'),
+      import('./env/forest-drive-car.js'),
+      import('./env/coastal-trail.js'),
       import('./env/piscine-des-ormes.js'),
       import('./coral-system.js'),
       import('./shark-system.js'),
@@ -3179,14 +3543,23 @@ async function boot() {
     oceanScene.add(marineSnow.points);
     oceanCinema.setQuality(perfState.quality);
 
-    const { compileOkinawaCreek } = creekMod;
+    const { compileOkinawaCreek, coastalTrailZ, coastalTrailY } = creekMod;
     okinawaCreek = compileOkinawaCreek(sharedUniforms);
+    okinawaCreek.coastalTrailZ = coastalTrailZ;
+    okinawaCreek.coastalTrailY = coastalTrailY;
     okinawaCreek.setQuality?.(perfState.quality);
     scene.add(okinawaCreek.group);
 
     forestRiverValley = forestMod.compileForestRiverValley(sharedUniforms);
     forestRiverValley.setQuality?.(perfState.quality);
     scene.add(forestRiverValley.group);
+
+    forestDriveCar = carMod.createForestDriveCar(sharedUniforms);
+    scene.add(forestDriveCar.cockpitGroup, forestDriveCar.parkedCar);
+
+    coastalTrail = coastalMod.compileCoastalTrail(sharedUniforms);
+    coastalTrail.setQuality?.(perfState.quality);
+    scene.add(coastalTrail.group);
 
     piscineDesOrmes = piscineMod.compilePiscineDesOrmes(sharedUniforms);
     piscineDesOrmes.setQuality?.(perfState.quality);
