@@ -656,9 +656,11 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
           col += CCD_SUNC * pow(max(dot(bn, H), 0.0), specPow) * specStr;
 
           vec3 viewDir = normalize(p - uCamPos);
-          vec3 skyHorizon = mix(vec3(0.18, 0.52, 0.86), vec3(0.045, 0.24, 0.68), ss(0.0, 0.18, max(viewDir.y, 0.0)));
-          float haze = clamp((1.0 - exp(-dist * 0.0021)) * 0.72 + ss(460.0, 880.0, dist) * 0.96, 0.0, 1.0);
-          col = mix(col, skyHorizon, haze);
+          vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+          col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
+          float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0028 + 0.0014 * uStorm));
+          float calmHaze = clamp((1.0 - exp(-dist * 0.0014)) * 0.72 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
+          col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
           if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
         } else {
           vec3 caus = causRGB(p, dist);
@@ -908,9 +910,11 @@ function createCcdRockMaterial(sharedUniforms, ccdNoiseTex) {
           vec3 H = normalize(V + CCD_SUN);
           col += CCD_SUNC * pow(max(dot(bn, H), 0.0), mix(36.0, 130.0, wet)) * mix(0.035, 0.34, wet) * (1.0 - mm * 0.75);
           vec3 viewDir = normalize(p - uCamPos);
-          vec3 skyHorizon = mix(vec3(0.18, 0.52, 0.86), vec3(0.045, 0.24, 0.68), ss(0.0, 0.18, max(viewDir.y, 0.0)));
-          float haze = clamp((1.0 - exp(-dist * 0.0021)) * 0.72 + ss(460.0, 880.0, dist) * 0.96, 0.0, 1.0);
-          col = mix(col, skyHorizon, haze);
+          vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+          col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
+          float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0028 + 0.0014 * uStorm));
+          float calmHaze = clamp((1.0 - exp(-dist * 0.0014)) * 0.72 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
+          col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
           if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
         } else {
           vec3 caus = causRGB(p, dist);
@@ -1234,8 +1238,10 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
           col += CCD_SUNC * (sparkle * 0.38 + fres * 0.20);
 
           float dist = length(uCamPos - vWPos);
-          float haze = 1.0 - exp(-dist * 0.0018);
-          col = mix(col, vec3(0.46, 0.72, 0.88), haze * 0.38);
+          col *= mix(1.0, 0.25 + uLightning * 0.45, uStorm);
+          vec3 wfMist = mix(vec3(0.46, 0.72, 0.88), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+          float haze = 1.0 - exp(-dist * mix(0.0018, 0.0038, uStorm));
+          col = mix(col, wfMist, haze * mix(0.38, 0.92, uStorm));
 
           fragColor = vec4(col, clamp(alpha, 0.0, 0.95));
         }
@@ -1372,11 +1378,11 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
 
         vec3 col = mix(vec3(0.45, 0.84, 0.86), vec3(1.12, 1.18, 1.22), clamp(boil + surf * 0.8 + 0.32, 0.0, 1.0));
         float dist = length(uCamPos - vWPos);
-        vec3 viewDir = normalize(vWPos - uCamPos);
-        vec3 skyHorizon = mix(vec3(0.18, 0.52, 0.86), vec3(0.045, 0.24, 0.68), ss(0.0, 0.18, max(viewDir.y, 0.0)));
-        float haze = clamp((1.0 - exp(-dist * 0.0021)) * 0.72 + ss(460.0, 860.0, dist) * 0.96, 0.0, 1.0);
+        col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
+        vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+        float haze = clamp((1.0 - exp(-dist * mix(0.0018, 0.0038, uStorm))) * mix(0.72, 0.96, uStorm) + ss(460.0, 860.0, dist) * 0.96, 0.0, 1.0);
         col = mix(col, skyHorizon, haze);
-        alpha *= (1.0 - ss(480.0, 820.0, dist));
+        alpha *= (1.0 - ss(480.0, 820.0, dist)) * mix(1.0, 0.65, uStorm);
         fragColor = vec4(col, alpha);
       }
     `,
@@ -1493,6 +1499,8 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
     `,
     fragmentShader: /* glsl */ `
       precision highp float;
+      uniform float uStorm;
+      uniform float uLightning;
       in float vIsMist;
       in float vAlpha;
       in float vSunBoost;
@@ -1509,6 +1517,7 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         vec3 col = vIsMist > 0.5
           ? vec3(0.88, 0.96, 0.99) * (0.94 + 0.16 * vSunBoost)
           : vec3(1.18, 1.24, 1.28) * vSunBoost;
+        col *= mix(1.0, 0.24 + uLightning * 0.42, uStorm);
         fragColor = vec4(col, a);
       }
     `,
@@ -1726,9 +1735,11 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
 
         float dist = length(uCamPos - vWPos);
         vec3 viewDir = normalize(vWPos - uCamPos);
-        vec3 skyHorizon = mix(vec3(0.18, 0.52, 0.86), vec3(0.045, 0.24, 0.68), ss(0.0, 0.18, max(viewDir.y, 0.0)));
-        float haze = clamp((1.0 - exp(-dist * 0.0021)) * 0.72 + ss(460.0, 860.0, dist) * 0.96, 0.0, 1.0);
-        col = mix(col, skyHorizon, haze);
+        vec3 skyHorizon = mix(vec3(0.26, 0.56, 0.80), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+        col *= mix(1.0, 0.22 + uLightning * 0.42, uStorm);
+        float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0028 + 0.0014 * uStorm));
+        float calmHaze = clamp((1.0 - exp(-dist * 0.0014)) * 0.72 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
+        col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
         if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, vWPos);
 
         fragColor = vec4(col, 1.0);

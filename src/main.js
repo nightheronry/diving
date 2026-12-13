@@ -15,9 +15,8 @@ import {
 import { OceanCinemaPipeline } from './env/ocean-cinema.js';
 import { createMarineSnowSystem } from './env/marine-snow.js';
 import { spawnSeabedDetritusAsync } from './env/seabed-detritus.js';
-import { createExpeditionVessel } from './env/expedition-vessel.js';
+import { createStormPassageUnified } from './storm-passage/unified-bridge.ts';
 import { createHumpbackWhaleRig } from './env/humpback-whale.js';
-import { sampleStormWave } from './ocean/storm-waves.js';
 
 // ============================================================================
 // Boot Loader UI Helpers (Non-Blocking Web Worker + Chunked Startup)
@@ -64,7 +63,7 @@ const scene = new THREE.Scene();
 const oceanScene = new THREE.Scene();
 const shadowScene = new THREE.Scene();
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 1200);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 2200);
 camera.rotation.order = 'YXZ';
 
 const isCoarsePointer =
@@ -290,6 +289,7 @@ function createTargets(w, h) {
     depthBuffer: false,
   });
   if (oceanCinema) oceanCinema.resize(halfW, halfH);
+  if (vessel) vessel.resize(renderW, renderH);
 
   let mw = halfW;
   let mh = halfH;
@@ -563,6 +563,11 @@ const postUniforms = {
   uSceneDepth: { value: null },
   uRaysTex: { value: null },
   uBloomTex: { value: null },
+  uBloomTight: { value: null },
+  uBloomBroad: { value: null },
+  uBloomHalo: { value: null },
+  uStormIris: { value: 1.0 },
+  uStormWet: { value: 0.0 },
   uPiscineAtmoTex: { value: null },
   uOceanAtmoTex: { value: null },
   uOceanMeterTex: { value: null },
@@ -592,6 +597,11 @@ const postMat = new THREE.ShaderMaterial({
     uniform sampler2D uSceneDepth;
     uniform sampler2D uRaysTex;
     uniform sampler2D uBloomTex;
+    uniform sampler2D uBloomTight;
+    uniform sampler2D uBloomBroad;
+    uniform sampler2D uBloomHalo;
+    uniform float uStormIris;
+    uniform float uStormWet;
     uniform sampler2D uPiscineAtmoTex;
     uniform sampler2D uOceanAtmoTex;
     uniform sampler2D uOceanMeterTex;
@@ -728,66 +738,111 @@ const postMat = new THREE.ShaderMaterial({
       return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     }
 
-    // Photoreal Storm Passage Camera Lens Water Droplets (delicate sparse edge beads, never distracting!)
-    vec3 evalLensRaindrops(vec2 uv, float aspect, float storm) {
-      vec2 refractOff = vec2(0.0);
-      float specRim = 0.0;
-      if (storm < 0.08) return vec3(0.0);
+    // Exact Storm Passage film.glsl tone grade & convex refractive HDR lens water beads!
+    vec3 stormGrade(vec3 c) {
+      c = max(vec3(0.0), c);
+      return clamp((c * (2.51 * c + 0.055)) / (c * (2.43 * c + 0.59) + 0.165), 0.0, 1.0);
+    }
 
-      // Keep center 55% of frame crystal clear; only 2-4 delicate organic water beads near outer corners!
-      float edgeMask = smoothstep(0.46, 0.88, length((uv - 0.5) * vec2(aspect, 1.0)));
-      if (edgeMask < 0.02) return vec3(0.0);
+    float spHash(vec2 p) {
+      vec3 p3 = fract(p.xyx * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
 
-      vec2 p1 = vec2(uv.x * aspect, uv.y) * vec2(3.6, 2.8);
-      p1.y += uTime * 0.065;
-      vec2 id1 = floor(p1);
-      vec2 f1 = fract(p1) - 0.5;
-      float h1 = fract(sin(dot(id1, vec2(127.1, 311.7))) * 43758.5453);
-      if (h1 > 0.84) {
-        vec2 cOff = vec2(fract(h1 * 17.3) - 0.5, fract(h1 * 31.7) - 0.5) * 0.44;
-        vec2 q = f1 - cOff;
-        float rad = mix(0.072, 0.135, fract(h1 * 11.9));
-        float d = length(q * vec2(1.0, 0.84));
-        if (d < rad) {
-          float n = d / rad;
-          float dome = sqrt(max(0.0, 1.0 - n * n));
-          refractOff += q * (dome * 0.042) * storm * edgeMask;
-          float rim = smoothstep(0.76, 0.96, n) * (1.0 - smoothstep(0.95, 1.0, n));
-          float glint = exp(-dot(q / rad - vec2(-0.34, 0.36), q / rad - vec2(-0.34, 0.36)) * 22.0);
-          specRim += (rim * 0.32 + glint * 0.55) * storm * edgeMask;
-        }
-      }
-      return vec3(refractOff, specRim);
+    vec4 spBead(vec2 uv, float scale, float rate, float threshold) {
+      vec2 grid = uv * scale;
+      vec2 id = floor(grid);
+      float seed = spHash(id + 41.3);
+      float t = uTime * (0.17 + 0.22 * seed) * rate + seed * 71.0;
+      float age = fract(t);
+      float choice = spHash(id + floor(t) * 0.153);
+      float strength = smoothstep(threshold, threshold + 0.16, choice + uStormWet * 0.21);
+      strength *= smoothstep(0.0, 0.05, age) * (1.0 - smoothstep(0.53, 1.0, age));
+      vec2 st = fract(grid) - 0.5;
+      st.x += (seed - 0.5) * 0.68 + 0.011 * sin(12.0 * age + seed * 10.0);
+      float slip = smoothstep(0.26, 0.98, age) * (0.063 + 0.63 * seed);
+      st.y += slip * (0.61 + 0.39 * choice) - 0.32 + 0.476 * spHash(id + 6.9);
+      strength *= 1.0 - smoothstep(0.29, 0.48, abs(st.y - slip * (0.61 + 0.39 * choice) + 0.32 - 0.476 * spHash(id + 6.9)));
+      float radius = 0.027 + 0.096 * spHash(id + floor(t) + 9.0);
+      vec2 local = st / vec2(radius, radius * (1.08 + slip * 0.91));
+      local.x *= 1.0 + 0.172 * clamp(local.y, -1.0, 1.0);
+      float r = length(local);
+      float body = (1.0 - smoothstep(0.32, 1.17, r)) * strength;
+      float sparkle = exp(-23.0 * dot(local + vec2(0.21, 0.56), local + vec2(0.21, 0.56))) * strength;
+      return vec4(local * body * 0.034, body, sparkle);
+    }
+
+    vec3 spSoftTap(sampler2D img, vec2 uv, float r) {
+      vec2 d = r * uSceneTexel;
+      return (texture(img, uv).rgb * 4.0 + texture(img, uv + d).rgb + texture(img, uv - d).rgb +
+        texture(img, uv + d * vec2(-1.0, 1.0)).rgb + texture(img, uv + d * vec2(1.0, -1.0)).rgb) * 0.125;
+    }
+
+    // Exact Storm Passage film.glsl diagonal specular & rigging anti-aliasing!
+    float spEdgeLuma(vec3 c) {
+      float y = dot(max(c, vec3(0.0)), vec3(0.25, 0.61, 0.14));
+      return sqrt(y / (y + 0.24));
+    }
+
+    vec3 spResolveEdges(vec2 uv) {
+      vec2 d = 0.72 * uSceneTexel;
+      vec3 c = texture(uSceneTex, uv).rgb;
+      float m = spEdgeLuma(c);
+      float a = spEdgeLuma(texture(uSceneTex, uv - d).rgb);
+      float b = spEdgeLuma(texture(uSceneTex, uv + vec2(d.x, -d.y)).rgb);
+      float e = spEdgeLuma(texture(uSceneTex, uv + vec2(-d.x, d.y)).rgb);
+      float f = spEdgeLuma(texture(uSceneTex, uv + d).rgb);
+      float low = min(m, min(min(a, b), min(e, f)));
+      float high = max(m, max(max(a, b), max(e, f)));
+      float width = high - low;
+      if (width < max(0.049, 0.146 * high)) return c;
+      vec2 edge = vec2((e + f) - (a + b), (a + e) - (b + f));
+      float norm = max(abs(edge.x), abs(edge.y)) + 0.013;
+      vec2 offset = (edge / norm) * uSceneTexel;
+      vec3 mid = 0.5 * (texture(uSceneTex, clamp(uv + 0.535 * offset, 0.001, 0.999)).rgb
+                      + texture(uSceneTex, clamp(uv - 0.535 * offset, 0.001, 0.999)).rgb);
+      vec3 far = 0.5 * mid + 0.25 * (texture(uSceneTex, clamp(uv + 1.57 * offset, 0.001, 0.999)).rgb
+                                   + texture(uSceneTex, clamp(uv - 1.57 * offset, 0.001, 0.999)).rgb);
+      float l = spEdgeLuma(far);
+      vec3 filtered = (l < low || l > high) ? mid : far;
+      return mix(c, filtered, 0.71 * smoothstep(0.055, 0.24, width));
     }
 
     void main() {
       float uwCam = 1.0 - smoothstep(uCamWaveY - 0.12, uCamWaveY + 0.12, uCamPos.y);
       vec2 vc = vUv * 2.0 - 1.0;
       float r2 = dot(vc, vc);
+      float stormAir = uStorm * (1.0 - uwCam) * (1.0 - uPiscineInside);
 
-      // Storm Passage lens water-droplet refraction (above water only; 0 cost when calm!)
-      vec3 lensDrop = (uStorm > 0.04 && uwCam < 0.5) ? evalLensRaindrops(vUv, uPiscineAspect, uStorm * (1.0 - uwCam)) : vec3(0.0);
-      vec2 sampleUv = clamp(vUv + lensDrop.xy, 0.002, 0.998);
+      // Authentic Storm Passage convex refractive lens water beads (above water in storm only!)
+      vec4 spWet = vec4(0.0);
+      if (stormAir > 0.04) {
+        vec2 lens = vUv * vec2(uPiscineAspect, 1.0);
+        spWet = spBead(lens + 12.0, 5.9, 0.91, 0.785) + spBead(lens, 15.0, 1.44, 0.884) * 0.61;
+        spWet *= (0.23 + 0.77 * smoothstep(0.1, 0.77, r2)) * smoothstep(0.04, 0.65, stormAir);
+      }
+      vec2 sampleUv = clamp(vUv - spWet.xy * vec2(1.0 / max(uPiscineAspect, 0.5), 1.0), 0.002, 0.998);
 
-      // Direct un-blurred center sampling (keeps 1.4-pixel sand grains razor-sharp!),
-      // with subtle waterproof wide-angle housing edge-only chromatic dispersion near outer corners!
-      vec3 hdr = texture(uSceneTex, sampleUv).rgb;
-      if (uOceanCinemaActive > 0.5 && r2 > 0.12) {
-        vec2 fringe = vc * (r2 * r2) * uSceneTexel.x * (1.35 + 0.55 * uwCam);
+      // Silky diagonal anti-aliasing above water (crisp rigging, rails & wave specular glints!), direct sharp sampling underwater
+      vec3 hdr = uwCam < 0.5 ? spResolveEdges(sampleUv) : texture(uSceneTex, sampleUv).rgb;
+      if (spWet.z > 0.001) {
+        hdr = mix(hdr, spSoftTap(uSceneTex, sampleUv, 3.3), min(0.86, spWet.z * 1.6));
+        hdr = hdr * (1.0 - 0.14 * spWet.z) + vec3(0.078, 0.105, 0.133) * spWet.w * (1.0 + 2.1 * uLightning);
+      }
+      if (uOceanCinemaActive > 0.5 && r2 > 0.12 && stormAir < 0.85) {
+        vec2 fringe = vc * (r2 * r2) * uSceneTexel.x * (1.35 + 0.55 * uwCam) * (1.0 - stormAir);
         hdr.r = mix(hdr.r, texture(uSceneTex, clamp(sampleUv + fringe, 0.002, 0.998)).r, 0.62);
         hdr.b = mix(hdr.b, texture(uSceneTex, clamp(sampleUv - fringe, 0.002, 0.998)).b, 0.66);
-      }
-      if (lensDrop.z > 0.005) {
-        hdr += vec3(0.42, 0.56, 0.72) * (0.75 + uLightning * 1.4) * lensDrop.z * 0.35;
       }
 
       float sceneDepth = texture(uSceneDepth, vUv).r;
       float farWeight = smoothstep(0.988, 0.9995, sceneDepth);
       float zNdc = sceneDepth * 2.0 - 1.0;
-      float linZ = (sceneDepth >= 0.9999) ? 240.0 : (2.0 * 0.25 * 1200.0) / (1200.0 + 0.25 - zNdc * (1200.0 - 0.25));
+      float linZ = (sceneDepth >= 0.9999) ? 400.0 : (2.0 * 0.25 * 2200.0) / (2200.0 + 0.25 - zNdc * (2200.0 - 0.25));
 
-      // Local micro-contrast sharpening on foreground/midground corals, rocks, wrecks & whales (never blurs or rings sky!)
-      if (uOceanCinemaActive > 0.5 && sceneDepth < 0.999) {
+      // Local micro-contrast sharpening on foreground/midground corals, rocks, wrecks & whales (never rings storm sky!)
+      if (uOceanCinemaActive > 0.5 && sceneDepth < 0.999 && stormAir < 0.85) {
         vec3 around = 0.25 * (
           texture(uSceneTex, vUv + vec2(uSceneTexel.x, 0.0)).rgb +
           texture(uSceneTex, vUv - vec2(uSceneTexel.x, 0.0)).rgb +
@@ -795,7 +850,7 @@ const postMat = new THREE.ShaderMaterial({
           texture(uSceneTex, vUv - vec2(0.0, uSceneTexel.y)).rgb
         );
         vec3 hi = hdr - around;
-        float sharpW = (1.0 - smoothstep(38.0, 120.0, linZ)) * 0.28;
+        float sharpW = (1.0 - smoothstep(38.0, 120.0, linZ)) * 0.28 * (1.0 - stormAir);
         hdr += clamp(hi * sharpW, -hdr * 0.14, hdr * 0.20);
       }
 
@@ -804,30 +859,34 @@ const postMat = new THREE.ShaderMaterial({
       if (uOceanCinemaActive > 0.5) {
         vec4 oceanAtmo = sampleOceanAtmoBilateral(vUv);
         rays = oceanAtmo.rgb;
-        // Ground every reef rock, coral base, shipwreck plank, fighter wing & cliff with Contact Horizon AO!
-        float aoMask = (1.0 - step(0.999, sceneDepth)) * (1.0 - uPiscineInside);
+        float aoMask = (1.0 - step(0.999, sceneDepth)) * (1.0 - uPiscineInside) * (1.0 - stormAir);
         float aoFactor = clamp(oceanAtmo.a, 0.36, 1.0);
         hdr *= mix(1.0, aoFactor, aoMask);
       } else {
         rays = uRaysEnabled > 0.5 ? sampleRaysBilateral(vUv) : vec3(0.0);
       }
 
-      vec3 bloom = uBloomEnabled > 0.5 ? texture(uBloomTex, vUv).rgb : vec3(0.0);
+      vec3 bloom = uBloomEnabled > 0.5 ? texture(uBloomTex, sampleUv).rgb : vec3(0.0);
+      vec3 spBloom = vec3(0.0);
+      if (uBloomEnabled > 0.5 && stormAir > 0.01) {
+        // Exact Storm Passage 3-tier HDR bloom pyramid (tight + broad + wide atmospheric halo)
+        spBloom = spSoftTap(uBloomTight, sampleUv, 3.7) * 0.113
+                + spSoftTap(uBloomBroad, sampleUv, 12.0) * 0.201
+                + spSoftTap(uBloomHalo, sampleUv, 28.0) * 0.27;
+      }
       float rayRangeWeight = smoothstep(2.5, 13.0, linZ);
       float bhCamPost = blueHoleFactor(uCamPos);
       float rayVis = mix(0.14 + 0.86 * farWeight, rayRangeWeight * 0.85, sat(bhCamPost * 0.95 + smoothstep(10.0, 28.0, linZ) * 0.45));
-      float stormAir = uStorm * (1.0 - uwCam) * (1.0 - uPiscineInside);
-      float bloomGain = mix(mix(0.055 + 0.085 * farWeight, 0.145 + 0.085 * farWeight, uPiscineInside), 0.115, stormAir);
-      // Underwater Dive-Torch volumetric cone stays visible at all ranges when Key F is active!
+      float calmBloomGain = mix(0.055 + 0.085 * farWeight, 0.145 + 0.085 * farWeight, uPiscineInside);
       float rayApply = uDiveTorchOn > 0.5 ? max(rayVis, 0.65) : rayVis;
-      hdr += rays * uwCam * rayApply + bloom * bloomGain;
+      hdr += rays * uwCam * rayApply + mix(bloom * calmBloomGain, spBloom, stormAir);
 
       // GPU Auto-Exposure Iris Adaptation + 10-Blade Underwater Snell / Tropical Sun Starburst!
       float autoExpMult = 1.0;
       if (uOceanCinemaActive > 0.5 && uPiscineInside < 0.3) {
         vec3 meter = texture(uOceanMeterTex, vec2(0.5)).rgb;
         float overshoot = clamp((meter.r - meter.b) / max(0.25, meter.r), -0.25, 0.32);
-        autoExpMult = mix(1.0, clamp(meter.r * (1.0 + 0.18 * overshoot), 0.84, 1.32), 0.72 * (1.0 - stormAir * 0.75));
+        autoExpMult = mix(1.0, clamp(meter.r * (1.0 + 0.18 * overshoot), 0.84, 1.32), 0.72 * (1.0 - stormAir));
         hdr += evalOceanSunStarburst(vUv, meter.g, uwCam) * (1.0 - uPiscineInside) * (1.0 - stormAir);
       }
 
@@ -858,33 +917,33 @@ const postMat = new THREE.ShaderMaterial({
         hdr += evalPiscineSunStarburst(vUv) * uPiscineInside;
       }
 
-      // Soft waterproof housing optical vignette (deepens cinematically in Storm Passage!)
-      float vigStrength = mix(mix(0.12, 0.17, uOceanCinemaActive), 0.26, uPiscineInside) + stormAir * 0.14;
+      // Soft optical vignette (morphs smoothly into exact Storm Passage film.glsl 0.186 vignette!)
+      float calmVig = mix(mix(0.12, 0.17, uOceanCinemaActive), 0.26, uPiscineInside);
+      float vigStrength = mix(calmVig, 0.186, stormAir);
       hdr *= 1.0 - vigStrength * r2;
 
-      // Depth-adaptive + iris-adapted exposure + documentary filmic color balance
+      // Depth-adaptive exposure in Calm/Underwater -> exact Storm Passage uStormIris in Storm!
       float ek = smoothstep(1.5, 26.0, max(0.0, uWaveHeight - uCamPos.y));
       float baseExpo = mix(mix(1.04, 1.12, uPiscineInside), 1.10 * (0.88 + 0.12 * ek), uwCam);
-      baseExpo *= 1.0 + stormAir * (0.04 + uLightning * 0.20);
-      vec3 expHdr = hdr * baseExpo * autoExpMult;
-
-      if (uOceanCinemaActive > 0.5 && uPiscineInside < 0.5) {
-        // Documentary underwater / Storm Passage filmic curve: crisp chiaroscuro toe + vibrant warm/aqua highlights
-        float lum = dot(max(expHdr, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+      vec3 calmHdr = hdr * baseExpo * autoExpMult;
+      if (uOceanCinemaActive > 0.5 && uPiscineInside < 0.5 && stormAir < 0.99) {
+        float lum = dot(max(calmHdr, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
         float shadowToe = 1.0 - smoothstep(0.02, 0.34, lum);
         vec3 uwBalance = mix(vec3(1.03, 1.01, 0.98), vec3(0.82, 1.00, 1.12), shadowToe * uwCam);
-        vec3 stormBalance = mix(vec3(1.04, 1.01, 0.96), vec3(0.84, 0.96, 1.10), shadowToe);
-        vec3 gradeBal = mix(uwBalance, stormBalance, stormAir);
-        vec3 contrasted = max(vec3(0.0), expHdr - vec3((0.008 * uwCam + 0.006 * stormAir) * shadowToe));
-        expHdr = max(vec3(0.0), mix(vec3(lum), contrasted, mix(1.08, 1.14, stormAir)) * gradeBal);
+        vec3 contrasted = max(vec3(0.0), calmHdr - vec3(0.008 * uwCam * shadowToe));
+        calmHdr = max(vec3(0.0), mix(vec3(lum), contrasted, 1.08) * uwBalance);
       }
+      vec3 stormHdr = hdr * uStormIris;
+      vec3 mapped = mix(acesFilmic(calmHdr), stormGrade(stormHdr), stormAir);
 
-      vec3 mapped = acesFilmic(expHdr);
-
-      // Output gamma 1/2.2 + subtle organic sensor micro-grain (in deep shadows) + IGN dithering
+      // Output gamma 1/2.2 + subtle organic sensor grain / Storm Passage film dither
       vec3 srgb = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
       float dither = (ign(gl_FragCoord.xy + fract(uTime * 17.3) * 13.0) - 0.5);
-      float grainAmp = mix(1.2 / 255.0, 2.6 / 255.0 * (1.0 - 0.65 * dot(srgb, vec3(0.3, 0.6, 0.1))), uOceanCinemaActive);
+      float grainAmp = mix(
+        mix(1.2 / 255.0, 2.6 / 255.0 * (1.0 - 0.65 * dot(srgb, vec3(0.3, 0.6, 0.1))), uOceanCinemaActive),
+        0.014,
+        stormAir
+      );
       fragColor = vec4(clamp(srgb + dither * grainAmp, 0.0, 1.0), 1.0);
     }
   `,
@@ -1387,6 +1446,7 @@ function updateAudioBadge() {
 }
 
 function unlockAudio() {
+  if (vessel) vessel.unlockAudio();
   if (!oceanAudio) return;
   oceanAudio.init();
   oceanAudio.resume();
@@ -1398,6 +1458,7 @@ if (audioBtnEl) {
     e.stopPropagation();
     if (!oceanAudio) return;
     oceanAudio.toggleMute();
+    if (vessel) vessel.setAudioMuted(oceanAudio.muted);
     updateAudioBadge();
   });
 }
@@ -1510,6 +1571,7 @@ const boatStormBtn = document.getElementById('boat-storm-btn');
 const boatCamBtn = document.getElementById('boat-cam-btn');
 const boatLightsBtn = document.getElementById('boat-lights-btn');
 const boatRogueBtn = document.getElementById('boat-rogue-btn');
+const boatHomeBtn = document.getElementById('boat-home-btn');
 const boatDiveBtn = document.getElementById('boat-dive-btn');
 const boatPromptEl = document.getElementById('boat-prompt');
 const BOAT_CAM_LABELS = ['🎥 電影追尾 [V]', '🧭 駕駛艙 [V]', '🦅 遠景巡航 [V]'];
@@ -1525,8 +1587,9 @@ function syncBoatBarUI() {
   if (boatTelemetryEl && active) {
     const knots = Math.abs(st.speed * 1.94384).toFixed(1);
     const hdgDeg = (((Math.round((st.heading * 180) / Math.PI) % 360) + 360) % 360).toString().padStart(3, '0');
-    const wx = st.stormTarget > 0.5 ? '⛈️ 暴風' : '☀️ 平靜';
-    boatTelemetryEl.textContent = `🚢 ${knots} kn · ${hdgDeg}° · ${wx}`;
+    const wx = st.stormLevel > 0.55 ? '⛈️ 暴風' : st.stormLevel > 0.15 ? '🌧️ 轉強' : '☀️ 晴空';
+    const distTag = st.distFromBay > 150 ? ` · 外海 ${Math.round(st.distFromBay)}m` : '';
+    boatTelemetryEl.textContent = `🚢 ${knots} kn · ${hdgDeg}° · ${wx}${distTag}`;
   }
   if (boatStormBtn) {
     const isStorm = st.stormTarget > 0.5;
@@ -1626,6 +1689,12 @@ boatRogueBtn?.addEventListener('click', (e) => {
   vessel.triggerRogueWave();
   syncBoatBarUI();
 });
+boatHomeBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!vessel) return;
+  vessel.returnToBay();
+  syncBoatBarUI();
+});
 boatDiveBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   unlockAudio();
@@ -1637,11 +1706,24 @@ window.__vessel = {
   disembark: (moveCamera = true) => disembarkVessel({ moveCamera }),
   setStorm: (on, instant = false) => {
     if (!vessel) return;
-    vessel.setStormMode(on);
-    if (instant) {
-      vessel.state.stormLevel = vessel.state.stormTarget;
-      sharedUniforms.uStorm.value = vessel.state.stormLevel;
-    }
+    vessel.setStormMode(on, instant);
+    syncBoatBarUI();
+  },
+  setAutoWeather: () => {
+    if (!vessel) return;
+    vessel.setAutoWeather();
+    syncBoatBarUI();
+  },
+  returnToBay: () => {
+    if (!vessel) return;
+    vessel.returnToBay();
+    syncBoatBarUI();
+  },
+  teleport: (x, z, heading = null) => {
+    if (!vessel) return;
+    vessel.vessel.position.set(x, 0, z);
+    vessel.vessel.anchorPos.set(x, 0, z);
+    if (heading !== null) vessel.vessel.heading = heading;
     syncBoatBarUI();
   },
   setCameraMode: (m) => {
@@ -1651,11 +1733,12 @@ window.__vessel = {
   },
   setThrottle: (t) => { if (vessel) vessel.state.throttle = t; },
   triggerRogueWave: () => { if (vessel) { vessel.triggerRogueWave(); syncBoatBarUI(); } },
-  triggerLightning: (s = 1.0) => { if (vessel) vessel.triggerLightning(s); },
+  triggerLightning: (s = 1.15) => { if (vessel) vessel.triggerLightning(s); },
   getState: () => vessel ? ({
     piloting: vessel.state.piloting,
     stormLevel: vessel.state.stormLevel,
     stormTarget: vessel.state.stormTarget,
+    distFromBay: vessel.state.distFromBay,
     camMode: vessel.state.camMode,
     speed: vessel.state.speed,
     heading: vessel.state.heading,
@@ -2458,11 +2541,10 @@ function updateCameraAndUniforms(dt, elapsed) {
   }
   camera.updateMatrixWorld();
 
-  // Compute exact synchronized sea-surface Y directly at camera XZ so deep storm troughs stay 100% crisp air!
+  // Compute exact synchronized 3-band JONSWAP IFFT sea-surface Y directly at camera XZ!
   const baseWaveH = sharedUniforms.uWaveHeight.value;
-  if (vessel && (vessel.state.stormLevel > 0.002 || vessel.state.rogue.active > 0.005)) {
-    sampleStormWave(camera.position.x, camera.position.z, elapsed, vessel.state.stormLevel, vessel.state.rogue, baseWaveH, _camWaveOut);
-    sharedUniforms.uCamWaveY.value = _camWaveOut.y;
+  if (vessel && typeof vessel.getWaveHeight === 'function') {
+    sharedUniforms.uCamWaveY.value = baseWaveH + vessel.getWaveHeight(camera.position.x, camera.position.z);
   } else {
     sharedUniforms.uCamWaveY.value = baseWaveH;
   }
@@ -2471,13 +2553,7 @@ function updateCameraAndUniforms(dt, elapsed) {
   _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
   _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
 
-  // Keep sky backdrop & tiled ocean surface centered smoothly around camera
-  backdropMesh.position.copy(camera.position);
-  oceanMesh.position.set(
-    Math.round(camera.position.x / 16.0) * 16.0,
-    0.0,
-    Math.round(camera.position.z / 16.0) * 16.0
-  );
+  // Note: Storm Passage unified skyMesh & 1.5km polar clipmap oceanMesh track cameraPosition directly in GPU vertex shaders!
 
   // Update shared uniform live values
   sharedUniforms.uTime.value = elapsed;
@@ -2569,15 +2645,7 @@ function updateCameraAndUniforms(dt, elapsed) {
     shadowCam.matrixWorldInverse
   );
 
-  // Bind FFT wave cascade textures directly onto abyssalOceanMat
-  abyssalOceanMat.uniforms.displacement0.value = oceanSystem.cascades[0].displacement;
-  abyssalOceanMat.uniforms.displacement1.value = oceanSystem.cascades[1].displacement;
-  abyssalOceanMat.uniforms.displacement2.value = oceanSystem.cascades[2].displacement;
-  abyssalOceanMat.uniforms.derivatives0.value = oceanSystem.cascades[0].derivatives.texture;
-  abyssalOceanMat.uniforms.derivatives1.value = oceanSystem.cascades[1].derivatives.texture;
-  abyssalOceanMat.uniforms.derivatives2.value = oceanSystem.cascades[2].derivatives.texture;
-
-  // Step spatial & 3-zone crossfading ocean audio system (including Storm Passage wind/rain/thunder & vessel diesel!)
+  // Step spatial & 3-zone crossfading ocean audio system (ducks gently as StormAudio takes over in storm!)
   oceanAudio.update(camera.position, _camRight, sharedUniforms.uCamWaveY.value, whalePod, vessel);
 
   if (frameCount % 8 === 0) {
@@ -2590,7 +2658,12 @@ function updateCameraAndUniforms(dt, elapsed) {
     if (zoneValEl) {
       let zName = 'Open Coral Reef';
       if (vessel && vessel.state.piloting) {
-        zName = vessel.state.stormLevel > 0.35 ? '⛈️ 暴風海道 · 探險船' : '🚢 探險船 · 海面巡航';
+        const dBay = Math.round(vessel.state.distFromBay);
+        if (vessel.state.stormLevel > 0.35) {
+          zName = dBay > 160 ? `⛈️ 暴風海道 · 無邊外海 ${dBay}m` : '⛈️ 暴風海道 · 探險船';
+        } else {
+          zName = dBay > 160 ? `🚢 探險船 · 無邊外海 ${dBay}m` : '🚢 探險船 · 海面巡航';
+        }
       } else if (Math.hypot(p.x - 56.0, p.z + 130.0) < 28.0 && p.y > -1.0) {
         zName = `Afterlight · 濱海廢棄泳池${piscineDesOrmes?.getTorch() ? ' 🔦' : ''}`;
       } else if (p.z < -150 && Math.abs(p.x) < 20) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 瀑布深潭';
@@ -2815,7 +2888,7 @@ function animate(now = performance.now()) {
     _helmControls.back = keys.has('KeyS') || keys.has('ArrowDown') || (joyTouchId !== null && joyY < -0.15);
     _helmControls.left = keys.has('KeyA') || keys.has('ArrowLeft') || (joyTouchId !== null && joyX < -0.15);
     _helmControls.right = keys.has('KeyD') || keys.has('ArrowRight') || (joyTouchId !== null && joyX > 0.15);
-    vessel.update(dt, elapsed, _helmControls, waterHeightfield);
+    vessel.update(dt, elapsed, _helmControls, camera, waterHeightfield, { ccdBlend, afterlightOpen });
   }
   waterHeightfield.update(dt, camera.position, whalePod);
   deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
@@ -2876,10 +2949,13 @@ function animate(now = performance.now()) {
   // Skip heavy Ocean Three.js render passes while 100% immersed inside CyberCreekDive (full GPU speed!)
   if (ccdBlend >= 0.998) return;
 
-  // 2. Render Shadow Depth Map (2048x2048) + Cleanroom Piscine Shadow/Mirror Pre-Passes
+  // 2. Render Shadow Depth Map (2048x2048) + Storm Passage Hull Shadows/IFFT Normals/Depth + Cleanroom Piscine Pre-Passes
   renderer.setRenderTarget(shadowTarget);
   renderer.clear(true, true, false);
   renderer.render(shadowScene, shadowCam);
+  if (vessel) {
+    vessel.renderPrePasses(camera);
+  }
   if (piscineDesOrmes) {
     piscineDesOrmes.renderPrePasses(renderer, scene, camera, backdropMesh);
   }
@@ -2956,6 +3032,11 @@ function animate(now = performance.now()) {
   postMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
   postMat.uniforms.uRaysTex.value = tRaysBlur.texture;
   postMat.uniforms.uBloomTex.value = bloomUp[0].texture;
+  postMat.uniforms.uBloomTight.value = bloomDown[0].texture;
+  postMat.uniforms.uBloomBroad.value = bloomDown[2].texture;
+  postMat.uniforms.uBloomHalo.value = bloomDown[3].texture;
+  postMat.uniforms.uStormIris.value = vessel ? vessel.state.iris : 1.0;
+  postMat.uniforms.uStormWet.value = vessel ? vessel.state.wet : 0.0;
   postMat.uniforms.uPiscineAtmoTex.value = tPiscineAtmoBlur ? tPiscineAtmoBlur.texture : null;
   postMat.uniforms.uOceanAtmoTex.value = oceanCinema.atmoTexture;
   postMat.uniforms.uOceanMeterTex.value = oceanCinema.meterTexture;
@@ -3128,17 +3209,19 @@ async function boot() {
     await nextFrame();
 
     const { SpectralOceanSystem } = oceanSysMod;
-    const { createAbyssalSurfaceMaterial, createAbyssalBackdropMaterial } = oceanMatMod;
     const { InteractiveWaterHeightfield, DifferentialCausticsPass } = opticsMod;
     const { OceanAudioSystem } = audioMod;
 
-    backdropMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(950, 48, 32),
-      createAbyssalBackdropMaterial(sharedUniforms, MEDIUM_GLSL)
-    );
-    backdropMesh.frustumCulled = false;
-    backdropMesh.renderOrder = -100;
+    // Unified Borderless Ocean + Full Authentic Storm Passage Engine (3-band 128x128 JONSWAP IFFT, 1.5km polar clipmap horizon, real trawler boat, spray, rain, lightning & audio!)
+    setBootProgress(98, '載入無邊界海域與 Storm Passage 引擎...');
+    vessel = await createStormPassageUnified(renderer, sharedUniforms, { isMobile: isMobileDevice });
+    vessel.resize(renderW, renderH);
+    backdropMesh = vessel.skyMesh;
+    oceanMesh = vessel.oceanMesh;
     scene.add(backdropMesh);
+    scene.add(vessel.vesselGroup);
+    oceanScene.add(oceanMesh);
+    oceanScene.add(vessel.effectsGroup);
 
     const patchLengths = [180, 28, 6];
     oceanSystem = new SpectralOceanSystem(renderer, {
@@ -3188,31 +3271,6 @@ async function boot() {
       isMobileDevice ? 96 : 192
     );
     sharedUniforms.uCausticTex.value = differentialCaustics.texture;
-
-    abyssalOceanMat = createAbyssalSurfaceMaterial(sharedUniforms, MEDIUM_GLSL, patchLengths);
-    const foamFallback = new THREE.DataTexture(new Uint8Array([180, 180, 180, 255]), 1, 1);
-    foamFallback.needsUpdate = true;
-    abyssalOceanMat.uniforms.uFoamTexture.value = foamFallback;
-    new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}assets/stylized-above-below-ocean/foam.webp`, (tex) => {
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.colorSpace = THREE.NoColorSpace;
-      abyssalOceanMat.uniforms.uFoamTexture.value = tex;
-    });
-
-    const oceanSegs = isMobileDevice ? 200 : 512;
-    const oceanGeo = new THREE.PlaneGeometry(1600, 1600, oceanSegs, oceanSegs);
-    oceanGeo.rotateX(-Math.PI * 0.5);
-    oceanMesh = new THREE.Mesh(oceanGeo, abyssalOceanMat);
-    oceanMesh.frustumCulled = false;
-    oceanMesh.renderOrder = -10;
-    oceanScene.add(oceanMesh);
-
-    // Expedition Dive Vessel (Plan A: Storm Passage-grade boat + 4-pt buoyancy + explosive spray + 3D storm rain!)
-    vessel = createExpeditionVessel(sharedUniforms, { isMobile: isMobileDevice });
-    scene.add(vessel.vesselGroup);
-    oceanScene.add(vessel.effectsGroup);
-    vessel.update(0.016, 0.0, _helmControls, null);
 
     oceanAudio = new OceanAudioSystem();
     updateAudioBadge();

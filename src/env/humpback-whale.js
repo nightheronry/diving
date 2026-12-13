@@ -1024,7 +1024,9 @@ export function createHumpbackWhaleRig(terrain, sharedUniforms) {
 
     const baseWaveH = sharedUniforms.uWaveHeight.value;
     let localSeaY = baseWaveH;
-    if (vessel && vessel.state.stormLevel > 0.01) {
+    if (vessel && typeof vessel.getWaveHeight === 'function') {
+      localSeaY = baseWaveH + vessel.getWaveHeight(ptNow.x, ptNow.z);
+    } else if (vessel && vessel.state.stormLevel > 0.01) {
       sampleStormWave(ptNow.x, ptNow.z, elapsed, vessel.state.stormLevel, vessel.state.rogue, baseWaveH, _waveTmp);
       localSeaY = _waveTmp.y;
     }
