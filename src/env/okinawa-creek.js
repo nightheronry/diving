@@ -326,40 +326,47 @@ export function isInsideCoastalTrailZone(x, z, padZ = 18.0) {
 }
 
 export function creekCenterX(z) {
-  if (z > -106.0) return 0.0;
-  // River mouth stays centered at x=0 (-106..-136) for CyberCreekDive parity, then opens wide westward into the Alpine Mirror Lake
-  // while the navigable east channel flows cleanly alongside the Lakeside Forest Highway!
-  const mouth = smoothstep(-114.0, -144.0, z);
-  const head = 1.0 - smoothstep(-456.0, -492.0, z);
-  const s = -122.0 - z;
-  return (Math.sin(s * 0.016) * 8.0 - 4.0) * mouth * head;
+  if (z > -100.0) return 11.5;
+  const s = clamp(-108.0 - z, 0.0, 390.0);
+  const headFade = 1.0 - smoothstep(-448.0, -488.0, z);
+  // Picturesque winding forest creek matching user's sketch (ZERO straight fjord!):
+  // Enters bay around x=+11.5, swings smoothly East to x=+21.5 around the lush olive-green headland (z=-148,
+  // right beside Piscine des Ormes), then bends strongly NW to x=-7 behind the headland and winds in natural
+  // S-meanders all the way 380m inland to the Headwaters Waterfall (0, -494)!
+  const bayEntry = 11.5 * (1.0 - smoothstep(0.0, 42.0, s));
+  const headlandWrap = 21.5 * Math.exp(-Math.pow((s - 40.0) / 26.0, 2.0));
+  const inlandMeander =
+    (Math.sin((s - 82.0) * 0.028) * 11.0 + Math.cos((s - 35.0) * 0.013) * 4.5 - 5.5) *
+    smoothstep(46.0, 96.0, s);
+  return (bayEntry + headlandWrap + inlandMeander) * headFade;
 }
 
 export function creekHalfWidth(z) {
-  // Estuary throat ~16.5m half-width -> opens cleanly beside the Forest Drive Highway & wide Alpine Mirror Lake!
-  const baseW = 16.5;
-  const basin = smoothstep(-430.0, -474.0, z) * 14.0;
-  return baseW + basin;
+  // Narrow, intimate meandering stream (~17..22m wide — NOT a wide fjord!), opening into the 26m Waterfall Plunge Pool!
+  const streamW = lerp(8.6, 10.8, smoothstep(-116.0, -210.0, z));
+  const basin = smoothstep(-455.0, -486.0, z) * 11.5;
+  return streamW + basin;
 }
 
-// Navigable water east & west shoreline bounds (matches solid estuary cliffs -> wide Alpine Mirror Lake -> solid bridge gorge!)
+// Navigable water east & west shoreline bounds (winding stream -> gentle secluded sunset bend -> bridge -> plunge pool!)
 export function riverWaterBounds(z) {
   const cx = creekCenterX(z);
   const hw = creekHalfWidth(z);
-  if (z > -188.0) {
+  if (z > -205.0) {
     return { minX: cx - hw, maxX: cx + hw };
   }
   if (z < -440.0) {
-    const northCx = lerp(-5.5, 0.0, smoothstep(-456.0, -476.0, z));
-    const northW = lerp(12.2, 23.0, smoothstep(-456.0, -480.0, z));
+    const northCx = lerp(-5.0, 0.0, smoothstep(-456.0, -476.0, z));
+    const northW = lerp(11.8, 22.5, smoothstep(-456.0, -480.0, z));
     return { minX: northCx - northW, maxX: northCx + northW };
   }
-  // Wide Alpine Mirror Lake opens NORTH of the solid coastal headland (-190..-228) and narrows cleanly back to solid bridge cliffs (-408..-440)!
-  const lakeOpen = smoothstep(-188.0, -228.0, z) * (1.0 - smoothstep(-408.0, -440.0, z));
-  const roadEdgeW = forestRoadX(z) - 5.4;
-  const baseWestX = lerp(cx - hw, -17.8, smoothstep(-395.0, -438.0, z));
-  const minX = lerp(baseWestX, -195.0, lakeOpen);
-  const maxX = lerp(cx + hw, roadEdgeW, smoothstep(-182.0, -206.0, z));
+  // Trimmer, natural meandering forest stream (~24..48m wide behind headland — NEVER a giant hollow fjord,
+  // while still providing calm golden water reflection along Forest Drive Highway!)
+  const bendOpen = smoothstep(-222.0, -266.0, z) * (1.0 - smoothstep(-388.0, -434.0, z));
+  const roadEdgeW = forestRoadX(z) - 5.2;
+  const baseWestX = lerp(cx - hw, -17.0, smoothstep(-400.0, -438.0, z));
+  const minX = lerp(baseWestX, Math.min(cx - hw - 32.0, -42.0), bendOpen);
+  const maxX = lerp(cx + hw, roadEdgeW, smoothstep(-200.0, -228.0, z));
   return { minX, maxX };
 }
 
@@ -445,40 +452,43 @@ export function okinawaHeight(x, z) {
   const piscineKeep = smoothstep(32.0, 44.0, x) * (1.0 - smoothstep(-142.0, -162.0, z));
   let y = baseTerrain;
 
-  // Stage 1: Wide Alpine Mirror Lake & Forest Drive Valley (z = -188 .. -535)
-  // Opens strictly NORTH of the solid coastal headland & estuary waterfall (z < -188) and keeps the wide western
-  // Alpine Mirror Lake 100% open to the -28.2° sunset valley notch while anchoring the West Bridge Abutment on a
-  // focused pine-forested granite headland (x ∈ [-18, -74], z ∈ [-425, -502])!
+  // Stage 1: Long Meandering Forest River Valley & Low Pine-Forested Rolling West Bank (z = -195 .. -540)
+  // Behind the continuous olive-green coastal headland (z < -195), carve a gentle winding river corridor with LOW,
+  // soft wooded green banks on the West (+3..+11m — NOT steep vertical fjord walls, NOT a 200m hollow lake!),
+  // keeping the +5.7° golden sunset unobstructed from Forest Drive Highway while anchoring the West Bridge Abutment!
   const roadX = forestRoadX(z);
   const roadY = forestRoadY(z);
-  const lakeZoneZ = smoothstep(-178.0, -214.0, z);
-  const lakeZoneX = smoothstep(-330.0, -235.0, x) * (1.0 - smoothstep(roadX + 54.0, roadX + 138.0, x));
+  const wb = riverWaterBounds(z);
+  const lakeZoneZ = smoothstep(-194.0, -228.0, z);
+  const lakeZoneX = smoothstep(-310.0, -215.0, x) * (1.0 - smoothstep(roadX + 54.0, roadX + 138.0, x));
   const lakeMask = lakeZoneZ * lakeZoneX * (1.0 - piscineKeep * 0.96);
 
   if (lakeMask > 0.001) {
-    const eastFromRoad = x - roadX; // negative = toward lake (left); positive = toward granite pine cliff (right)!
+    const eastFromRoad = x - roadX; // negative = toward stream (left); positive = toward granite pine hillside (right)!
     let valleyY;
     if (eastFromRoad <= 0) {
-      // Road left verge drops smoothly into the glassy mirror lake (-4.8m deep)
-      const dropToLake = smoothstep(-3.8, -9.8, eastFromRoad);
+      // Road left verge drops smoothly into the calm meandering stream (-4.2m deep)
+      const dropToStream = smoothstep(-3.8, -9.8, eastFromRoad);
       // Iconic mossy shoreline promontory right at z=-295 for the Lone Lakeside Shore Pine (cover.jpg dead-center!)
       const pinePromDist = Math.hypot((eastFromRoad + 6.4) * 0.9, (z + 295.0) * 0.14);
       const pineProm = Math.exp(-(pinePromDist * pinePromDist)) * 5.2;
-      // Gentle far-western Alpine Lake shoreline (stays low & far west so +5.7° golden sunset shines 100% unobstructed!)
-      const farWestShore = smoothstep(-215.0, -268.0, x) * (11.0 + macroN * 5.5 + ridgeN * 3.5);
-      // Focused pine-forested West Bridge Headland anchoring the West Bridge Abutment solidly at (x = -26.6, z = -450)
-      // while leaving x < -68 wide open glassy mirror lake toward the golden sunset!
-      const bhZ = smoothstep(-422.0, -444.0, z) * (1.0 - smoothstep(-488.0, -510.0, z));
-      const bhX = smoothstep(-16.5, -26.5, x) * (1.0 - smoothstep(-44.0, -68.0, x));
-      const bridgeHeadland = bhZ * bhX * (19.5 + macroN * 4.2 + ridgeN * 2.8);
-      // Solid North Waterfall Amphitheater shoulders flanking the 26m cascade (never blocking far-west sunset!)
+      // Gentle, natural low pine-forested West Riverbank following wb.minX (sloping gradually +2..+11m — ZERO fjord cliff!)
+      const westDist = wb.minX - x;
+      const westBankRise =
+        smoothstep(-1.5, 16.0, westDist) * (5.2 + macroN * 3.4 + ridgeN * 2.0) +
+        smoothstep(14.0, 68.0, westDist) * (4.8 + macroN * 3.5);
+      // Focused pine-forested West Bridge Abutment shoulder anchoring x = -24, z = -450 cleanly into solid ground!
+      const bhZ = smoothstep(-426.0, -445.0, z) * (1.0 - smoothstep(-486.0, -508.0, z));
+      const bhX = smoothstep(-16.0, -26.5, x) * (1.0 - smoothstep(-44.0, -68.0, x));
+      const bridgeHeadland = bhZ * bhX * (11.5 + macroN * 3.0 + ridgeN * 2.0);
+      // Natural mossy shoulders flanking the 26m Headwaters Waterfall amphitheater
       const northWall =
         smoothstep(-476.0, -502.0, z) *
         (1.0 - smoothstep(-504.0, -526.0, z)) *
-        (16.5 + macroN * 5.5) *
+        (14.0 + macroN * 5.0) *
         smoothstep(20.0, 44.0, Math.abs(x)) *
         (1.0 - smoothstep(48.0, 74.0, -x));
-      valleyY = lerp(roadY - 0.18, creekBedY, dropToLake) + pineProm + farWestShore + bridgeHeadland + northWall;
+      valleyY = lerp(roadY - 0.18, creekBedY, dropToStream) + pineProm + westBankRise + bridgeHeadland + northWall;
     } else {
       // Right side of Forest Drive Highway: crisp 4.2m asphalt terrace -> rugged dark granite cliff & pine-forested slope!
       const pastCurb = smoothstep(3.9, 9.5, eastFromRoad);
@@ -490,19 +500,35 @@ export function okinawaHeight(x, z) {
     y = lerp(y, valleyY, vSmooth);
   }
 
-  // Carve crisp navigable U-shaped Estuary Mouth Gorge (z = -94 .. -214) flanked by SOLID volcanic cliffs on both sides!
-  const inMouthZ = smoothstep(-94.0, -112.0, z) * (1.0 - smoothstep(-194.0, -218.0, z));
-  const mouthBank = 1.0 - smoothstep(halfWidth * 0.65, halfWidth + 7.5, adx);
-  if (inMouthZ * mouthBank > 0.001) {
-    const mSmooth = inMouthZ * mouthBank;
-    y = lerp(y, creekBedY, mSmooth * mSmooth * (3.0 - 2.0 * mSmooth));
+  // Stage 2: Low, Gentle, Lush Green Winding Creek Valley (z = -96 .. -236, curving around the olive-green headland!)
+  // Grades BOTH banks down into low, soft mossy green wooded stream banks (+1.5..+7.5m — ZERO 20m sheer gray fjord walls!),
+  // while keeping the coastal headland hill to the West (+14..20m) and Piscine des Ormes terrace to the East untouched!
+  const inMouthZ = smoothstep(-96.0, -114.0, z) * (1.0 - smoothstep(-214.0, -238.0, z));
+  if (inMouthZ > 0.001) {
+    const isWest = x < cx;
+    const flatEnd = isWest ? halfWidth + 16.0 : halfWidth + 10.0;
+    const outerEnd = isWest ? halfWidth + 42.0 : halfWidth + 24.0;
+    const valleyGrad = (1.0 - smoothstep(flatEnd, outerEnd, adx)) * inMouthZ * (1.0 - piscineKeep * 0.94);
+    if (valleyGrad > 0.001) {
+      const bankT = smoothstep(halfWidth * 0.65, outerEnd, adx);
+      // Soft lush wooded creek bank rising gradually from 0m water edge to +2.5..+8.5m forested slope!
+      const gentleBankY = lerp(creekBedY, 2.2 + bankT * (6.2 + macroN * 3.8 + ridgeN * 1.8), smoothstep(halfWidth * 0.60, halfWidth + 12.0, adx));
+      const vS = valleyGrad * valleyGrad * (3.0 - 2.0 * valleyGrad);
+      y = lerp(y, Math.min(y, gentleBankY), vS * 0.96);
+    }
+    // Deep navigable stream bed inside wetted channel (adx < halfWidth)
+    const bedMask = (1.0 - smoothstep(halfWidth * 0.56, halfWidth + 2.8, adx)) * inMouthZ * (1.0 - piscineKeep * 0.94);
+    if (bedMask > 0.001) {
+      const mSmooth = bedMask * bedMask * (3.0 - 2.0 * bedMask);
+      y = lerp(y, creekBedY, mSmooth);
+    }
   }
 
-  // Carve Northern Gorge & Waterfall Plunge Basin (z = -435 .. -494) cleanly beneath the Arched Steel Bridge
-  // (centered at x=-5.5 under bridge with 12.5m half-width so BOTH x=-24 & x=+12.8 bridge abutments stay anchored in solid rock!)
+  // Carve Northern Gorge & Waterfall Plunge Basin (z = -434 .. -494) cleanly beneath the Arched Steel Bridge
+  // (centered at x=-5.0 under bridge with 12.0m half-width so BOTH x=-24 & x=+12.8 bridge abutments stay anchored in solid rock!)
   const inNorthGorgeZ = smoothstep(-434.0, -448.0, z) * (1.0 - smoothstep(-486.0, -498.0, z));
-  const northCx = lerp(-5.5, 0.0, smoothstep(-456.0, -476.0, z));
-  const northChannelW = lerp(12.5, 24.0, smoothstep(-456.0, -480.0, z));
+  const northCx = lerp(-5.0, 0.0, smoothstep(-456.0, -476.0, z));
+  const northChannelW = lerp(12.0, 23.0, smoothstep(-456.0, -480.0, z));
   const northBank = 1.0 - smoothstep(northChannelW * 0.78, northChannelW + 3.5, Math.abs(x - northCx));
   if (inNorthGorgeZ * northBank > 0.001) {
     const nSmooth = inNorthGorgeZ * northBank;
@@ -545,9 +571,9 @@ export function okinawaHeight(x, z) {
     y = lerp(y, Math.max(y, estCliffY), estWfZ * estWfX * 0.85);
   }
 
-  // Wide gentle sandy approach slope from deep bay (-72) straight into river mouth (-118)
-  const chanZ = smoothstep(-72.0, -86.0, z) * (1.0 - smoothstep(-120.0, -132.0, z));
-  const chanX = 1.0 - smoothstep(11.0, 26.0, Math.abs(x));
+  // Wide gentle sandy approach slope from deep bay (-72) straight into the curving creek mouth (x ≈ +12, z = -118)
+  const chanZ = smoothstep(-72.0, -86.0, z) * (1.0 - smoothstep(-120.0, -134.0, z));
+  const chanX = 1.0 - smoothstep(9.5, 22.0, Math.abs(x - 13.5));
   const chan = chanZ * chanX;
   if (chan > 0.001) {
     const tRamp = smoothstep(-72.0, -118.0, z);
@@ -776,8 +802,8 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
         rockAlb = mix(rockAlb, warmTuff, ss(0.55, 0.86, M.b) * 0.38);
         rockAlb *= (0.50 + 1.02 * M.b) * (0.76 + 0.48 * F.b);
         rockAlb *= (1.0 - 0.36 * ss(0.62, 0.90, fine));
-        float vein = 1.0 - ss(0.0, 0.018, abs(M.b + (F.b - 0.5) * 0.12 - 0.56));
-        rockAlb = mix(rockAlb, vec3(0.45, 0.46, 0.42), vein * 0.45);
+        float vein = 1.0 - ss(0.0, 0.024, abs(M.b + (F.b - 0.5) * 0.12 - 0.56));
+        rockAlb = mix(rockAlb, vec3(0.24, 0.25, 0.23), vein * 0.16);
         float rust = ss(0.62, 0.86, texture(uCcdNoise, p.xy * 0.16 + 0.3).b);
         rockAlb = mix(rockAlb, vec3(0.15, 0.088, 0.042), rust * 0.30);
 
@@ -804,11 +830,13 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
 
         // Above-water: pocket coral beaches, weathered basalt cliffs, velvety emerald moss & alpine forest floor
         float inForestValley = ss(-170.0, -210.0, p.z) * (1.0 - ss(48.0, 118.0, abs(p.x)));
+        float inCreekMouth = ss(-112.0, -135.0, p.z) * (1.0 - ss(-225.0, -250.0, p.z)) * (1.0 - ss(34.0, 56.0, abs(p.x - 14.0)));
         float beachMask = (1.0 - ss(0.6, 3.2, p.y)) * ss(0.68, 0.90, up) * (1.0 - wfWet) * (1.0 - inForestValley * 0.85);
         float patchN = texture(uCcdNoise, (p.xz + p.y * 0.4) * 0.16 + 0.4).b;
         float mossBase = ss(0.0, 0.28, up * 0.62 + (patchN - 0.5) * 0.85 + (F.b - 0.5) * 0.40 + ss(1.8, 7.5, p.y) * 0.50 - 0.68);
+        float creekBankMoss = inCreekMouth * ss(0.35, 1.4, p.y) * (1.0 - ss(6.5, 11.5, p.y)) * ss(0.30, 0.72, up + (patchN - 0.5) * 0.35);
         float wfMoss = ss(0.28, 0.72, up + (F.b - 0.5) * 0.45) * max(ss(14.0, 4.0, length(vec2(p.x + 24.0, p.z + 150.0))), ss(22.0, 6.0, length(vec2(p.x, p.z + 494.0)))) * ss(0.6, 24.0, p.y);
-        float moss = clamp(max(mossBase, wfMoss * 0.85) * (1.0 - beachMask), 0.0, 1.0);
+        float moss = clamp(max(max(mossBase, creekBankMoss * 0.82), wfMoss * 0.85) * (1.0 - beachMask), 0.0, 1.0);
 
         vec3 mcol = mix(vec3(0.018, 0.048, 0.012), vec3(0.115, 0.175, 0.036), clamp(fine * 0.65 + F.b * 0.75 - 0.30, 0.0, 1.0));
         vec3 forestFloor = mix(vec3(0.024, 0.056, 0.014), vec3(0.088, 0.135, 0.030), clamp(M.b * 0.7 + F.b * 0.5 - 0.2, 0.0, 1.0));
@@ -1262,12 +1290,13 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     );
   }
 
-  // C. Underwater Coral-Pebble Bay Approach Boulders (z = -84 .. -124, lining flanks cleanly outside swim channel!)
+  // C. Underwater Coral-Pebble Bay Approach Boulders (z = -84 .. -124, lining flanks cleanly outside curving creek mouth!)
   for (let i = 0; i < 240; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const z = -84.0 - rng() * 40.0;
-    const laneClear = 6.8 + smoothstep(-122.0, -90.0, z) * 4.5;
-    const x = side * (laneClear + Math.pow(rng(), 1.35) * 28.0);
+    const mouthX = creekCenterX(z);
+    const laneClear = 8.2 + smoothstep(-122.0, -90.0, z) * 4.5;
+    const x = mouthX + side * (laneClear + Math.pow(rng(), 1.35) * 28.0);
     const h = okinawaHeight(x, z);
     if (h > -0.6 || h < -22.0) continue;
     const sc = 0.65 + Math.pow(rng(), 1.6) * 2.4;
@@ -1280,22 +1309,26 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     );
   }
 
-  // D. Creek-Bank Rim Boulders lining the entire 316m navigable emerald river gorge
-  for (let i = 0; i < 160; i++) {
+  // D. Grounded Mossy Riverbank Boulders lining BOTH gentle banks of the full 380m meandering forest creek (ZERO floating rocks!)
+  for (let i = 0; i < 220; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const z = -118.0 - rng() * 295.0;
-    const cx = creekCenterX(z);
-    const hw = creekHalfWidth(z);
-    const x = cx + side * (hw + 2.2 + rng() * 9.5);
+    const z = -114.0 - rng() * 355.0;
+    if (z < -422.0 && z > -472.0) continue; // Keep bridge arch approach crisp & unobstructed!
+    const wb = riverWaterBounds(z);
+    const x = side < 0 ? wb.minX - (2.4 + rng() * 8.0) : wb.maxX + (2.4 + rng() * 7.0);
     const h = okinawaHeight(x, z);
-    if (h < -2.2 || h > 12.0) continue;
-    const sc = 1.0 + rng() * 2.4;
-    const sy = sc * (0.46 + rng() * 0.48);
+    if (h < -1.4 || h > 7.5 || isInsidePiscineFootprint(x, z, 2.8, 2.8)) continue;
+    // Skip steep cliff edges so NO boulder ever hovers or overhangs off a bank!
+    const slopeX = Math.abs(okinawaHeight(x + 1.6, z) - okinawaHeight(x - 1.6, z));
+    const slopeZ = Math.abs(okinawaHeight(x, z + 1.6) - okinawaHeight(x, z - 1.6));
+    if (slopeX > 1.75 || slopeZ > 1.75) continue;
+    const sc = 0.85 + rng() * 1.9;
+    const sy = sc * (0.42 + rng() * 0.44);
     pushRock(
-      x, h + sy * 0.08, z,
+      x, h - sy * 0.48, z,
       sc * (0.9 + rng() * 0.45), sy, sc * (0.85 + rng() * 0.45),
-      (rng() - 0.5) * 0.3, rng() * Math.PI * 2, (rng() - 0.5) * 0.3,
-      rng(), 0.65 + rng() * 0.4, h < 1.2 ? 0.8 : 0.25
+      (rng() - 0.5) * 0.25, rng() * Math.PI * 2, (rng() - 0.5) * 0.25,
+      rng(), 0.70 + rng() * 0.32, h < 1.2 ? 0.8 : 0.25
     );
   }
 
@@ -1854,10 +1887,10 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     const z = cZ - Math.pow(rng(), 0.90) * 105.0;
     const h = okinawaHeight(x, z);
     if (h < 3.6 || isInsidePiscineFootprint(x, z, 3.0, 3.0)) continue;
-    // Keep the Alpine Mirror Lake, River channel, Forest Drive Highway & West Coastal Trail clean for bespoke flora,
-    // while letting lush tropical canopy drape BOTH Estuary Headland cliffs right down to the waterfall!
-    if (z < -176.0 && z > -530.0 && x > -255.0 && x < forestRoadX(z) + 52.0) continue;
-    if (z < -114.0 && z >= -176.0 && Math.abs(x - creekCenterX(z)) < creekHalfWidth(z) + 3.5) continue;
+    // Keep the inland Forest River, Forest Drive Highway & West Coastal Trail clean for bespoke conifers,
+    // while letting lush tropical emerald canopy blanket the ENTIRE filled olive-green coastal headland (z >= -205)!
+    if (z < -202.0 && z > -530.0 && x > -255.0 && x < forestRoadX(z) + 52.0) continue;
+    if (z < -108.0 && z >= -202.0 && Math.abs(x - creekCenterX(z)) < creekHalfWidth(z) + 2.6) continue;
     if (z < -152.0 && Math.abs(x - forestRoadX(z)) < 7.5) continue;
     if (isInsideCoastalTrailZone(x, z, 20.0)) continue;
 
@@ -1889,7 +1922,7 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     const z = cZ - 6.0 - Math.pow(rng(), 0.85) * (135.0 + t * 140.0);
     const h = okinawaHeight(x, z);
     if (h < 3.8 || isInsidePiscineFootprint(x, z, 3.0, 3.0) || isInsideCoastalTrailZone(x, z, 22.0)) continue;
-    if (z < -176.0 && z > -530.0 && x > -255.0 && x < forestRoadX(z) + 48.0) continue;
+    if (z < -202.0 && z > -530.0 && x > -255.0 && x < forestRoadX(z) + 48.0) continue;
 
     const sc = (1.9 + rng() * 2.4) * (1.0 + t * 1.35);
     placements.push({

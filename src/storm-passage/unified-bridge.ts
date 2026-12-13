@@ -18,7 +18,7 @@ import { Chase } from './simulation/camera.ts'
 import { Encounters } from './simulation/encounters.ts'
 import { clamp, damp, smooth } from './simulation/math.ts'
 import { Vessel, type Helm } from './simulation/vessel.ts'
-import { forestRoadX, riverWaterBounds } from '../env/okinawa-creek.js'
+import { creekCenterX, forestRoadX, riverWaterBounds } from '../env/okinawa-creek.js'
 
 export interface HelmInput {
   fwd: boolean
@@ -200,8 +200,8 @@ export async function createStormPassageUnified(
     ocean.sea.rogue.amplitude = 0
     state.rogueAlert = false
     const wb = riverWaterBounds(z)
-    const rawX = xOverride !== null ? xOverride : (z < -195 ? forestRoadX(z) - 26.0 : 0.0)
-    const x = xOverride !== null ? xOverride : Math.max(wb.minX + 4.5, Math.min(wb.maxX - 4.5, rawX))
+    const rawX = xOverride !== null ? xOverride : (z < -225 ? forestRoadX(z) - 24.0 : creekCenterX(z))
+    const x = xOverride !== null ? xOverride : Math.max(wb.minX + 4.0, Math.min(wb.maxX - 4.0, rawX))
     const hdg = heading !== null ? heading : -0.14
     vessel.resetAt(x, z, hdg)
     vessel.anchored = false

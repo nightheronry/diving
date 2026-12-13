@@ -154,6 +154,14 @@ let afterlightReady = false;
 let afterlightExitCooldownUntil = 0;
 let oceanAudioWasMutedBeforeAfterlight = false;
 const ccdBarEl = document.getElementById('ccd-bar');
+function hideCcdBarImmediately() {
+  if (!ccdBarEl) return;
+  ccdBarEl.style.transition = 'none';
+  ccdBarEl.classList.remove('visible');
+  ccdBarEl.setAttribute('aria-hidden', 'true');
+  void ccdBarEl.offsetWidth;
+  ccdBarEl.style.transition = '';
+}
 const ccdEcoDrawerEl = document.getElementById('ccd-eco-drawer');
 const ccdEcoBtnEl = document.getElementById('ccd-eco-btn');
 const ccdEcoCloseEl = document.getElementById('ccd-eco-close');
@@ -1182,10 +1190,10 @@ function initViewpoints() {
     { name: 'Blue Hole God Rays', ...buildLookPose(47.8, -39.2, 71.2, 62.5, -24.5, 62.0, true) },
     { name: 'WWII Fighter Wreck', ...buildLookPose(61.5, fighterWreckY + 4.8, -32.2, 71.0, fighterWreckY + 0.1, -25.0, true) },
     { name: 'Giant Sea Fan Drop-Off', ...buildLookPose(-18.6, -21.8, 12.0, -22.2, -18.0, 19.2, true) },
-    { name: 'CyberCreek River Mouth', pos: [0.0, -0.95, -129.2], yaw: 0.0, pitch: -0.02 },
-    { name: 'CyberCreek Waterfall Plunge Pool', pos: [-0.2, -1.9, -153.53], yaw: 0.0, pitch: 0.115 },
-    { name: 'CyberCreek Mid-Stream', pos: [0.5, -1.1, -147.5], yaw: -3.1, pitch: 0.0 },
-    { name: 'Island & Waterfall Panorama', ...buildLookPose(11.5, 7.8, -104.0, 0.0, 6.8, -162.0, true) },
+    { name: 'CyberCreek River Mouth', pos: [16.5, -1.05, -130.0], yaw: 0.0, pitch: -0.02 },
+    { name: 'CyberCreek Waterfall Plunge Pool', pos: [-0.2, -1.9, -487.5], yaw: 0.0, pitch: 0.115 },
+    { name: 'CyberCreek Mid-Stream', pos: [-4.0, -1.15, -254.0], yaw: -0.08, pitch: -0.03 },
+    { name: 'Island & Waterfall Panorama', ...buildLookPose(2.0, 9.2, -96.0, 4.0, 6.2, -158.0, true) },
     piscineDesOrmes
       ? piscineDesOrmes.getHeroViewpoint()
       : { name: 'Afterlight · Piscine des Ormes', pos: [69.7, 4.9, -128.6], yaw: 1.45, pitch: -0.04 },
@@ -1710,16 +1718,17 @@ function syncBoatBarUI() {
     boatLightsBtn.textContent = lOn ? '💡 船燈開 [L]' : '💡 船燈 [L]';
   }
   if (boatPromptEl) {
+    const drivingCar = Boolean(forestDriveCar && forestDriveCar.state.driving);
     if (active && st.rogueAlert) {
       boatPromptEl.textContent = '⚠️ 瘋狗浪逼近 · 船頭迎浪！';
       boatPromptEl.classList.add('visible', 'rogue-alert');
       boatPromptEl.setAttribute('aria-hidden', 'false');
-    } else if (!active && !afterlightOpen && ccdBlend < 0.35 && hoveringBoat) {
+    } else if (!active && !drivingCar && !coastalStrolling && !afterlightOpen && ccdBlend < 0.35 && hoveringBoat) {
       boatPromptEl.textContent = '🚢 點擊登船掌舵';
       boatPromptEl.classList.remove('rogue-alert');
       boatPromptEl.classList.add('visible');
       boatPromptEl.setAttribute('aria-hidden', 'false');
-    } else if (!active && !afterlightOpen && ccdBlend < 0.35 && vessel.getLadderDistance(camera.position) < 9.5) {
+    } else if (!active && !drivingCar && !coastalStrolling && !afterlightOpen && ccdBlend < 0.35 && vessel.getLadderDistance(camera.position) < 9.5) {
       boatPromptEl.textContent = '🪜 按 E 或點擊船身登船掌舵';
       boatPromptEl.classList.remove('rogue-alert');
       boatPromptEl.classList.add('visible');
@@ -1736,6 +1745,9 @@ function boardVessel() {
   if (forestDriveCar?.state.driving) forestDriveCar.exitCar();
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
   if (cyberCreek) cyberCreek.stopFollow();
+  ccdBlend = 0.0;
+  if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
+  hideCcdBarImmediately();
   if (document.pointerLockElement) document.exitPointerLock?.();
   flyBlend = null;
   _velocity.set(0, 0, 0);
@@ -1744,6 +1756,7 @@ function boardVessel() {
   vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 14));
   if (oceanCinema) oceanCinema.resetHistory();
   syncBoatBarUI();
+  updateHudDepthAndZone();
 }
 
 function disembarkVessel({ moveCamera = true } = {}) {
@@ -1812,16 +1825,23 @@ function enterForestDriveMode(zStart = -214.0, autoCruise = true) {
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
   if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
   if (cyberCreek) cyberCreek.stopFollow();
+  ccdBlend = 0.0;
+  if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
+  hideCcdBarImmediately();
   if (document.pointerLockElement) document.exitPointerLock?.();
   flyBlend = null;
   _velocity.set(0, 0, 0);
   if (vessel) vessel.setStormMode(0, true);
   sharedUniforms.uForestDrive.value = 1.0;
   forestDriveCar.enterCar(zStart, autoCruise);
+  if (okinawaCreek?.forestRoadX && okinawaCreek?.forestRoadY) {
+    camera.position.set(okinawaCreek.forestRoadX(zStart) + 1.2, okinawaCreek.forestRoadY(zStart) + 1.4, zStart);
+  }
   activeVp = 17;
   vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 17));
   if (oceanCinema) oceanCinema.resetHistory();
   syncBoatBarUI();
+  updateHudDepthAndZone();
 }
 
 function exitForestDriveMode() {
@@ -1835,10 +1855,7 @@ function exitForestDriveMode() {
 window.__drive = {
   enter: (zStart = -214.0, autoCruise = true) => enterForestDriveMode(zStart, autoCruise),
   exit: () => exitForestDriveMode(),
-  setZ: (z, autoCruise = false) => {
-    if (!forestDriveCar) return;
-    forestDriveCar.enterCar(z, autoCruise);
-  },
+  setZ: (z, autoCruise = false) => enterForestDriveMode(z, autoCruise),
   getState: () => forestDriveCar ? ({ ...forestDriveCar.state }) : null,
 };
 
@@ -1847,6 +1864,9 @@ function enterForestRiverCruise(z = -206.0, heading = null, opts = {}) {
   if (forestDriveCar?.state.driving) exitForestDriveMode();
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
   if (cyberCreek) cyberCreek.stopFollow();
+  ccdBlend = 0.0;
+  if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
+  hideCcdBarImmediately();
   if (document.pointerLockElement) document.exitPointerLock?.();
   flyBlend = null;
   _velocity.set(0, 0, 0);
@@ -1855,14 +1875,27 @@ function enterForestRiverCruise(z = -206.0, heading = null, opts = {}) {
   vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 16));
   if (oceanCinema) oceanCinema.resetHistory();
   syncBoatBarUI();
+  updateHudDepthAndZone();
 }
 
 window.__river = {
   enter: (z = -206.0, heading = null, opts = {}) => enterForestRiverCruise(z, heading, opts),
-  atPier: () => enterForestRiverCruise(-156.0, -0.05, { speed: 3.6, camYaw: 0.24, camTilt: 0.015, camRange: 17.6, xOverride: -2.0 }),
-  atLake: () => enterForestRiverCruise(-214.0, -0.16, { speed: 4.2, camYaw: 0.28, camTilt: 0.015, camRange: 17.8, xOverride: -14.0 }),
-  atBridge: () => enterForestRiverCruise(-412.0, 0.0, { speed: 4.5, camYaw: 0.18, camTilt: 0.01, camRange: 18.0, xOverride: 0.0 }),
-  atBasin: () => enterForestRiverCruise(-462.0, 0.0, { speed: 1.8, camYaw: 0.22, camTilt: 0.01, camRange: 18.8, xOverride: 0.0 }),
+  atPier: () => enterForestRiverCruise(-158.0, 0.22, { speed: 3.6, camYaw: 0.16, camTilt: 0.015, camRange: 17.6 }),
+  atLake: () => enterForestRiverCruise(-224.0, -0.14, { speed: 4.2, camYaw: 0.24, camTilt: 0.015, camRange: 17.8 }),
+  atBridge: () => enterForestRiverCruise(-412.0, 0.0, { speed: 4.5, camYaw: 0.16, camTilt: 0.01, camRange: 18.0 }),
+  atBasin: () => enterForestRiverCruise(-462.0, 0.0, { speed: 1.8, camYaw: 0.20, camTilt: 0.01, camRange: 18.8 }),
+  getCameraPos: () => [camera.position.x, camera.position.y, camera.position.z],
+  setCameraPose: (x, y, z, yw, pt) => {
+    if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
+    if (forestDriveCar && forestDriveCar.state.driving) exitForestDriveMode();
+    coastalStrolling = false;
+    if (cyberCreek) cyberCreek.stopFollow();
+    flyBlend = null;
+    camera.position.set(x, y, z);
+    yaw = yw;
+    pitch = pt;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  },
 };
 
 window.__vessel = {
@@ -1990,6 +2023,9 @@ function enterCoastalTrailVista(vistaIdx = 2, instant = true, stroll = false) {
   if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
   if (forestDriveCar?.state.driving) exitForestDriveMode();
   if (cyberCreek) cyberCreek.stopFollow();
+  ccdBlend = 0.0;
+  if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
+  hideCcdBarImmediately();
   if (document.pointerLockElement) document.exitPointerLock?.();
   if (vessel) vessel.setStormMode(0, true);
   flyBlend = null;
@@ -2035,6 +2071,7 @@ function enterCoastalTrailVista(vistaIdx = 2, instant = true, stroll = false) {
   if (oceanCinema) oceanCinema.resetHistory();
   syncBoatBarUI();
   syncCoastalBarUI();
+  updateHudDepthAndZone();
 }
 
 coastalVpBtns.forEach((btn) => {
@@ -2132,7 +2169,7 @@ function setViewpoint(index, instant = false) {
   if (instant) {
     camera.position.set(vp.pos[0], vp.pos[1], vp.pos[2]);
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
-    if (cyberCreek && camera.position.z <= -116.5 && Math.abs(camera.position.x) < 11.5 && camera.position.y < -0.15) {
+    if (cyberCreek && camera.position.z <= -116.5 && camera.position.z >= -497.0 && Math.abs(camera.position.x - (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(camera.position.z) : 0.0)) < 11.5 && camera.position.y < -0.15) {
       cyberCreek.resolveCreekCollision(camera.position);
     } else if (okinawaCreek) {
       okinawaCreek.resolveCollision(camera.position, 1.1);
@@ -2743,6 +2780,61 @@ function depositFloraWake(x, y, z, vx, vy, vz, radius = 3.2) {
   sharedUniforms.uFloraWakeVel.value[idx].set(vx, vy, vz, radius);
 }
 
+function updateHudDepthAndZone() {
+  const p = camera.position;
+  if (depthValEl) {
+    const relY = p.y - sharedUniforms.uCamWaveY.value;
+    depthValEl.textContent = relY >= 0 ? `+${relY.toFixed(1)} m (Air)` : `${(-relY).toFixed(1)} m`;
+  }
+  if (zoneValEl) {
+    let zName = 'Open Coral Reef';
+    if (forestDriveCar && forestDriveCar.state.driving) {
+      const modeTag = forestDriveCar.state.autoCruise ? '自動巡航' : '手動駕駛';
+      zName = `🚗 森林公路 · 夕陽林道 ${forestDriveCar.state.kmh} km/h (${modeTag})`;
+    } else if (sharedUniforms.uCoastalTrail.value > 0.45) {
+      const segTag = p.x > -86 ? '橘園石牆' : p.x > -126 ? '金色芒草坡' : '玄武岩海崖';
+      zName = `🍊 火山海岸步道 · ${segTag}`;
+    } else if (vessel && vessel.state.piloting) {
+      const dBay = Math.round(vessel.state.distFromBay);
+      if (vessel.state.inRiver) {
+        if (vessel.state.stormLevel > 0.35) {
+          zName = '⛈️ 暴風峽谷 · 森林河道探險船';
+        } else if (vessel.state.z < -355) {
+          zName = '🏞️ 森林河道 · 大瀑布迴轉深潭';
+        } else if (vessel.state.z < -215) {
+          zName = '🌉 森林河道 · 拱橋紅楓峽谷';
+        } else {
+          zName = '🌲 森林河道 · 木棧碼頭入海口';
+        }
+      } else if (vessel.state.stormLevel > 0.35) {
+        zName = dBay > 160 ? `⛈️ 暴風海道 · 無邊外海 ${dBay}m` : '⛈️ 暴風海道 · 探險船';
+      } else {
+        zName = dBay > 160 ? `🚢 探險船 · 無邊外海 ${dBay}m` : '🚢 探險船 · 海面巡航';
+      }
+    } else if (Math.hypot(p.x - 56.0, p.z + 130.0) < 28.0 && p.y > -1.0) {
+      zName = `Afterlight · 濱海廢棄泳池${piscineDesOrmes?.getTorch() ? ' 🔦' : ''}`;
+    } else if (p.z < -115 && p.z > -500 && Math.abs(p.x - (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(p.z) : 0.0)) < 18.0 && p.y < 0) {
+      const upDist = Math.max(0, Math.round(-118 - p.z));
+      if (p.z < -455) zName = '賽博趴溪 · 瀑布深潭';
+      else if (p.z < -315) zName = `賽博趴溪 · 上游急瀨 ${upDist}m`;
+      else if (p.z < -170) zName = `賽博趴溪 · 中段水草 ${upDist}m`;
+      else zName = '賽博趴溪 · 海島入溪口';
+    } else if (p.z < -115 && Math.abs(p.x) < 52 && p.y >= 0) zName = '海島白砂海岸';
+    else if (p.z < -100 && Math.abs(p.x) < 62) zName = p.y >= 0 ? '海島白砂海岸' : '白砂淺灣';
+    else if (p.y >= 0) zName = 'Ocean Surface';
+    else if (Math.hypot(p.x - 61.5, p.z - 64.5) < 28) zName = 'Blue Hole 藍洞';
+    else if (Math.hypot(p.x - 71.0, p.z + 25.0) < 24) zName = 'Fighter Wreck 戰機殘骸';
+    else if (Math.hypot(p.x + 22.0, p.z - 20.0) < 16 && p.y > -32 && p.y < -12) zName = 'Giant Sea Fan Wall 大海扇';
+    else if (Math.hypot(p.x + 5, p.z + 4) < 16) zName = 'Whale Fluke Bay';
+    else if (Math.hypot(p.x - 59.5, p.z - 6.0) < 20) zName = 'Shipwreck Cove';
+    else if (Math.hypot(p.x - 6, p.z - 84) < 28) zName = 'Purple Grotto';
+    else if (Math.hypot(p.x + 60, p.z) < 22) zName = 'Sponge Canyon';
+    else if (Math.hypot(p.x - 1, p.z + 14) < 14) zName = 'Cathedral Arch';
+    else if (Math.abs(p.x) < 16 && Math.abs(p.z) < 24) zName = 'Coral Canyon';
+    zoneValEl.textContent = diveTorchOn && p.y < 0.2 ? `${zName} 🔦` : zName;
+  }
+}
+
 let frameCount = 0;
 
 function updateCameraAndUniforms(dt, elapsed) {
@@ -2765,7 +2857,7 @@ function updateCameraAndUniforms(dt, elapsed) {
     const s = flyBlend.t * flyBlend.t * (3.0 - 2.0 * flyBlend.t);
     camera.position.lerpVectors(flyBlend.startPos, flyBlend.endPos, s);
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
-    if (cyberCreek && camera.position.z <= -116.5 && Math.abs(camera.position.x) < 11.5 && camera.position.y < -0.15) {
+    if (cyberCreek && camera.position.z <= -116.5 && camera.position.z >= -497.0 && Math.abs(camera.position.x - (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(camera.position.z) : 0.0)) < 11.5 && camera.position.y < -0.15) {
       cyberCreek.resolveCreekCollision(camera.position);
     } else if (okinawaCreek) {
       okinawaCreek.resolveCollision(camera.position, 1.05);
@@ -2854,13 +2946,13 @@ function updateCameraAndUniforms(dt, elapsed) {
     if (hasJoy || touchId >= 0 || mobileUp || mobileDown) {
       _moveDir.multiplyScalar(mobileBoost || touchCount > 1 ? 2.2 : joyMag);
     }
-    const baseUwSpeed = THREE.MathUtils.lerp(11.5, 3.4, ccdBlend);
+    const baseUwSpeed = THREE.MathUtils.lerp(11.5, 5.8, ccdBlend);
     const swimSpeed = camera.position.y > 0.0 ? 15.0 : baseUwSpeed;
     const damp = 1.0 - Math.exp(-6.5 * dt);
     _velocity.lerp(_moveDir.multiplyScalar(swimSpeed), damp);
     camera.position.addScaledVector(_velocity, dt);
     terrain.resolveCollision(camera.position, 1.45);
-    if (cyberCreek && camera.position.z <= -116.5 && Math.abs(camera.position.x) < 11.5 && camera.position.y < -0.15) {
+    if (cyberCreek && camera.position.z <= -116.5 && camera.position.z >= -497.0 && Math.abs(camera.position.x - (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(camera.position.z) : 0.0)) < 11.5 && camera.position.y < -0.15) {
       cyberCreek.resolveCreekCollision(camera.position);
     } else if (okinawaCreek) {
       okinawaCreek.resolveCollision(camera.position, 1.15);
@@ -3032,54 +3124,7 @@ function updateCameraAndUniforms(dt, elapsed) {
   if (frameCount % 8 === 0) {
     if (vessel) syncBoatBarUI();
     syncCoastalBarUI();
-    const p = camera.position;
-    if (depthValEl) {
-      const relY = p.y - sharedUniforms.uCamWaveY.value;
-      depthValEl.textContent = relY >= 0 ? `+${relY.toFixed(1)} m (Air)` : `${(-relY).toFixed(1)} m`;
-    }
-    if (zoneValEl) {
-      let zName = 'Open Coral Reef';
-      if (forestDriveCar && forestDriveCar.state.driving) {
-        const modeTag = forestDriveCar.state.autoCruise ? '自動巡航' : '手動駕駛';
-        zName = `🚗 森林公路 · 夕陽林道 ${forestDriveCar.state.kmh} km/h (${modeTag})`;
-      } else if (sharedUniforms.uCoastalTrail.value > 0.45) {
-        const segTag = p.x > -86 ? '橘園石牆' : p.x > -126 ? '金色芒草坡' : '玄武岩海崖';
-        zName = `🍊 火山海岸步道 · ${segTag}`;
-      } else if (vessel && vessel.state.piloting) {
-        const dBay = Math.round(vessel.state.distFromBay);
-        if (vessel.state.inRiver) {
-          if (vessel.state.stormLevel > 0.35) {
-            zName = '⛈️ 暴風峽谷 · 森林河道探險船';
-          } else if (vessel.state.z < -355) {
-            zName = '🏞️ 森林河道 · 大瀑布迴轉深潭';
-          } else if (vessel.state.z < -215) {
-            zName = '🌉 森林河道 · 拱橋紅楓峽谷';
-          } else {
-            zName = '🌲 森林河道 · 木棧碼頭入海口';
-          }
-        } else if (vessel.state.stormLevel > 0.35) {
-          zName = dBay > 160 ? `⛈️ 暴風海道 · 無邊外海 ${dBay}m` : '⛈️ 暴風海道 · 探險船';
-        } else {
-          zName = dBay > 160 ? `🚢 探險船 · 無邊外海 ${dBay}m` : '🚢 探險船 · 海面巡航';
-        }
-      } else if (Math.hypot(p.x - 56.0, p.z + 130.0) < 28.0 && p.y > -1.0) {
-        zName = `Afterlight · 濱海廢棄泳池${piscineDesOrmes?.getTorch() ? ' 🔦' : ''}`;
-      } else if (p.z < -150 && Math.abs(p.x) < 20) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 瀑布深潭';
-      else if (p.z < -134 && Math.abs(p.x) < 32) zName = p.y >= 0 ? '海島海岸' : '賽博趴溪 · 翡翠溪流';
-      else if (p.z < -115 && Math.abs(p.x) < 42) zName = p.y >= 0 ? '海島白砂海岸' : '賽博趴溪 · 海島入溪口';
-      else if (p.z < -100 && Math.abs(p.x) < 62) zName = p.y >= 0 ? '海島白砂海岸' : '白砂淺灣';
-      else if (p.y >= 0) zName = 'Ocean Surface';
-      else if (Math.hypot(p.x - 61.5, p.z - 64.5) < 28) zName = 'Blue Hole 藍洞';
-      else if (Math.hypot(p.x - 71.0, p.z + 25.0) < 24) zName = 'Fighter Wreck 戰機殘骸';
-      else if (Math.hypot(p.x + 22.0, p.z - 20.0) < 16 && p.y > -32 && p.y < -12) zName = 'Giant Sea Fan Wall 大海扇';
-      else if (Math.hypot(p.x + 5, p.z + 4) < 16) zName = 'Whale Fluke Bay';
-      else if (Math.hypot(p.x - 59.5, p.z - 6.0) < 20) zName = 'Shipwreck Cove';
-      else if (Math.hypot(p.x - 6, p.z - 84) < 28) zName = 'Purple Grotto';
-      else if (Math.hypot(p.x + 60, p.z) < 22) zName = 'Sponge Canyon';
-      else if (Math.hypot(p.x - 1, p.z + 14) < 14) zName = 'Cathedral Arch';
-      else if (Math.abs(p.x) < 16 && Math.abs(p.z) < 24) zName = 'Coral Canyon';
-      zoneValEl.textContent = diveTorchOn && p.y < 0.2 ? `${zName} 🔦` : zName;
-    }
+    updateHudDepthAndZone();
     updateAudioBadge();
   }
 }
@@ -3300,13 +3345,19 @@ function animate(now = performance.now()) {
   }
   updateCameraAndUniforms(dt, elapsed);
 
-  // Step CyberCreekDive seamless ocean <-> creek blend factor (pure CyberCreekDive right from river mouth z <= -122!)
-  // Strictly gated off while piloting the surface Expedition Trawler so boats cruise freely up the 316m Forest River!
+  // Step CyberCreekDive seamless ocean <-> 380m lengthened creek blend factor (1:1 synced along the full meandering creek!)
+  // Strictly gated off while piloting the surface Expedition Trawler or driving the Forest Highway car!
   if (cyberCreek) {
     const pilotingBoat = Boolean(vessel && vessel.state.piloting);
     const drivingCar = Boolean(forestDriveCar && forestDriveCar.state.driving);
-    const zEnter = THREE.MathUtils.smoothstep(-camera.position.z, 114.5, 122.5);
-    const xChannel = 1.0 - THREE.MathUtils.smoothstep(Math.abs(camera.position.x), 8.5, 16.0);
+    const zEnter =
+      THREE.MathUtils.smoothstep(-camera.position.z, 114.5, 122.5) *
+      (1.0 - THREE.MathUtils.smoothstep(-camera.position.z, 496.5, 504.0));
+    const wb = okinawaCreek?.riverWaterBounds
+      ? okinawaCreek.riverWaterBounds(camera.position.z)
+      : { minX: -12.0, maxX: 12.0 };
+    const outsideBank = Math.max(0.0, wb.minX - camera.position.x, camera.position.x - wb.maxX);
+    const xChannel = 1.0 - THREE.MathUtils.smoothstep(outsideBank, 0.0, 7.0);
     const uwMask = 1.0 - THREE.MathUtils.smoothstep(camera.position.y, -0.28, -0.05);
     ccdBlend = (pilotingBoat || drivingCar) ? 0.0 : (cyberCreek.isFollowing() ? 1.0 : zEnter * xChannel * uwMask);
     if (ccdCanvasEl) {
@@ -3543,10 +3594,15 @@ async function boot() {
     oceanScene.add(marineSnow.points);
     oceanCinema.setQuality(perfState.quality);
 
-    const { compileOkinawaCreek, coastalTrailZ, coastalTrailY } = creekMod;
+    const { compileOkinawaCreek, coastalTrailZ, coastalTrailY, creekCenterX, creekHalfWidth, riverWaterBounds, forestRoadX, forestRoadY } = creekMod;
     okinawaCreek = compileOkinawaCreek(sharedUniforms);
     okinawaCreek.coastalTrailZ = coastalTrailZ;
     okinawaCreek.coastalTrailY = coastalTrailY;
+    okinawaCreek.creekCenterX = creekCenterX;
+    okinawaCreek.creekHalfWidth = creekHalfWidth;
+    okinawaCreek.riverWaterBounds = riverWaterBounds;
+    okinawaCreek.forestRoadX = forestRoadX;
+    okinawaCreek.forestRoadY = forestRoadY;
     okinawaCreek.setQuality?.(perfState.quality);
     scene.add(okinawaCreek.group);
 
@@ -3742,8 +3798,10 @@ async function boot() {
       import('./cybercreek/cybercreek-engine.js')
         .then((mod) => {
           cyberCreekMod = mod;
+          const getCreekCx = (z) => (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(z) : 0.0);
           cyberCreek = mod.createCyberCreekEngine(ccdCanvasEl, {
             assetBaseUrl: `${import.meta.env.BASE_URL}assets/cybercreek/`,
+            centerXFn: getCreekCx,
             onReady: () => {
               const total = cyberCreek.getCounts().reduce((a, b) => a + b, 0);
               if (ccdTotalNEl) ccdTotalNEl.textContent = String(total);
@@ -3764,24 +3822,24 @@ async function boot() {
             },
           });
 
-          // Update Viewpoints 9, 10, 11 AFTER createCyberCreekEngine() populates riverbed heightfield Zf!
-          const pMouth = mod.getCyberCreekRiverMouthWorldPose();
+          // Update Viewpoints 9, 10, 11 AFTER createCyberCreekEngine() populates the 380m riverbed heightfield Zf!
+          const pMouth = mod.getCyberCreekRiverMouthWorldPose(getCreekCx);
           if (VIEWPOINTS[9]) {
             VIEWPOINTS[9].pos = pMouth.pos;
             VIEWPOINTS[9].yaw = pMouth.yaw;
             VIEWPOINTS[9].pitch = pMouth.pitch;
           }
-          const p0 = mod.getCyberCreekPresetWorldPose(0);
+          const p0 = mod.getCyberCreekPresetWorldPose(0, getCreekCx);
           if (VIEWPOINTS[10]) {
             VIEWPOINTS[10].pos = p0.pos;
             VIEWPOINTS[10].yaw = p0.yaw;
             VIEWPOINTS[10].pitch = p0.pitch;
           }
-          const p2 = mod.getCyberCreekPresetWorldPose(2);
+          const pMid = mod.getCyberCreekPresetWorldPose(3, getCreekCx);
           if (VIEWPOINTS[11]) {
-            VIEWPOINTS[11].pos = p2.pos;
-            VIEWPOINTS[11].yaw = p2.yaw;
-            VIEWPOINTS[11].pitch = p2.pitch;
+            VIEWPOINTS[11].pos = pMid.pos;
+            VIEWPOINTS[11].yaw = pMid.yaw;
+            VIEWPOINTS[11].pitch = pMid.pitch;
           }
 
           // Wire CyberCreekDive UI controls (5 presets, 9-species sliders, follow, quality, swim-back-to-ocean)
@@ -3814,7 +3872,7 @@ async function boot() {
           const flyToCcdPreset = (idx, instant = false) => {
             if (!cyberCreekMod) return;
             cyberCreek?.stopFollow();
-            const pose = cyberCreekMod.getCyberCreekPresetWorldPose(idx);
+            const pose = cyberCreekMod.getCyberCreekPresetWorldPose(idx, getCreekCx);
             document.querySelectorAll('[data-ccd-vp]').forEach((b) => {
               b.classList.toggle('active', Number(b.dataset.ccdVp) === idx);
             });
@@ -3874,7 +3932,7 @@ async function boot() {
             while (dyaw < -Math.PI) dyaw += Math.PI * 2;
             flyBlend = {
               startPos: camera.position.clone(),
-              endPos: new THREE.Vector3(0.0, -3.4, -101.0),
+              endPos: new THREE.Vector3(getCreekCx(-101.0), -3.4, -101.0),
               startYaw: yaw,
               endYaw: yaw + dyaw,
               startPitch: pitch,

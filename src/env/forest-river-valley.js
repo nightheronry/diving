@@ -5,6 +5,7 @@ import {
   forestRoadX,
   forestRoadY,
   okinawaHeight,
+  riverWaterBounds,
 } from './okinawa-creek.js';
 
 // ============================================================================
@@ -1414,9 +1415,9 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
     acc.addBox(lerp(bEastX, bWestX, fMid), bDeckY(fMid) - 0.28, BRIDGE_Z, bSpan / 14 + 0.25, 0.55, halfW * 2.15, 0, 0, 0, darkIron, 5, 0.74);
   }
 
-  // D. Lakeside Timber Expedition Pier & A-Frame Cedar Boathouse (z = -182, right where estuary meets Alpine Mirror Lake!)
+  // D. Lakeside Timber Expedition Pier & A-Frame Cedar Boathouse (z = -182, flush on the curving creek East bank!)
   const pierZ = -182.0;
-  const pierShoreX = creekCenterX(pierZ) + creekHalfWidth(pierZ) + 1.4;
+  const pierShoreX = riverWaterBounds(pierZ).maxX + 1.2;
   acc.addBox(pierShoreX - 4.0, 1.35, pierZ, 9.4, 0.32, 6.2, 0, 0, 0, cedar, 4, 0.86);
   for (const px of [pierShoreX - 8.2, pierShoreX - 4.2, pierShoreX - 0.2]) {
     for (const pz of [pierZ - 2.7, pierZ + 2.7]) {
@@ -1588,35 +1589,40 @@ export function compileForestRiverValley(sharedUniforms) {
   };
 
   // 3. Tall Slender Ponderosa Pines & Douglas Firs (forest.cpp exact 90% conifer composition!)
-  // Placed along RIGHT granite hillside (x > roadX + 5.4), West Bridge Canyon Cliff, & distant misty far lakeshore!
+  // Placed along RIGHT granite hillside (x > roadX + 5.4), BOTH gentle banks of the meandering creek, & West Bridge Headland!
   const pinePlaces = [];
   const firPlaces = [];
-  for (let i = 0; i < 2600 && pinePlaces.length + firPlaces.length < 660; i++) {
+  for (let i = 0; i < 3100 && pinePlaces.length + firPlaces.length < 780; i++) {
     let x, z;
+    let westBank = false;
     if (i < 1620) {
       // Right-hand highway hillside & tall towering roadside pines (cover.jpg right side!)
       z = rng.range(-156, -482);
       const band = Math.pow(rng(), 1.35) * 86.0;
       x = forestRoadX(z) + 5.4 + band;
-    } else if (i < 1940) {
-      // Lush alpine pines clothing the focused West Bridge Headland (anchors West Bridge Abutment cleanly!)
-      z = rng.range(-430, -496);
-      x = -27.5 - Math.pow(rng(), 1.15) * 38.0;
+    } else if (i < 2450) {
+      // Lush forested West Riverbank following the entire winding creek (gives intimate non-fjord forest stream banks!)
+      // Shorter slender conifers keep the +5.7° sunset sun disc open from Forest Drive while dressing the boat river cruise!
+      z = rng.range(-196, -496);
+      const wb = riverWaterBounds(z);
+      x = wb.minX - 3.0 - Math.pow(rng(), 1.25) * 58.0;
+      westBank = true;
     } else {
-      // Distant misty pine silhouettes ringing the far western & northern alpine lakeshore!
+      // Distant misty pine silhouettes ringing the far western & northern river hills!
       const farPick = rng();
-      if (farPick < 0.55) {
+      if (farPick < 0.65) {
         z = rng.range(-195, -490);
-        x = -205.0 - Math.pow(rng(), 1.2) * 95.0;
+        x = -125.0 - Math.pow(rng(), 1.2) * 115.0;
+        westBank = true;
       } else {
-        z = -465.0 - Math.pow(rng(), 1.1) * 52.0;
-        x = rng.range(-230, 120);
+        z = -465.0 - Math.pow(rng(), 1.1) * 44.0;
+        x = rng.range(-180, 120);
       }
     }
     if (!isClearRoad(x, z, 5.2)) continue;
     const h = okinawaHeight(x, z);
     if (h < 0.8 || h > 56.0) continue;
-    const sc = rng.range(0.76, 1.34);
+    const sc = westBank ? rng.range(0.56, 0.88) : rng.range(0.76, 1.34);
     const tint = rng.range(0.78, 1.12);
     const rec = {
       x, y: h - 0.9, z,
@@ -1671,9 +1677,13 @@ export function compileForestRiverValley(sharedUniforms) {
     if (!isClearRoad(x, z, 4.30)) continue;
     const h = okinawaHeight(x, z);
     if (h < 0.35 || h > 16.0) continue;
+    // Reject sheer rocky cliffs so shrubs never float/cling awkwardly on steep walls
+    const sX = Math.abs(okinawaHeight(x + 0.8, z) - okinawaHeight(x - 0.8, z));
+    const sZ = Math.abs(okinawaHeight(x, z + 0.8) - okinawaHeight(x, z - 0.8));
+    if (sX > 1.35 || sZ > 1.35) continue;
     const sc = rng.range(0.85, 1.52);
     const rec = {
-      x, y: h - 0.22, z,
+      x, y: h - 0.34, z,
       ry: rng() * Math.PI * 2, rx: 0, rz: 0,
       sx: sc, sy: sc * rng.range(0.70, 1.10), sz: sc,
       tr: rng.range(0.88, 1.16), tg: rng.range(0.85, 1.12), tb: rng.range(0.85, 1.12),

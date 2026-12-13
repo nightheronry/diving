@@ -89,13 +89,15 @@ void main() {
     ripCurv = clamp(-rInfo.a * 0.35 + length(ripSlope) * 0.85, 0.0, 1.4) * rMask;
   }
 
-  // Sheltered 2-Zone Mask matching real island geography:
-  //  1. Narrow CyberCreekDive Estuary Gorge (z ∈ [-112, -205], x ∈ [-26, +26])
-  //  2. Wide Inland Alpine Mirror Lake & Northern Waterfall Gorge (z ∈ [-188, -502], x ∈ [-215, +36])
-  float mouthZ = smoothstep(112.0, 140.0, -vWorld.z) * (1.0 - smoothstep(195.0, 225.0, -vWorld.z));
-  float mouthX = 1.0 - smoothstep(18.0, 32.0, abs(vWorld.x));
-  float lakeZ = smoothstep(185.0, 218.0, -vWorld.z) * (1.0 - smoothstep(498.0, 526.0, -vWorld.z));
-  float lakeX = (1.0 - smoothstep(198.0, 232.0, -vWorld.x)) * (1.0 - smoothstep(32.0, 54.0, vWorld.x));
+  // Sheltered 2-Zone Mask following the EXACT winding S-curve forest creek (matches user sketch — ZERO fjord!):
+  //  1. Winding S-curve Creek Mouth entering at x≈+11.5, sweeping East to +21.5 around the olive-green headland, then NW!
+  //  2. Inland Meandering Forest River (z ∈ [-200, -502], x ∈ [-52, +32])
+  float sCreek = clamp(-108.0 - vWorld.z, 0.0, 390.0);
+  float mouthCx = 11.5 * (1.0 - smoothstep(0.0, 42.0, sCreek)) + 21.5 * exp(-pow((sCreek - 40.0) / 26.0, 2.0));
+  float mouthZ = smoothstep(106.0, 134.0, -vWorld.z) * (1.0 - smoothstep(200.0, 228.0, -vWorld.z));
+  float mouthX = 1.0 - smoothstep(10.5, 20.5, abs(vWorld.x - mouthCx));
+  float lakeZ = smoothstep(198.0, 228.0, -vWorld.z) * (1.0 - smoothstep(498.0, 526.0, -vWorld.z));
+  float lakeX = (1.0 - smoothstep(52.0, 82.0, -vWorld.x)) * (1.0 - smoothstep(28.0, 48.0, vWorld.x));
   float riverMask = clamp(max(mouthZ * mouthX, lakeZ * lakeX), 0.0, 1.0);
   float wfFoam = 0.0;
   if (riverMask > 0.005) {
