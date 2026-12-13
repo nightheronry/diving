@@ -1203,23 +1203,22 @@ function buildExactForestDriveMountains(sharedUniforms) {
 function buildScenicHighwayAndBridge(sharedUniforms) {
   const group = new THREE.Group();
 
-  // Sample exact lakeside highway from z = -140 -> -450 (lakeside) -> crosses Arched Bridge East->West at z = -450!
-  const bCx = creekCenterX(BRIDGE_Z);
-  const bHw = creekHalfWidth(BRIDGE_Z);
+  // Sample exact lakeside highway from z = -160 (emerging from solid forested East headland) -> -450 (lakeside) -> crosses Arched Bridge East->West at z = -450!
   const bEastX = forestRoadX(BRIDGE_Z);
-  const bWestX = bCx - bHw - 14.0;
+  const bWestX = -24.0; // Anchored directly into the solid pine-forested West Bridge Canyon Cliff!
 
   const sampleRoad = (t) => {
-    // 0.00..0.82: 310m Lakeside Forest Drive Highway (z = -140 -> -450)
-    // 0.82..1.00: Grand Arched Steel-Timber Bridge crossing East->West at z = -450!
+    // 0.00..0.82: 290m Lakeside Forest Drive Highway (z = -160 -> -450)
+    // 0.82..1.00: Grand Arched Steel-Timber Bridge crossing East->West at z = -450 into solid West cliff!
     if (t <= 0.82) {
       const u = t / 0.82;
-      const z = lerp(-140.0, BRIDGE_Z, u);
+      const z = lerp(-160.0, BRIDGE_Z, u);
       return new THREE.Vector3(forestRoadX(z), forestRoadY(z), z);
     }
     const u = (t - 0.82) / 0.18;
-    const x = lerp(bEastX, bWestX, u);
-    const y = forestRoadY(BRIDGE_Z) + Math.sin(u * Math.PI) * 1.1;
+    const x = lerp(bEastX, bWestX - 6.0, u);
+    const bridgeFrac = clamp((bEastX - x) / (bEastX - bWestX), 0.0, 1.0);
+    const y = forestRoadY(BRIDGE_Z) + Math.sin(bridgeFrac * Math.PI) * 1.1;
     return new THREE.Vector3(x, y, BRIDGE_Z);
   };
 
@@ -1292,15 +1291,16 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
   const whiteRefl = [0.88, 0.90, 0.86];
   const warmGlow = [1.0, 0.62, 0.22];
 
-  // Low dark stone shoulder base under highway so no gap ever shows at lake edge!
+  // Low dark stone shoulder base strictly along lakeside highway (z < -182) so NO chopped brick stump appears in the estuary bay!
   for (let i = 0; i < segs; i += 2) {
     const s0 = roadSpine[i];
     const s1 = roadSpine[Math.min(segs, i + 2)];
     if (s0.onBridge || s1.onBridge) continue;
     const cMid = new THREE.Vector3().addVectors(s0.p, s1.p).multiplyScalar(0.5);
+    if (cMid.z > -182.0) continue;
     const segLen = Math.hypot(s1.p.x - s0.p.x, s1.p.z - s0.p.z) + 0.35;
     const yawSeg = Math.atan2(s1.p.x - s0.p.x, s1.p.z - s0.p.z);
-    acc.addBox(cMid.x, cMid.y - 1.35, cMid.z, halfW * 2.08, 2.6, segLen, yawSeg, 0, 0, stone, 6, 0.72);
+    acc.addBox(cMid.x, cMid.y - 1.35, cMid.z, halfW * 2.04, 2.5, segLen, yawSeg, 0, 0, stone, 6, 0.72);
   }
 
   // A. Exact roadworks.cpp Wooden Reflector Delineator Posts (just like cover.jpg right & left verges!)
@@ -1414,20 +1414,20 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
     acc.addBox(lerp(bEastX, bWestX, fMid), bDeckY(fMid) - 0.28, BRIDGE_Z, bSpan / 14 + 0.25, 0.55, halfW * 2.15, 0, 0, 0, darkIron, 5, 0.74);
   }
 
-  // D. Estuary Timber Expedition Pier & A-Frame Cedar Boathouse (z = -152, right beside the Forest Highway start!)
-  const pierZ = -152.0;
-  const pierShoreX = forestRoadX(pierZ) - 5.2;
-  acc.addBox(pierShoreX - 3.6, 1.35, pierZ, 9.2, 0.32, 6.2, 0, 0, 0, cedar, 4, 0.86);
-  for (const px of [pierShoreX - 7.6, pierShoreX - 3.8, pierShoreX - 0.2]) {
+  // D. Lakeside Timber Expedition Pier & A-Frame Cedar Boathouse (z = -182, right where estuary meets Alpine Mirror Lake!)
+  const pierZ = -182.0;
+  const pierShoreX = creekCenterX(pierZ) + creekHalfWidth(pierZ) + 1.4;
+  acc.addBox(pierShoreX - 4.0, 1.35, pierZ, 9.4, 0.32, 6.2, 0, 0, 0, cedar, 4, 0.86);
+  for (const px of [pierShoreX - 8.2, pierShoreX - 4.2, pierShoreX - 0.2]) {
     for (const pz of [pierZ - 2.7, pierZ + 2.7]) {
-      acc.addBeam(px, -4.5, pz, px, 2.45, pz, 0.32, 0.32, cedar, 4, 0.76);
+      acc.addBeam(px, -5.5, pz, px, 2.45, pz, 0.32, 0.32, cedar, 4, 0.76);
     }
   }
   for (const pz of [pierZ - 2.7, pierZ + 2.7]) {
-    acc.addBeam(pierShoreX - 7.4, 1.45, pz, pierShoreX - 7.4, 4.35, pz, 0.15, 0.15, darkIron, 5, 0.85);
-    acc.addBox(pierShoreX - 7.4, 4.45, pz, 0.44, 0.50, 0.44, 0, 0, 0, warmGlow, 9, 1.0);
+    acc.addBeam(pierShoreX - 8.0, 1.45, pz, pierShoreX - 8.0, 4.35, pz, 0.15, 0.15, darkIron, 5, 0.85);
+    acc.addBox(pierShoreX - 8.0, 4.45, pz, 0.44, 0.50, 0.44, 0, 0, 0, warmGlow, 9, 1.0);
   }
-  // A-frame Cedar Boathouse tucked on the East bank opposite the pier
+  // A-frame Cedar Boathouse tucked firmly on the East bank opposite the pier
   const bhX = forestRoadX(pierZ) + 8.6;
   const bhY = forestRoadY(pierZ);
   acc.addBox(bhX, bhY - 0.8, pierZ, 6.2, 2.4, 8.2, 0, 0, 0, stone, 6, 0.78);
@@ -1580,31 +1580,36 @@ export function compileForestRiverValley(sharedUniforms) {
 
   const rng = createRng(921052);
   const isClearRoad = (x, z, pad = 5.4) => {
-    if (z < -136 && z > -460 && Math.abs(x - forestRoadX(z)) < pad) return false;
-    if (Math.hypot(x - (forestRoadX(-152) + 8.6), z + 152) < 9.5) return false;
+    if (z < -156 && z > -462 && Math.abs(x - forestRoadX(z)) < pad) return false;
+    if (Math.abs(z - BRIDGE_Z) < 6.5 && x > -36.0 && x < forestRoadX(BRIDGE_Z) + 4.0) return false;
+    if (Math.hypot(x - (forestRoadX(-182) + 8.6), z + 182) < 9.5) return false;
     if (Math.hypot(x - 56.0, z + 130.0) < 22.0) return false;
     return true;
   };
 
   // 3. Tall Slender Ponderosa Pines & Douglas Firs (forest.cpp exact 90% conifer composition!)
-  // Placed along the RIGHT granite hillside (x > roadX + 5.6) + distant misty far lakeshore (x < -210, z < -465)!
+  // Placed along RIGHT granite hillside (x > roadX + 5.4), West Bridge Canyon Cliff, & distant misty far lakeshore!
   const pinePlaces = [];
   const firPlaces = [];
-  for (let i = 0; i < 2400 && pinePlaces.length + firPlaces.length < 620; i++) {
+  for (let i = 0; i < 2600 && pinePlaces.length + firPlaces.length < 660; i++) {
     let x, z;
-    if (i < 1650) {
+    if (i < 1620) {
       // Right-hand highway hillside & tall towering roadside pines (cover.jpg right side!)
-      z = rng.range(-136, -475);
+      z = rng.range(-156, -482);
       const band = Math.pow(rng(), 1.35) * 86.0;
       x = forestRoadX(z) + 5.4 + band;
+    } else if (i < 1940) {
+      // Lush alpine pines clothing the focused West Bridge Headland (anchors West Bridge Abutment cleanly!)
+      z = rng.range(-430, -496);
+      x = -27.5 - Math.pow(rng(), 1.15) * 38.0;
     } else {
       // Distant misty pine silhouettes ringing the far western & northern alpine lakeshore!
       const farPick = rng();
       if (farPick < 0.55) {
-        z = rng.range(-170, -490);
-        x = -215.0 - Math.pow(rng(), 1.2) * 95.0;
+        z = rng.range(-195, -490);
+        x = -205.0 - Math.pow(rng(), 1.2) * 95.0;
       } else {
-        z = -465.0 - Math.pow(rng(), 1.1) * 75.0;
+        z = -465.0 - Math.pow(rng(), 1.1) * 52.0;
         x = rng.range(-230, 120);
       }
     }

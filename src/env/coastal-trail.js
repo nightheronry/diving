@@ -265,17 +265,25 @@ function buildBasaltCobbleGeo(seed = 19) {
 }
 
 function buildBasaltColumnGeo() {
-  // Crisp faceted 6-sided columnar volcanic basalt prism (Images 7 & 8 left cliff!)
-  const geo = new THREE.CylinderGeometry(0.95, 1.12, 1.0, 6, 3);
+  // Rugged, planar-cleaved volcanic basalt coastal rock outcrop & craggy sea-stack boulder (ZERO vertical gray spikes!)
+  const geo = new THREE.IcosahedronGeometry(1.0, 2);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
     let y = pos.getY(i);
     let z = pos.getZ(i);
     const ang = Math.atan2(z, x);
-    const notch = Math.sin(ang * 3.0 + y * 5.2) * 0.09;
-    if (y > 0.35) y += Math.sin(ang * 2.0 + 1.1) * 0.09;
-    pos.setXYZ(i, x * (1 + notch), y, z * (1 - notch));
+    // Natural angular basalt cleavage facets + stepped strata ledges (chunky, grounded volcanic rock!)
+    const f1 = Math.sin(x * 3.8 + z * 2.9 + 1.4) * 0.18;
+    const f2 = Math.cos(y * 5.6 - x * 3.1) * 0.12;
+    const colRib = Math.sin(ang * 5.0 + 0.6) * 0.10;
+    const widenBase = y < 0 ? 1.0 + Math.abs(y) * 0.24 : 1.0 - y * 0.12;
+    const sx = (1.0 + f1 + colRib) * widenBase;
+    const sz = (1.0 - f1 * 0.65 + colRib * 0.8) * widenBase;
+    // Slightly flatten crown into natural coastal volcanic shelf
+    let ny = y * (0.86 + f2);
+    if (ny > 0.42) ny = 0.42 + (ny - 0.42) * 0.48;
+    pos.setXYZ(i, x * sx, ny, z * sz);
   }
   geo.computeVertexNormals();
   return geo;
@@ -315,15 +323,15 @@ function createBasaltMaterial(sharedUniforms, { isCliff = false } = {}) {
           float lichen = smoothstep(0.68, 0.89, ctFbm(vWPos.xz * 3.4 + vTint.w * 7.0) + max(n.y, 0.0) * 0.32);
           float moss = smoothstep(0.60, 0.88, max(n.y, 0.0) * 0.72 + macro * 0.45);
 
-          // Authentic deep charcoal-black Jeju porous basalt cobbles & sheer sea-cliff columns!
+          // Authentic deep charcoal-black Jeju porous basalt cobbles & mossy volcanic sea-cliff crags!
           vec3 base = vec3(0.028, 0.030, 0.034) * vTint.rgb * (0.64 + 0.68 * pores);
-          base = mix(base, vec3(0.135, 0.145, 0.128), lichen * ${isCliff ? '0.20' : '0.34'});
-          base = mix(base, vec3(0.038, 0.072, 0.020), moss * ${isCliff ? '0.32' : '0.42'});
+          base = mix(base, vec3(0.135, 0.145, 0.128), lichen * ${isCliff ? '0.24' : '0.34'});
+          base = mix(base, vec3(0.032, 0.082, 0.022), moss * ${isCliff ? '0.68 * smoothstep(2.2, 6.5, vWPos.y)' : '0.42'});
           ${isCliff ? `
-            float band = smoothstep(0.42, 0.76, sin(vWPos.y * 1.2 + macro * 4.5) * 0.5 + 0.5);
-            base = mix(base, vec3(0.095, 0.062, 0.044), band * 0.48);
-            float wet = 1.0 - smoothstep(-0.5, 3.2, vWPos.y);
-            base *= mix(1.0, 0.48, wet);
+            float band = smoothstep(0.38, 0.78, sin(vWPos.y * 1.1 + macro * 4.8) * 0.5 + 0.5);
+            base = mix(base, vec3(0.082, 0.068, 0.052), band * 0.44);
+            float wet = 1.0 - smoothstep(-0.5, 3.4, vWPos.y);
+            base *= mix(1.0, 0.44, wet);
           ` : `
             float wet = 0.0;
           `}
@@ -947,9 +955,9 @@ function buildCoastalLandmarks(sharedUniforms) {
             hNorm = clamp(ridge * skirtDrop, 0, 1.1);
           } else {
             const smoothTop = Math.cos(fr * Math.PI * 0.5);
-            const broadRidge = Math.pow(smoothTop, 1.05) * (0.76 + 0.24 * Math.cos(a * 2.0 - 0.4) + nRidge * 0.18);
-            const terraces = Math.sin(fr * 16.0 + nMacro * 4.0 + seed) * 0.042 * smoothTop;
-            hNorm = clamp((broadRidge + terraces + nCrag * 0.10 * smoothTop) * skirtDrop, 0, 1.08);
+            const broadRidge = Math.pow(smoothTop, 0.74) * (0.80 + 0.20 * Math.cos(a * 2.0 - 0.4) + nRidge * 0.16);
+            const terraces = Math.sin(fr * 14.0 + nMacro * 3.5 + seed) * 0.036 * smoothTop;
+            hNorm = clamp((broadRidge + terraces + nCrag * 0.09 * smoothTop) * skirtDrop, 0, 1.05);
           }
           wy = lerp(-26.0, height, hNorm);
         }
@@ -985,9 +993,8 @@ function buildCoastalLandmarks(sharedUniforms) {
   addSculptedBluff(-515.0, 58.0, 132.0, 78.0, 76.0, 'seongsan', 0, [0.96, 0.94, 0.92], 1.7);
   // B. Low Sweeping Offshore Sunset Island directly beneath the glowing low sun on left sea horizon!
   addSculptedBluff(-375.0, 235.0, 118.0, 52.0, 24.0, 'island', 1, [0.94, 0.90, 0.88], 4.3);
-  // C. Broad Craggy Stratified Coastal Mountain Massif & Rolling Green Hills on the Inland Right (Images 1-8!)
-  addSculptedBluff(-285.0, -168.0, 132.0, 86.0, 68.0, 'massif', 2, [1.0, 0.98, 0.95], 2.9);
-  addSculptedBluff(-186.0, -208.0, 108.0, 72.0, 50.0, 'massif', 2, [0.96, 1.0, 0.92], 6.1);
+  // C. Broad Rolling Terraced Volcanic Coastal Mountain Ridge cleanly WEST of the Alpine Mirror Lake (x ∈ [-410, -206] — ZERO lake overlap!)
+  addSculptedBluff(-308.0, -140.0, 102.0, 74.0, 50.0, 'massif', 2, [1.0, 0.98, 0.95], 2.9);
 
   return { group, disposables };
 }
@@ -1105,44 +1112,43 @@ export function compileCoastalTrail(sharedUniforms) {
   }
   addInstanced(buildBasaltCobbleGeo(19), basaltMat, wallStones);
 
-  // 3. Stepped Hexagonal Columnar Basalt Sea Cliffs & Offshore Volcanic Sea-Stacks (ZERO road intrusion!)
+  // 3. Organically Embedded Volcanic Basalt Coastal Cliff Boulders & Craggy Offshore Sea-Stacks (ZERO floating/spiky cones!)
   const cliffCols = [];
-  for (let i = 0; i < 240; i++) {
-    const x = rng.range(-114, -188);
+  for (let i = 0; i < 165; i++) {
+    const x = rng.range(-122, -184);
     const tz = coastalTrailZ(x);
     const ty = coastalTrailY(x);
-    const rad = rng.range(0.95, 2.25);
-    // Strictly outside the gravel footpath + grassy verge (z >= tz + 3.2 + rad * 1.15)!
-    const seaDist = 3.2 + rad * 1.15 + Math.pow(rng(), 1.15) * 14.5;
+    // Hug the natural coastal rock shelf & intertidal waterline embedded firmly into okinawaHeight!
+    const seaDist = 3.8 + Math.pow(rng(), 0.95) * 14.5;
     const z = tz + seaDist;
-    // Steps sharply down from cliff lip (ty - 0.85m) right down into the foaming ocean waves!
-    const topY = lerp(ty - 0.85, 0.8, smoothstep(3.4, 15.5, seaDist)) + rng.range(-1.8, 0.45);
-    const clampedTop = Math.min(topY, ty - 0.65);
-    const colH = Math.max(4.0, clampedTop + 7.0);
-    const sh = rng.range(0.70, 1.18);
+    const terrainY = okinawaHeight(x, z);
+    if (terrainY < -2.4 || terrainY > ty - 1.2) continue;
+    const rad = rng.range(1.35, 2.75);
+    const rockH = rad * rng.range(0.68, 1.05);
+    const sh = rng.range(0.62, 1.02);
     cliffCols.push({
-      x, y: clampedTop - colH * 0.5, z,
-      rx: rng.range(-0.07, 0.07), ry: rng() * Math.PI * 2, rz: rng.range(-0.07, 0.07),
-      sx: rad, sy: colH, sz: rad * rng.range(0.86, 1.18),
+      x, y: terrainY - rockH * 0.22, z,
+      rx: rng.range(-0.28, 0.28), ry: rng() * Math.PI * 2, rz: rng.range(-0.28, 0.28),
+      sx: rad * rng.range(0.95, 1.38), sy: rockH, sz: rad * rng.range(0.88, 1.32),
       tr: sh, tg: sh * 0.98, tb: sh * 1.02, seed: rng(),
     });
   }
   // Jagged dark volcanic sea-stacks offshore in the foaming white surf (matched to surf rings in surface.frag.glsl!)
   const seaStacks = [
-    [-148, -76, 4.4, 4.8], [-172, -64, 5.2, 5.8],
-    [-128, -82, 3.6, 3.4], [-196, -42, 5.8, 6.4],
+    [-148, -76, 4.4, 3.8], [-172, -64, 5.2, 4.6],
+    [-128, -82, 3.8, 2.8], [-196, -42, 5.8, 5.2],
   ];
   for (const [sx0, sz0, r0, h0] of seaStacks) {
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * Math.PI * 2 + rng() * 0.4;
-      const dist = k === 0 ? 0 : rng.range(1.2, r0 * 0.72);
-      const h = k === 0 ? h0 : h0 * rng.range(0.45, 0.85);
-      const r = k === 0 ? r0 * 0.65 : r0 * rng.range(0.32, 0.56);
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2 + rng() * 0.5;
+      const dist = k === 0 ? 0 : rng.range(1.4, r0 * 0.78);
+      const h = k === 0 ? h0 : h0 * rng.range(0.45, 0.78);
+      const r = k === 0 ? r0 * 0.95 : r0 * rng.range(0.55, 0.80);
       cliffCols.push({
-        x: sx0 + Math.cos(a) * dist, y: h * 0.35 - 1.5, z: sz0 + Math.sin(a) * dist,
-        rx: rng.range(-0.12, 0.12), ry: rng() * Math.PI * 2, rz: rng.range(-0.12, 0.12),
-        sx: r, sy: h + 3.0, sz: r * rng.range(0.85, 1.15),
-        tr: 0.84, tg: 0.85, tb: 0.88, seed: rng(),
+        x: sx0 + Math.cos(a) * dist, y: h * 0.22 - 1.2, z: sz0 + Math.sin(a) * dist,
+        rx: rng.range(-0.24, 0.24), ry: rng() * Math.PI * 2, rz: rng.range(-0.24, 0.24),
+        sx: r * rng.range(0.95, 1.25), sy: h + 1.8, sz: r * rng.range(0.88, 1.20),
+        tr: 0.68, tg: 0.70, tb: 0.72, seed: rng(),
       });
     }
   }

@@ -89,18 +89,22 @@ void main() {
     ripCurv = clamp(-rInfo.a * 0.35 + length(ripSlope) * 0.85, 0.0, 1.4) * rMask;
   }
 
-  // Sheltered 380m Alpine Forest Lake, River Gorge & Dual Waterfall Plunge-Pool!
-  float riverZ = smoothstep(108.0, 134.0, -vWorld.z) * (1.0 - smoothstep(505.0, 535.0, -vWorld.z));
-  float riverX = (1.0 - smoothstep(235.0, 290.0, -vWorld.x)) * (1.0 - smoothstep(42.0, 68.0, vWorld.x));
-  float riverMask = riverZ * riverX;
+  // Sheltered 2-Zone Mask matching real island geography:
+  //  1. Narrow CyberCreekDive Estuary Gorge (z ∈ [-112, -205], x ∈ [-26, +26])
+  //  2. Wide Inland Alpine Mirror Lake & Northern Waterfall Gorge (z ∈ [-188, -502], x ∈ [-215, +36])
+  float mouthZ = smoothstep(112.0, 140.0, -vWorld.z) * (1.0 - smoothstep(195.0, 225.0, -vWorld.z));
+  float mouthX = 1.0 - smoothstep(18.0, 32.0, abs(vWorld.x));
+  float lakeZ = smoothstep(185.0, 218.0, -vWorld.z) * (1.0 - smoothstep(498.0, 526.0, -vWorld.z));
+  float lakeX = (1.0 - smoothstep(198.0, 232.0, -vWorld.x)) * (1.0 - smoothstep(32.0, 54.0, vWorld.x));
+  float riverMask = clamp(max(mouthZ * mouthX, lakeZ * lakeX), 0.0, 1.0);
   float wfFoam = 0.0;
   if (riverMask > 0.005) {
     // Organic turbulent noise warp so waterfall plunge eddies break into natural foam (never bullseye rings!)
     float eddyN = texture2D(uN2, vWorld.xz * 0.065 + vec2(0.0, -uTime * 0.18)).r;
     float eddyN2 = texture2D(uFoam, vWorld.xz * 0.055 + vec2(uTime * 0.08, -uTime * 0.24)).r;
 
-    // 1. West Estuary Coastal Tributary Cascade at (-24.0, -144.2)
-    vec2 wf1Vec = vWorld.xz - vec2(-24.0, -144.2);
+    // 1. West Estuary Coastal Tributary Cascade at (-24.0, -148.5)
+    vec2 wf1Vec = vWorld.xz - vec2(-24.0, -148.5);
     float wf1R = length(wf1Vec);
     vec2 wf1Dir = wf1R > 0.08 ? (wf1Vec / wf1R) : vec2(0.0, 1.0);
     float ring1 = exp(-wf1R * 0.10) * (1.0 - smoothstep(8.0, 22.0, wf1R));
@@ -302,11 +306,10 @@ void main() {
           water += searchColor * beam * (.047+.39*foam+(.101+foam*.86)*sat(dot(normal,ray))+spot*2.78);
         }
       }
-      // Warm golden bridge / pier / ranger-lookout sodium lamp reflections across the stormy canyon river!
+      // Warm golden bridge / pier sodium lamp reflections across the stormy canyon river!
       if (riverMask > 0.05) {
-        float bridgeGlow = lamp(vec3(13.0, 14.8, -242.0) - vWorld, normal, eye) * 3.2
-          + lamp(vec3(26.0, 4.6, -152.0) - vWorld, normal, eye) * 1.6
-          + lamp(vec3(-26.0, 6.2, -316.0) - vWorld, normal, eye) * 1.6;
+        float bridgeGlow = lamp(vec3(-5.0, 14.8, -450.0) - vWorld, normal, eye) * 3.2
+          + lamp(vec3(17.0, 4.6, -182.0) - vWorld, normal, eye) * 1.8;
         water += vec3(1.0, 0.62, 0.22) * bridgeGlow * riverMask * (1.0 - 0.65 * foam);
       }
       float haze = 1.-.57*wall-.59*clear;
@@ -321,14 +324,14 @@ void main() {
       reflDir.y = max(abs(reflDir.y), 0.015);
       vec3 calmMirror = calmSkyRadiance(normalize(reflDir));
       // Inside the Forest River & Alpine Mirror Lake:
-      // In Forest Drive Sunset mode (uForestDrive -> 1), reflect the EXACT golden-hour sunset sky & blazing vertical sun column!
+      // Smooth organic pine/sky reflection in daytime (ZERO periodic zebra stripes!),
+      // and exact golden-hour sunset sky + blazing vertical sun column in Forest Drive mode!
       if (riverMask > 0.01) {
-        float lowRefl = 1.0 - smoothstep(0.02, 0.36, reflDir.y);
-        float bankBand = smoothstep(-0.35, 0.45, sin(vWorld.z * 0.085 + vWorld.x * 0.12));
-        vec3 pineShadow = vec3(0.024, 0.088, 0.072);
-        vec3 autumnGold = vec3(0.24, 0.145, 0.045);
-        vec3 alpineSky = vec3(0.16, 0.36, 0.48);
-        vec3 dayRiverRefl = mix(alpineSky, mix(pineShadow, autumnGold, bankBand * 0.42), lowRefl);
+        float lowRefl = 1.0 - smoothstep(0.02, 0.34, reflDir.y);
+        float canopyVar = texture2D(uN2, vWorld.xz * 0.012).r;
+        vec3 pineShadow = mix(vec3(0.020, 0.082, 0.078), vec3(0.036, 0.125, 0.105), canopyVar);
+        vec3 alpineSky = vec3(0.18, 0.42, 0.58);
+        vec3 dayRiverRefl = mix(alpineSky, pineShadow, lowRefl * 0.72);
         // Exact land.glsl lake() golden-hour reflection: real sunset sky + crisp vertical molten-gold sun shimmer path!
         vec3 sunsetRefl = forestDriveSky(normalize(reflDir));
         float sunAzDiff = abs(dot(normalize(reflDir.xz + vec2(1e-5)), normalize(FD_SUN.xz)));
@@ -391,10 +394,10 @@ void main() {
       float riverFres = mix(baseF, clamp(F * mix(1.18, 1.55, uForestDrive) + mix(0.08, 0.22, uForestDrive), 0.0, 0.96), riverMask);
       vec3 cWater = mix(underCalm, calmMirror, riverFres) * (1.0 - 0.55 * shipShadow) + sunGlint;
 
-      // Warm lantern reflections on calm river water near Pier, Arched Bridge & Ranger Lookout
+      // Warm lantern reflections on calm river water near Pier & Arched Bridge
       if (riverMask > 0.05) {
-        float cRiverLamp = lamp(vec3(2.0, 14.8, -445.0) - vWorld, normal, eye) * 1.8
-          + lamp(vec3(24.0, 4.6, -152.0) - vWorld, normal, eye) * 1.2;
+        float cRiverLamp = lamp(vec3(-5.0, 14.8, -450.0) - vWorld, normal, eye) * 1.8
+          + lamp(vec3(17.0, 4.6, -182.0) - vWorld, normal, eye) * 1.2;
         cWater += vec3(1.0, 0.64, 0.24) * cRiverLamp * riverMask;
       }
 

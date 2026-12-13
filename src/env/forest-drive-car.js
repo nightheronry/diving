@@ -503,7 +503,7 @@ export function createForestDriveCar(sharedUniforms) {
       parkedCar.add(w);
     }
   }
-  const parkZ = -152.0;
+  const parkZ = -184.0;
   const parkX = forestRoadX(parkZ) + 2.2;
   parkedCar.position.set(parkX, forestRoadY(parkZ) + 0.14, parkZ);
   parkedCar.rotation.y = Math.atan2(forestRoadX(parkZ - 6) - forestRoadX(parkZ), -6) + Math.PI;
@@ -580,10 +580,10 @@ export function createForestDriveCar(sharedUniforms) {
       state.laneU = damp(state.laneU, 1.56 + Math.sin(elapsed * 0.45) * 0.08, 1.4, safeDt);
     }
 
-    // Advance along Lakeside Forest Highway (smooth scenic loop z: -148 -> -422)
+    // Advance along Lakeside Forest Highway (smooth scenic loop z: -168 -> -422)
     state.z -= state.speed * safeDt;
-    if (state.z < -422.0) state.z = -152.0;
-    if (state.z > -148.0) state.z = -148.0;
+    if (state.z < -422.0) state.z = -172.0;
+    if (state.z > -168.0) state.z = -168.0;
 
     // Road geometry tangent & gentle suspension bounce
     const cx0 = forestRoadX(state.z);

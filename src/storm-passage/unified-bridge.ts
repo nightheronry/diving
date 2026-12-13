@@ -199,7 +199,9 @@ export async function createStormPassageUnified(
   ) {
     ocean.sea.rogue.amplitude = 0
     state.rogueAlert = false
-    const x = xOverride !== null ? xOverride : (z < -158 ? forestRoadX(z) - 26.0 : 0.0)
+    const wb = riverWaterBounds(z)
+    const rawX = xOverride !== null ? xOverride : (z < -195 ? forestRoadX(z) - 26.0 : 0.0)
+    const x = xOverride !== null ? xOverride : Math.max(wb.minX + 4.5, Math.min(wb.maxX - 4.5, rawX))
     const hdg = heading !== null ? heading : -0.14
     vessel.resetAt(x, z, hdg)
     vessel.anchored = false
