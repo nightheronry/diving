@@ -51,6 +51,14 @@ export class Chase {
     this.range = 18.65
   }
 
+  snap(yaw: number, tilt: number, range: number, track: number) {
+    this.yaw = this.currentYaw = yaw
+    this.tilt = this.currentTilt = tilt
+    this.range = this.currentRange = range
+    this.track = track
+    this.started = false
+  }
+
   update(boat: Vessel, sea: Sea, dt: number, outCam?: PerspectiveCamera) {
     const { target } = this
     const camera = outCam ?? this.camera

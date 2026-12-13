@@ -18,6 +18,7 @@ import { Chase } from './simulation/camera.ts'
 import { Encounters } from './simulation/encounters.ts'
 import { clamp, damp, smooth } from './simulation/math.ts'
 import { Vessel, type Helm } from './simulation/vessel.ts'
+import { creekCenterX, creekHalfWidth } from '../env/okinawa-creek.js'
 
 export interface HelmInput {
   fwd: boolean
@@ -87,6 +88,8 @@ export async function createStormPassageUnified(
     lightsOn: true,
     rogueAlert: false,
     distFromBay: 0,
+    inRiver: false,
+    riverDist: 0,
     iris: 1.0,
     wet: 0.0,
     flashShadow: 0.0,
@@ -189,6 +192,39 @@ export async function createStormPassageUnified(
     }
   }
 
+  function enterForestRiver(
+    z = -142.0,
+    heading: number | null = null,
+    { speed = 4.2, camYaw = 0.22, camTilt = 0.015, camRange = 17.6, keepStorm = false } = {},
+  ) {
+    ocean.sea.rogue.amplitude = 0
+    state.rogueAlert = false
+    const x = creekCenterX(z)
+    const hdg = heading !== null ? heading : Math.atan2(creekCenterX(z - 14) - x, 14)
+    vessel.resetAt(x, z, hdg)
+    vessel.anchored = false
+    vessel.speed = speed
+    vessel.throttle = speed > 0.5 ? 0.24 : 0
+    vessel.autoCruise = false
+    state.piloting = true
+    state.camMode = 0
+    state.inRiver = true
+    state.riverDist = Math.max(0, -106 - z)
+    if (!keepStorm) {
+      state.manualStorm = null
+      state.stormTarget = 0
+      state.stormLevel = 0
+      world.uStormMix.value = 0
+      sharedUniforms.uStorm.value = 0
+    }
+    spray.resetSurface()
+    chase.snap(camYaw, camTilt, camRange, hdg)
+    ocean.sea.update(spTime, 0.05, state.stormLevel)
+    vessel.step(0.05, ocean.sea, { thrust: 0, turn: 0 })
+    placeLights(world, vessel)
+    sound.unlock()
+  }
+
   function panChase(dx: number, dy: number) {
     chase.pan(dx, dy)
   }
@@ -275,12 +311,17 @@ export async function createStormPassageUnified(
     spTime += safeDt
     world.uTime.value = spTime
 
-    // Distance from Coral Canyon / Reef sanctuary origin (0, 0)
+    // Distance from Coral Canyon / Reef sanctuary origin (0, 0) & Forest River status
     const distBay = Math.hypot(vessel.position.x, vessel.position.z)
     state.distFromBay = distBay
+    const cxHere = creekCenterX(vessel.position.z)
+    const hwHere = creekHalfWidth(vessel.position.z)
+    state.inRiver = vessel.position.z < -108 && Math.abs(vessel.position.x - cxHere) <= hwHere + 8
+    state.riverDist = state.inRiver ? Math.max(0, -106 - vessel.position.z) : 0
 
     // Organic open-sea storm buildup when sailing beyond sheltered reef bay (>145m) if not manually overridden
-    const autoOpenSeaStorm = smooth(145, 340, distBay)
+    // Keep sheltered Alpine Forest River sunny & calm by default (player can still toggle Storm with Key T!)
+    const autoOpenSeaStorm = state.inRiver ? 0 : smooth(145, 340, distBay)
     state.stormTarget = state.manualStorm !== null ? state.manualStorm : autoOpenSeaStorm
     state.stormLevel = damp(state.stormLevel, state.stormTarget, 0.85, safeDt)
 
@@ -442,6 +483,7 @@ export async function createStormPassageUnified(
     triggerRogueWave,
     triggerLightning,
     returnToBay,
+    enterForestRiver,
     panChase,
     zoomChase,
     getLadderDistance,

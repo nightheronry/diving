@@ -111,6 +111,7 @@ let backdropMesh = null;
 let oceanMesh = null;
 let oceanAudio = null;
 let okinawaCreek = null;
+let forestRiverValley = null;
 let piscineDesOrmes = null;
 let seabedDetritus = null;
 let marineSnow = null;
@@ -1218,6 +1219,7 @@ function applyPerfSettings() {
   postMat.uniforms.uRaysEnabled.value = isTv ? 0.0 : 1.0;
 
   if (okinawaCreek?.setQuality) okinawaCreek.setQuality(perfState.quality);
+  if (forestRiverValley?.setQuality) forestRiverValley.setQuality(perfState.quality);
   if (piscineDesOrmes?.setQuality) piscineDesOrmes.setQuality(perfState.quality);
   if (oceanCinema) oceanCinema.setQuality(perfState.quality);
   if (seabedDetritus) seabedDetritus.setQuality(perfState.quality);
@@ -1588,7 +1590,11 @@ function syncBoatBarUI() {
     const knots = Math.abs(st.speed * 1.94384).toFixed(1);
     const hdgDeg = (((Math.round((st.heading * 180) / Math.PI) % 360) + 360) % 360).toString().padStart(3, '0');
     const wx = st.stormLevel > 0.55 ? '⛈️ 暴風' : st.stormLevel > 0.15 ? '🌧️ 轉強' : '☀️ 晴空';
-    const distTag = st.distFromBay > 150 ? ` · 外海 ${Math.round(st.distFromBay)}m` : '';
+    const distTag = st.inRiver
+      ? ` · 🌲 河道 ${Math.round(st.riverDist)}m`
+      : st.distFromBay > 150
+        ? ` · 外海 ${Math.round(st.distFromBay)}m`
+        : '';
     boatTelemetryEl.textContent = `🚢 ${knots} kn · ${hdgDeg}° · ${wx}${distTag}`;
   }
   if (boatStormBtn) {
@@ -1701,9 +1707,32 @@ boatDiveBtn?.addEventListener('click', (e) => {
   disembarkVessel({ moveCamera: true });
 });
 
+function enterForestRiverCruise(z = -152.0, heading = null, opts = {}) {
+  if (!vessel) return;
+  if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (cyberCreek) cyberCreek.stopFollow();
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  flyBlend = null;
+  _velocity.set(0, 0, 0);
+  vessel.enterForestRiver(z, heading, opts);
+  activeVp = 16;
+  vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 16));
+  if (oceanCinema) oceanCinema.resetHistory();
+  syncBoatBarUI();
+}
+
+window.__river = {
+  enter: (z = -142.0, heading = null, opts = {}) => enterForestRiverCruise(z, heading, opts),
+  atPier: () => enterForestRiverCruise(-138.0, null, { speed: 3.8, camYaw: 0.22, camTilt: 0.015, camRange: 17.6 }),
+  atBridge: () => enterForestRiverCruise(-196.0, null, { speed: 4.5, camYaw: 0.18, camTilt: 0.01, camRange: 17.8 }),
+  atLookout: () => enterForestRiverCruise(-284.0, null, { speed: 4.2, camYaw: -0.22, camTilt: 0.015, camRange: 17.8 }),
+  atBasin: () => enterForestRiverCruise(-372.0, 0.0, { speed: 1.8, camYaw: 0.22, camTilt: 0.01, camRange: 18.8 }),
+};
+
 window.__vessel = {
   board: () => boardVessel(),
   disembark: (moveCamera = true) => disembarkVessel({ moveCamera }),
+  enterRiver: (z = -152.0, heading = null, opts = {}) => enterForestRiverCruise(z, heading, opts),
   setStorm: (on, instant = false) => {
     if (!vessel) return;
     vessel.setStormMode(on, instant);
@@ -1739,6 +1768,8 @@ window.__vessel = {
     stormLevel: vessel.state.stormLevel,
     stormTarget: vessel.state.stormTarget,
     distFromBay: vessel.state.distFromBay,
+    inRiver: vessel.state.inRiver,
+    riverDist: vessel.state.riverDist,
     camMode: vessel.state.camMode,
     speed: vessel.state.speed,
     heading: vessel.state.heading,
@@ -1797,6 +1828,10 @@ window.__humpback = {
 
 function setViewpoint(index, instant = false) {
   if (!VIEWPOINTS.length || !terrain) return;
+  if (index === 16) {
+    enterForestRiverCruise(-138.0, null, { speed: 3.8, camYaw: 0.22, camTilt: 0.015, camRange: 17.6 });
+    return;
+  }
   if (index === 15) {
     flyToHumpbackWhale(instant);
     return;
@@ -2659,7 +2694,17 @@ function updateCameraAndUniforms(dt, elapsed) {
       let zName = 'Open Coral Reef';
       if (vessel && vessel.state.piloting) {
         const dBay = Math.round(vessel.state.distFromBay);
-        if (vessel.state.stormLevel > 0.35) {
+        if (vessel.state.inRiver) {
+          if (vessel.state.stormLevel > 0.35) {
+            zName = '⛈️ 暴風峽谷 · 森林河道探險船';
+          } else if (vessel.state.z < -355) {
+            zName = '🏞️ 森林河道 · 大瀑布迴轉深潭';
+          } else if (vessel.state.z < -215) {
+            zName = '🌉 森林河道 · 拱橋紅楓峽谷';
+          } else {
+            zName = '🌲 森林河道 · 木棧碼頭入海口';
+          }
+        } else if (vessel.state.stormLevel > 0.35) {
           zName = dBay > 160 ? `⛈️ 暴風海道 · 無邊外海 ${dBay}m` : '⛈️ 暴風海道 · 探險船';
         } else {
           zName = dBay > 160 ? `🚢 探險船 · 無邊外海 ${dBay}m` : '🚢 探險船 · 海面巡航';
@@ -2900,11 +2945,13 @@ function animate(now = performance.now()) {
   updateCameraAndUniforms(dt, elapsed);
 
   // Step CyberCreekDive seamless ocean <-> creek blend factor (pure CyberCreekDive right from river mouth z <= -122!)
+  // Strictly gated off while piloting the surface Expedition Trawler so boats cruise freely up the 316m Forest River!
   if (cyberCreek) {
+    const pilotingBoat = Boolean(vessel && vessel.state.piloting);
     const zEnter = THREE.MathUtils.smoothstep(-camera.position.z, 114.5, 122.5);
     const xChannel = 1.0 - THREE.MathUtils.smoothstep(Math.abs(camera.position.x), 8.5, 16.0);
     const uwMask = 1.0 - THREE.MathUtils.smoothstep(camera.position.y, -0.28, -0.05);
-    ccdBlend = cyberCreek.isFollowing() ? 1.0 : zEnter * xChannel * uwMask;
+    ccdBlend = pilotingBoat ? 0.0 : (cyberCreek.isFollowing() ? 1.0 : zEnter * xChannel * uwMask);
     if (ccdCanvasEl) {
       ccdCanvasEl.style.opacity = ccdBlend > 0.002 ? ccdBlend.toFixed(4) : '0';
     }
@@ -3066,6 +3113,7 @@ async function boot() {
       builtTerrain,
       sandMod,
       creekMod,
+      forestMod,
       piscineMod,
       ecologyMod,
       wildlifeMod,
@@ -3079,6 +3127,7 @@ async function boot() {
       }),
       import('./env/deformable-sand.js'),
       import('./env/okinawa-creek.js'),
+      import('./env/forest-river-valley.js'),
       import('./env/piscine-des-ormes.js'),
       import('./coral-system.js'),
       import('./shark-system.js'),
@@ -3134,6 +3183,10 @@ async function boot() {
     okinawaCreek = compileOkinawaCreek(sharedUniforms);
     okinawaCreek.setQuality?.(perfState.quality);
     scene.add(okinawaCreek.group);
+
+    forestRiverValley = forestMod.compileForestRiverValley(sharedUniforms);
+    forestRiverValley.setQuality?.(perfState.quality);
+    scene.add(forestRiverValley.group);
 
     piscineDesOrmes = piscineMod.compilePiscineDesOrmes(sharedUniforms);
     piscineDesOrmes.setQuality?.(perfState.quality);

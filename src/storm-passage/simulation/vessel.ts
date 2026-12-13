@@ -1,4 +1,5 @@
 import { Euler, Quaternion, Vector3 } from 'three'
+import { creekCenterX, creekHalfWidth } from '../../env/okinawa-creek.js'
 import { clamp, damp, smooth } from './math.ts'
 import type { Sea } from '../ocean/spectrum.ts'
 
@@ -91,19 +92,40 @@ export class Vessel {
     this.drift = damp(this.drift, -pace * this.yawRate * 0.24 - this.roll * 1.72, 1.6, dt)
     const sine = Math.sin(this.heading),
       cosine = Math.cos(this.heading)
-    const windDriftX = -0.23 * smooth(0.15, 0.85, Math.abs(this.pitch) + 0.3)
-    const windDriftZ = 0.47 * smooth(0.15, 0.85, Math.abs(this.pitch) + 0.3)
+    const canyonShelter = smooth(-132, -96, this.position.z)
+    const windDriftX = -0.23 * smooth(0.15, 0.85, Math.abs(this.pitch) + 0.3) * canyonShelter
+    const windDriftZ = 0.47 * smooth(0.15, 0.85, Math.abs(this.pitch) + 0.3) * canyonShelter
     this.course
       .set(pace * sine + this.drift * cosine + windDriftX, 0, -pace * cosine + this.drift * sine + windDriftZ)
       .multiplyScalar(speedScale)
     this.position.addScaledVector(this.course, dt)
 
     // ZERO open-sea boundaries (+Z, +X, -X are 100% infinite borderless ocean!).
-    // Only protect the northern dry Island & Piscine des Ormes coastline (z < -104) so the hull never drives onto cliffs.
-    if (this.position.z < -104) {
-      this.position.z = -104
-      if (this.course.z < 0) {
-        this.speed *= 0.72
+    // Along the northern island coast (z < -104), open the wide 316m navigable Forest River Gorge
+    // all the way to the Headwaters Waterfall Turning Basin (z = -410), while protecting outer coastal cliffs!
+    if (this.position.z < -104 && Math.abs(this.position.x) < 960) {
+      const cx = creekCenterX(this.position.z)
+      const hw = creekHalfWidth(this.position.z)
+      const inRiverMouth = this.position.z >= -124 && Math.abs(this.position.x - cx) <= hw + 1.5
+      const inRiverDeep = this.position.z < -124 && Math.abs(this.position.x - cx) <= hw + 10.0
+      if (inRiverMouth || inRiverDeep) {
+        // Elastic riverbank clearance keeping the 3.8m-beam trawler cleanly off rocky shores & pier pilings
+        const navHalf = Math.max(6.8, hw - 3.6)
+        const dx = this.position.x - cx
+        if (Math.abs(dx) > navHalf) {
+          this.position.x = cx + Math.sign(dx) * navHalf
+          this.speed *= 0.94
+        }
+        // Headwaters Grand Waterfall Turning Basin boundary (52m wide for full 360° turn!)
+        if (this.position.z < -409.5) {
+          this.position.z = -409.5
+          if (this.course.z < 0) this.speed *= 0.72
+        }
+      } else {
+        this.position.z = -104
+        if (this.course.z < 0) {
+          this.speed *= 0.72
+        }
       }
     }
   }
