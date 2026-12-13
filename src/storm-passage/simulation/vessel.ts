@@ -128,6 +128,22 @@ export class Vessel {
         }
       }
     }
+
+    // Smooth keep-out slide around the two offshore volcanic islands so the trawler never clips inside rock cliffs!
+    for (const [ix, iz, rx, rz] of [
+      [-515, 58, 124, 76],
+      [-375, 235, 108, 54],
+    ]) {
+      const dx = (this.position.x - ix) / rx
+      const dz = (this.position.z - iz) / rz
+      const r2 = dx * dx + dz * dz
+      if (r2 < 1.0 && r2 > 1e-6) {
+        const inv = 1.0 / Math.sqrt(r2)
+        this.position.x = ix + dx * inv * rx
+        this.position.z = iz + dz * inv * rz
+        this.speed *= 0.85
+      }
+    }
   }
 
   followWave(sea: Sea) {

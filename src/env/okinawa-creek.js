@@ -574,10 +574,13 @@ export function okinawaHeight(x, z) {
       y = lerp(y, targetY, sMask);
     }
   }
-  // Keep the open SW coastal sunset bay cleanly underwater immediately past the basalt cliff drop (x < -126, z > tz + 5.5)!
-  if (x < -122.0 && z > -118.0) {
+  // Keep the open SW coastal sunset bay cleanly underwater immediately past the basalt cliff drop (x ∈ [-195, -122])!
+  if (x < -122.0 && x > -245.0 && z > -118.0) {
     const tz = coastalTrailZ(Math.max(x, -178.0));
-    const openSeaW = smoothstep(-122.0, -138.0, x) * smoothstep(tz + 5.2, tz + 9.8, z);
+    const openSeaW =
+      smoothstep(-122.0, -138.0, x) *
+      (1.0 - smoothstep(-188.0, -242.0, x)) *
+      smoothstep(tz + 5.2, tz + 9.8, z);
     if (openSeaW > 0.001) {
       y = lerp(y, -9.5, openSeaW);
     }

@@ -786,7 +786,7 @@ function buildCoastalLandmarks(sharedUniforms) {
   const landmarkMat = attachSharedUniforms(
     new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       uniforms: {},
       vertexShader: /* glsl */ `
         in vec3 aColor;
@@ -813,27 +813,69 @@ function buildCoastalLandmarks(sharedUniforms) {
         in float vKind;
         layout(location = 0) out vec4 fragColor;
 
-        void main() {
-          // Procedural stratified rock & terraced ridge normal relief (crisp weathered volcanic mountain, ZERO smooth clay!)
-          float strata = ctFbm(vec2(vWPos.x * 0.030 + vWPos.z * 0.026, vWPos.y * 0.22));
-          float crag = ctFbm(vWPos.xz * 0.085 + vWPos.y * 0.075);
-          float detail = ctFbm(vWPos.xz * 0.22 + vWPos.y * 0.28);
-          vec3 n = normalize(vNorm + vec3((crag - 0.5) * 0.55, (strata - 0.5) * 0.45, (detail - 0.5) * 0.55));
+        // True world-space triplanar volcanic basalt & tuff cliff heightfield (zero stretching on vertical walls!)
+        float triRock(vec3 p, vec3 w, float sc) {
+          return ctFbm(p.zy * sc + vec2(3.1, 1.7)) * w.x
+               + ctFbm(p.xz * sc) * w.y
+               + ctFbm(p.xy * sc + vec2(1.9, 4.3)) * w.z;
+        }
 
-          vec3 rockDark = vec3(0.065, 0.058, 0.058);
-          vec3 rockWarm = vec3(0.22, 0.155, 0.112);
-          vec3 rock = mix(rockDark, rockWarm, clamp(strata * 0.72 + detail * 0.45, 0.0, 1.0));
-          rock *= 0.72 + 0.55 * crag;
-          vec3 grass = mix(vec3(0.044, 0.102, 0.026), vec3(0.135, 0.205, 0.044), crag);
-          float grassMask = smoothstep(0.50, 0.78, n.y + (crag - 0.5) * 0.28) * smoothstep(4.0, 22.0, vWPos.y);
-          vec3 alb = mix(rock, grass, grassMask * (vKind > 1.5 ? 0.90 : vKind > 0.5 ? 0.65 : 0.34)) * vColor;
+        void main() {
+          vec3 gn = normalize(vNorm);
+          vec3 w = pow(abs(gn), vec3(5.0));
+          w /= max(w.x + w.y + w.z, 1e-4);
+
+          // Multi-scale triplanar volcanic rock strata, vertical columnar fractures & craggy micro-relief!
+          float macro = triRock(vWPos * vec3(1.0, 1.55, 1.0), w, 0.042);
+          float mid = triRock(vWPos * vec3(1.0, 1.85, 1.0), w, 0.145);
+          float fine = triRock(vWPos, w, 0.42);
+          float strata = ctFbm(vec2((vWPos.x + vWPos.z) * 0.032, vWPos.y * 0.24 + macro * 1.6));
+          float colFlute = 0.5 + 0.5 * sin((vWPos.x * 0.38 - vWPos.z * 0.34) + macro * 5.2);
+
+          // Analytical triplanar normal perturbation (matches island CyberCreekDive PBR crag relief!)
+          float eps = 0.35;
+          float h0 = mid * 0.65 + fine * 0.35 + strata * 0.45;
+          float hx = triRock(vWPos + vec3(eps, 0.0, 0.0), w, 0.145) * 0.65 + triRock(vWPos + vec3(eps, 0.0, 0.0), w, 0.42) * 0.35;
+          float hy = triRock(vWPos + vec3(0.0, eps, 0.0), w, 0.145) * 0.65 + ctFbm(vec2((vWPos.x + vWPos.z) * 0.032, (vWPos.y + eps) * 0.24 + macro * 1.6)) * 0.45;
+          float hz = triRock(vWPos + vec3(0.0, 0.0, eps), w, 0.145) * 0.65 + triRock(vWPos + vec3(0.0, 0.0, eps), w, 0.42) * 0.35;
+          vec3 n = normalize(gn + vec3(h0 - hx, (h0 - hy) * 1.15, h0 - hz) * 1.85);
+
+          // Rich dark volcanic basalt + warm brown tuff strata + crevice darkening
+          vec3 basalt = vec3(0.052, 0.056, 0.062);
+          vec3 tuff = vec3(0.185, 0.138, 0.098);
+          vec3 paleGranite = vec3(0.24, 0.225, 0.198);
+          vec3 rock = mix(basalt, tuff, smoothstep(0.28, 0.78, strata * 0.72 + mid * 0.38));
+          rock = mix(rock, paleGranite, smoothstep(0.62, 0.88, fine * 0.6 + macro * 0.5) * 0.42);
+          rock *= (0.56 + 0.68 * mid) * (0.82 + 0.34 * colFlute);
+
+          // Lush emerald subtropical vegetation clinging to cliff ledges, ridges & upper terraces!
+          vec3 deepMoss = vec3(0.022, 0.064, 0.016);
+          vec3 sunTurf = vec3(0.088, 0.168, 0.030);
+          vec3 foliage = mix(deepMoss, sunTurf, clamp(fine * 0.75 + macro * 0.55 - 0.18, 0.0, 1.0));
+          float ledgeMoss = smoothstep(0.22, 0.66, n.y + (macro - 0.5) * 0.55 + (mid - 0.5) * 0.30) * smoothstep(2.4, 12.0, vWPos.y);
+          float cliffVines = smoothstep(0.56, 0.86, macro * 0.65 + fine * 0.45) * smoothstep(4.0, 16.0, vWPos.y) * 0.52;
+          float vegMask = clamp(max(ledgeMoss, cliffVines) * (vKind > 1.5 ? 0.94 : vKind > 0.5 ? 0.88 : 0.78), 0.0, 0.94);
+          vec3 alb = mix(rock, foliage, vegMask) * vColor;
+
+          // Dark wet basalt surf-splash band + animated white foaming ocean shoreline collar!
+          float wetBand = 1.0 - smoothstep(-0.6, 3.6, vWPos.y);
+          alb *= mix(1.0, 0.44, wetBand);
+          float surfWave = 0.5 + 0.5 * sin(uTime * 1.9 + vWPos.x * 0.11 - vWPos.z * 0.09 + mid * 6.0);
+          float surfLine = (1.0 - smoothstep(0.0, 1.85, abs(vWPos.y - 0.35))) * smoothstep(0.28, 0.74, fine * 0.70 + surfWave * 0.52);
+          alb = mix(alb, vec3(0.86, 0.92, 0.94), surfLine * 0.80 * step(vKind, 1.5));
 
           vec3 sunDir = ctActiveSunDir();
           vec3 sunCol = ctActiveSunCol();
           vec3 skyCol = ctActiveSkyCol();
+          float ao = clamp(0.45 + 0.55 * (0.45 + 0.55 * n.y) * (0.65 + 0.45 * mid), 0.30, 1.0);
           float ndl = max(dot(n, sunDir), 0.0);
-          vec3 lit = alb * (mix(CT_GND_COL, skyCol * 0.85, n.y * 0.5 + 0.5) + sunCol * ndl * 0.82);
-          float mistSc = vKind < 1.5 ? 1.52 : 0.86;
+          ndl = mix(ndl, max(dot(n, sunDir) * 0.62 + 0.38, 0.0), vegMask * 0.55);
+          vec3 V = normalize(uCamPos - vWPos);
+          vec3 H = normalize(V + sunDir);
+          float spec = pow(max(dot(n, H), 0.0), mix(28.0, 110.0, wetBand)) * mix(0.04, 0.36, wetBand) * (1.0 - vegMask * 0.75);
+          vec3 lit = alb * (mix(CT_GND_COL, skyCol * 0.88, n.y * 0.5 + 0.5) * ao + sunCol * ndl * (0.72 + 0.28 * ao)) + sunCol * spec * 0.38;
+
+          float mistSc = vKind < 1.5 ? mix(0.62, 1.24, uCoastalTrail) : mix(0.58, 0.84, uCoastalTrail);
           fragColor = vec4(applyCoastalAtmosphere(lit, vWPos, mistSc), 1.0);
         }
       `,
@@ -842,58 +884,88 @@ function buildCoastalLandmarks(sharedUniforms) {
   );
   disposables.push(landmarkMat);
 
+  const bluffNoise2 = (x, z) => {
+    const ix = Math.floor(x), iz = Math.floor(z);
+    let fx = x - ix, fz = z - iz;
+    fx *= fx * (3 - 2 * fx);
+    fz *= fz * (3 - 2 * fz);
+    const h = (a, b) => {
+      const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    };
+    return lerp(lerp(h(ix, iz), h(ix + 1, iz), fx), lerp(h(ix, iz + 1), h(ix + 1, iz + 1), fx), fz);
+  };
+  const bluffFbm = (x, z) =>
+    bluffNoise2(x, z) * 0.54 +
+    bluffNoise2(x * 2.13 + 7.1, z * 2.13 - 3.4) * 0.28 +
+    bluffNoise2(x * 4.41 - 2.3, z * 4.41 + 5.9) * 0.18;
+
   function addSculptedBluff(cx, cz, rx, rz, height, profile, kind, colRGB, seed) {
-    const segA = 64;
-    const segR = 26;
+    const segA = 104;
+    const segR = 44;
     const pos = [];
     const col = [];
     const kindArr = [];
     const idx = [];
     for (let ir = 0; ir <= segR; ir++) {
       const fr = ir / segR;
+      const skirtDrop = 1.0 - smoothstep(0.82, 1.0, fr);
       for (let ia = 0; ia <= segA; ia++) {
         const a = (ia / segA) * Math.PI * 2;
         const ca = Math.cos(a);
         const sa = Math.sin(a);
-        const crag = Math.sin(a * 4.0 + seed) * 0.12 + Math.cos(a * 9.0 - seed * 1.9) * 0.06;
-        const fluted = Math.sin(a * 17.0 + seed) * 0.024 * smoothstep(0.25, 0.88, fr);
-        const rMul = 1.0 + crag + fluted;
-        const wx = cx + ca * rx * fr * rMul;
-        const wz = cz + sa * rz * fr * rMul;
+        const crag = Math.sin(a * 4.0 + seed) * 0.12 + Math.cos(a * 9.0 - seed * 1.9) * 0.065;
+        const fluted = Math.sin(a * 19.0 + seed) * 0.032 * smoothstep(0.18, 0.88, fr);
+        const rawX = cx + ca * rx * fr * (1.0 + crag + fluted);
+        const rawZ = cz + sa * rz * fr * (1.0 + crag + fluted);
+        // True 3D fBm craggy volcanic ridges & stepped ledges (eliminates smooth geometric cone walls!)
+        const nMacro = bluffFbm(rawX * 0.022 + seed, rawZ * 0.022 - seed) - 0.5;
+        const nCrag = bluffFbm(rawX * 0.068 - seed, rawZ * 0.068 + seed) - 0.5;
+        const nRidge = 1.0 - Math.abs(bluffFbm(rawX * 0.040 + 4.1, rawZ * 0.040 - 2.7) * 2.0 - 1.0);
+        // Organic talus rock apron around waterline so cliffs meet the ocean organically!
+        const radJitter = 1.0 + nMacro * 0.24 * smoothstep(0.12, 0.90, fr) + nCrag * 0.10;
+        const wx = cx + ca * rx * fr * (1.0 + crag + fluted) * radJitter;
+        const wz = cz + sa * rz * fr * (1.0 + crag + fluted) * radJitter;
         let wy;
-        if (profile === 'seongsan') {
-          // Wide broad trapezoidal Seongsan Ilchulbong tuff-headland silhouette (exact Images 5 & 6 proportions!)
-          const cliffWall = 1.0 - smoothstep(0.58, 0.86, fr);
-          const shoulderSlope = clamp(1.0 - Math.max(0, fr - 0.35) * 1.15, 0, 1);
-          const asym = smoothstep(-0.3, 0.5, sa); // sheer cliff on seaward/east side, gentle tail on far side
-          const baseH = lerp(shoulderSlope, cliffWall, asym);
-          const rimJags = (Math.sin(a * 5.0 + seed) * 0.065 + Math.cos(a * 11.0 + 0.8) * 0.038) * smoothstep(0.15, 0.65, fr) * baseH;
-          wy = -8.0 + (height + 8.0) * clamp(baseH + rimJags, 0, 1.12);
-        } else if (profile === 'island') {
-          // Gentle low curved offshore sunset island (Images 5-8 left horizon!)
-          const dome = Math.cos(fr * Math.PI * 0.5);
-          const ridge = dome * dome * (1.0 + 0.16 * Math.sin(a * 3.0 + seed));
-          wy = -6.0 + (height + 6.0) * clamp(ridge, 0, 1.1);
+        if (ir === segR) {
+          wy = -28.0;
         } else {
-          // Broad craggy terraced volcanic coastal massif (NO smooth clay dome! Exact Images 1-6 right mountain!)
-          const smoothTop = Math.cos(fr * Math.PI * 0.5);
-          const broadRidge = Math.pow(smoothTop, 1.05) * (0.76 + 0.24 * Math.cos(a * 2.0 - 0.4) + 0.10 * Math.sin(a * 5.0 + seed));
-          const terraces = Math.sin(fr * 18.0 + a * 2.0 + seed) * 0.048 * smoothTop;
-          const rockyButtress = Math.abs(Math.sin(a * 7.0 - seed)) * 0.075 * smoothstep(0.15, 0.8, fr) * smoothTop;
-          wy = -8.0 + (height + 8.0) * clamp(broadRidge + terraces + rockyButtress, 0, 1.05);
+          let hNorm = 0;
+          if (profile === 'seongsan') {
+            // Rugged volcanic tuff-cone sea island with stepped basalt shelves, talus apron & craggy crown!
+            const cliffWall = 1.0 - smoothstep(0.46, 0.84, fr + nMacro * 0.14);
+            const shoulderSlope = 1.0 - smoothstep(0.24, 0.92, fr + nMacro * 0.16);
+            const asym = smoothstep(-0.35, 0.45, sa);
+            const baseH = lerp(shoulderSlope, cliffWall, asym);
+            const talus = smoothstep(0.55, 0.82, fr) * (1.0 - smoothstep(0.82, 0.96, fr)) * (0.14 + 0.10 * nRidge);
+            const rimJags = (Math.sin(a * 5.0 + seed) * 0.06 + nRidge * 0.10) * smoothstep(0.12, 0.65, fr) * baseH;
+            const steps = Math.sin(baseH * 14.0 + nCrag * 3.5) * 0.028 * baseH;
+            hNorm = clamp((baseH + talus + rimJags + steps + nCrag * 0.08 * baseH) * skirtDrop, 0, 1.12);
+          } else if (profile === 'island') {
+            const dome = Math.cos(fr * Math.PI * 0.5);
+            const ridge = dome * dome * (1.0 + 0.18 * Math.sin(a * 3.0 + seed) + nMacro * 0.28 + nCrag * 0.12);
+            hNorm = clamp(ridge * skirtDrop, 0, 1.1);
+          } else {
+            const smoothTop = Math.cos(fr * Math.PI * 0.5);
+            const broadRidge = Math.pow(smoothTop, 1.05) * (0.76 + 0.24 * Math.cos(a * 2.0 - 0.4) + nRidge * 0.18);
+            const terraces = Math.sin(fr * 16.0 + nMacro * 4.0 + seed) * 0.042 * smoothTop;
+            hNorm = clamp((broadRidge + terraces + nCrag * 0.10 * smoothTop) * skirtDrop, 0, 1.08);
+          }
+          wy = lerp(-26.0, height, hNorm);
         }
         pos.push(wx, wy, wz);
         col.push(colRGB[0], colRGB[1], colRGB[2]);
         kindArr.push(kind);
       }
     }
+    // Verified outward-upward (+Y) counter-clockwise winding order!
     for (let ir = 0; ir < segR; ir++) {
       for (let ia = 0; ia < segA; ia++) {
         const a = ir * (segA + 1) + ia;
         const b = a + 1;
         const c = a + segA + 1;
         const d = c + 1;
-        idx.push(a, c, b, b, c, d);
+        idx.push(a, b, c, b, d, c);
       }
     }
     const geo = new THREE.BufferGeometry();
@@ -908,11 +980,11 @@ function buildCoastalLandmarks(sharedUniforms) {
     disposables.push(geo);
   }
 
-  // Exact trigonometrically verified horizon landmarks from the West Coastal Trail (Images 5, 6, 7, 8!):
-  // A. Broad Majestic Seongsan-style Volcanic Sea-Cliff Headland (wider than tall — exact Images 5 & 6 silhouette!)
-  addSculptedBluff(-415.0, 22.0, 118.0, 68.0, 62.0, 'seongsan', 0, [0.95, 0.92, 0.90], 1.7);
+  // Exact trigonometrically verified horizon landmarks (pushed well past near sailing bay, solidly grounded to -28m!):
+  // A. Broad Majestic Seongsan-style Volcanic Sea-Cliff Island (exact Images 5 & 6 silhouette from Coastal Trail, gorgeous volcanic island from Boat!)
+  addSculptedBluff(-515.0, 58.0, 132.0, 78.0, 76.0, 'seongsan', 0, [0.96, 0.94, 0.92], 1.7);
   // B. Low Sweeping Offshore Sunset Island directly beneath the glowing low sun on left sea horizon!
-  addSculptedBluff(-295.0, 175.0, 108.0, 44.0, 19.0, 'island', 1, [0.92, 0.88, 0.86], 4.3);
+  addSculptedBluff(-375.0, 235.0, 118.0, 52.0, 24.0, 'island', 1, [0.94, 0.90, 0.88], 4.3);
   // C. Broad Craggy Stratified Coastal Mountain Massif & Rolling Green Hills on the Inland Right (Images 1-8!)
   addSculptedBluff(-285.0, -168.0, 132.0, 86.0, 68.0, 'massif', 2, [1.0, 0.98, 0.95], 2.9);
   addSculptedBluff(-186.0, -208.0, 108.0, 72.0, 50.0, 'massif', 2, [0.96, 1.0, 0.92], 6.1);
