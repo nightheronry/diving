@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import {
   creekCenterX,
   creekHalfWidth,
+  eastCoastRoadPos,
   forestRoadX,
   forestRoadY,
   okinawaHeight,
   riverWaterBounds,
+  WEST_TUNNEL_PORTAL,
+  westPassRoadPos,
 } from './okinawa-creek.js';
 
 // ============================================================================
@@ -921,9 +924,9 @@ function createAsphaltRoadMaterial(sharedUniforms) {
           + sunCol * specGGX * (0.45 + 0.55 * uForestDrive)
           + envCol * fresEnv * gloss * 0.85;
 
-        // Realistic Mountain Tunnel interior shading on the asphalt road (x < -22.2, z ≈ -450):
-        // Smooth sunlight shadow transition right at the tunnel threshold -> dark damp tunnel floor
-        // illuminated by warm pools of overhead sodium-amber ceiling lamps receding into the mountain!
+        // Realistic Mountain Tunnel interior shading on the asphalt road:
+        //  1) Northern Steel Bridge Tunnel (x < -22.2, z ≈ -450)
+        //  2) West Mountain Tunnel Exit (inward along (-0.4472, -0.8944) behind (-210, -172))
         float inTunMask = ss(-21.2, -26.5, vWPos.x) * (1.0 - ss(4.5, 7.2, abs(vWPos.z + 450.0)));
         if (inTunMask > 0.001) {
           float deepFade = 1.0 - ss(-24.0, -58.5, vWPos.x) * 0.82;
@@ -932,6 +935,18 @@ function createAsphaltRoadMaterial(sharedUniforms) {
           vec3 tunAmb = color * vec3(0.14, 0.11, 0.09) * deepFade;
           vec3 tunSodium = (color * vec3(1.45, 0.82, 0.28) + vec3(0.42, 0.22, 0.06) * gloss * fresEnv) * lampPool * 0.85;
           lit = mix(lit, tunAmb + tunSodium, inTunMask);
+        }
+        vec2 wRel = vWPos.xz - vec2(-210.0, -172.0);
+        float wInward = -(wRel.x * 0.4472 + wRel.y * 0.8944);
+        float wLat = abs(wRel.x * 0.8944 - wRel.y * 0.4472);
+        float inWTun = ss(-0.5, 4.5, wInward) * (1.0 - ss(4.2, 6.8, wLat));
+        if (inWTun > 0.001) {
+          float wFade = 1.0 - ss(2.0, 33.0, wInward) * 0.82;
+          float wLamp = 0.5 + 0.5 * cos((wInward - 2.5) * 1.12);
+          float wPool = pow(wLamp, 3.2) * (0.45 + 0.55 * wFade);
+          vec3 wAmb = color * vec3(0.14, 0.11, 0.09) * wFade;
+          vec3 wSod = (color * vec3(1.45, 0.82, 0.28) + vec3(0.42, 0.22, 0.06) * gloss * fresEnv) * wPool * 0.85;
+          lit = mix(lit, wAmb + wSod, inWTun);
         }
         fragColor = vec4(applyForestMist(lit, vWPos), 1.0);
       }
@@ -1421,42 +1436,38 @@ function buildTunnelMountainCap(sharedUniforms, xPortal, bBaseY) {
 function buildScenicHighwayAndBridge(sharedUniforms) {
   const group = new THREE.Group();
 
-  // Sample exact lakeside highway from z = -160 -> smooth fillet turn onto Arched Steel Bridge at z = -450
-  // -> straight East-to-West across the gorge -> plunging 38.3m INSIDE the Illuminated Mountain Tunnel!
-  const bEastX = forestRoadX(BRIDGE_Z);
-  const bWestX = -22.2; // Exact West Mountain Tunnel Portal entrance!
+  // Exact C1-continuous Alpine Mountain Highway -> wide R=16m quarter-circle turn -> Grand Arched Steel Bridge
+  // -> straight 38.3m INSIDE the Illuminated 3D Mountain Tunnel!
+  // Quarter-circle center = (10.5, -434.0), radius = 16.0m:
+  //   θ = 0    -> (26.5, -434.0), tangent (0, -1) matching forestRoadX(-434) = 26.5 with dX/dz = 0!
+  //   θ = π/2  -> (10.5, -450.0), tangent (-1, 0) matching Steel Bridge East Abutment bEastX = +10.5!
+  const turnCx = 10.5;
+  const turnCz = -434.0;
+  const turnR = 16.0;
+  const bEastX = turnCx; // +10.5 (cleanly onshore East of river edge x=+6.8; bridge starts strictly AFTER the turn!)
+  const bWestX = -22.2;  // Exact West Mountain Tunnel Portal entrance!
   const tunnelEndX = -60.5;
-  const bBaseY = forestRoadY(BRIDGE_Z);
+  const bBaseY = forestRoadY(BRIDGE_Z); // 10.88m (smoothly level all around the R=16m turn!)
 
+  // Arc-length proportional parameterization so highway, R=16m curve, bridge & tunnel have uniform vertex spacing!
+  // Highway: ~276m (0.00..0.72), Quarter-Circle Turn: 25.1m (0.72..0.79), Steel Bridge: 32.7m (0.79..0.89), Tunnel: 38.3m (0.89..1.00)
   const sampleRoad = (t) => {
-    // 0.00..0.72: Lakeside Forest Drive Highway (z = -160 -> -436)
-    // 0.72..0.78: Smooth rounded Bezier fillet turn onto the Arched Steel Bridge East Abutment (z = -436 -> -450)
-    // 0.78..0.89: Grand Arched Steel-Timber Bridge spanning East->West (bEastX -> bWestX at z = -450)
-    // 0.89..1.00: 38.3m straight illuminated Mountain Tunnel roadway inside the West Valley Mountain (bWestX -> -60.5)
     if (t <= 0.72) {
       const u = t / 0.72;
-      const z = lerp(-160.0, -436.0, u);
+      const z = lerp(-160.0, turnCz, u);
       return new THREE.Vector3(forestRoadX(z), forestRoadY(z), z);
     }
-    if (t <= 0.78) {
-      const u = (t - 0.72) / 0.06;
-      const om = 1.0 - u;
-      const x0 = forestRoadX(-436.0);
-      const y0 = forestRoadY(-436.0);
-      const x1 = bEastX + 1.2;
-      const y1 = bBaseY;
-      const x2 = bEastX - 1.2;
-      const y2 = bBaseY;
-      const x = om * om * x0 + 2 * om * u * x1 + u * u * x2;
-      const y = om * om * y0 + 2 * om * u * y1 + u * u * y2;
-      const z = om * om * -436.0 + 2 * om * u * BRIDGE_Z + u * u * BRIDGE_Z;
-      return new THREE.Vector3(x, y, z);
+    if (t <= 0.79) {
+      const u = (t - 0.72) / 0.07;
+      const ang = u * Math.PI * 0.5;
+      const x = turnCx + Math.cos(ang) * turnR;
+      const z = turnCz - Math.sin(ang) * turnR;
+      return new THREE.Vector3(x, bBaseY, z);
     }
     if (t <= 0.89) {
-      const u = (t - 0.78) / 0.11;
-      const x = lerp(bEastX - 1.2, bWestX, u);
-      const bridgeFrac = clamp((bEastX - x) / (bEastX - bWestX), 0.0, 1.0);
-      const y = bBaseY + Math.sin(bridgeFrac * Math.PI) * 1.05;
+      const u = (t - 0.79) / 0.10;
+      const x = lerp(bEastX, bWestX, u);
+      const y = bBaseY + Math.sin(u * Math.PI) * 1.05;
       return new THREE.Vector3(x, y, BRIDGE_Z);
     }
     const u = (t - 0.89) / 0.11;
@@ -1464,15 +1475,8 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
     return new THREE.Vector3(x, bBaseY, BRIDGE_Z);
   };
 
-  const roadCurve = new THREE.CatmullRomCurve3(
-    Array.from({ length: 72 }, (_, i) => sampleRoad(i / 71)),
-    false,
-    'centripetal',
-    0.5
-  );
-
-  // 1. Continuous 2-Lane Asphalt Highway Ribbon (road.glsl) — running seamlessly across Bridge & deep into Mountain Tunnel!
-  const segs = 220;
+  // Sample dense points directly from analytic C1 spline (ZERO CatmullRom overshoot at tangent joins!)
+  const segs = 260;
   const halfW = 3.78; // Exact road::edge = 3.78m from route.hpp!
   const rPos = [];
   const rNorm = [];
@@ -1480,24 +1484,29 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
   const rIdx = [];
   const roadSpine = [];
   let accDist = 0;
-  let prevP = roadCurve.getPointAt(0);
+  let prevP = sampleRoad(0);
   const up = new THREE.Vector3(0, 1, 0);
   const right = new THREE.Vector3();
+  const roadPtsForCurve = [];
 
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
-    const p = roadCurve.getPointAt(t);
-    const tan = roadCurve.getTangentAt(t).normalize();
+    const p = sampleRoad(t);
+    const pPrev = sampleRoad(Math.max(0.0, t - 0.0015));
+    const pNext = sampleRoad(Math.min(1.0, t + 0.0015));
+    const tan = new THREE.Vector3().subVectors(pNext, pPrev).normalize();
     if (i > 0) accDist += p.distanceTo(prevP);
     prevP = p;
     right.crossVectors(tan, up).normalize();
+    if (i % 4 === 0 || i === segs) roadPtsForCurve.push(p.clone());
 
-    const onBridge = t > 0.775;
+    const onBridge = t >= 0.79;
+    const onTurn = t > 0.72 && t < 0.79;
     const inTunnel = p.x < bWestX + 0.3 && Math.abs(p.z - BRIDGE_Z) < 4.0;
     const pL = p.clone().addScaledVector(right, -halfW);
     const pR = p.clone().addScaledVector(right, halfW);
     const deckY = onBridge ? p.y + 0.12 : p.y + 0.14;
-    roadSpine.push({ p: new THREE.Vector3(p.x, deckY, p.z), right: right.clone(), tan: tan.clone(), t, onBridge, inTunnel });
+    roadSpine.push({ p: new THREE.Vector3(p.x, deckY, p.z), right: right.clone(), tan: tan.clone(), t, onBridge, onTurn, inTunnel });
 
     const k = rPos.length / 3;
     rPos.push(pL.x, deckY, pL.z, pR.x, deckY, pR.z);
@@ -1507,6 +1516,7 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
       rIdx.push(k, k + 3, k + 1, k, k + 2, k + 3);
     }
   }
+  const roadCurve = new THREE.CatmullRomCurve3(roadPtsForCurve, false, 'centripetal', 0.5);
   const roadGeo = new THREE.BufferGeometry();
   roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
   roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(rNorm, 3));
@@ -1517,11 +1527,18 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
   roadMesh.frustumCulled = false;
   group.add(roadMesh);
 
-  const sampleRoadDeck = (t) => {
+  const sampleRoadFrame = (t) => {
     const fi = clamp(t * segs, 0, segs);
     const i0 = Math.floor(fi);
     const i1 = Math.min(segs, i0 + 1);
-    return new THREE.Vector3().lerpVectors(roadSpine[i0].p, roadSpine[i1].p, fi - i0);
+    const frac = fi - i0;
+    const s0 = roadSpine[i0];
+    const s1 = roadSpine[i1];
+    return {
+      p: new THREE.Vector3().lerpVectors(s0.p, s1.p, frac),
+      right: new THREE.Vector3().lerpVectors(s0.right, s1.right, frac).normalize(),
+      tan: new THREE.Vector3().lerpVectors(s0.tan, s1.tan, frac).normalize(),
+    };
   };
 
   // 2. Continuous Sloped Road Embankment, Posts, Guardrails, Bridge, Mountain Tunnel, Pier & Boathouse
@@ -1571,38 +1588,39 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
   }
 
   // A. Exact roadworks.cpp Wooden Reflector Delineator Posts + Beveled Cedar-and-Steel Guardrails
-  // (Terminating cleanly right at the Mountain Tunnel Portal entrance!)
+  // (Smoothly hugging BOTH sides of the sweeping R=16m turn & Steel Bridge, terminating cleanly at the Mountain Tunnel Portal!)
   let prevRailL = null;
   let prevRailR = null;
-  for (let i = 0; i <= 112; i++) {
-    const t = i / 112;
-    const p = sampleRoadDeck(t);
-    const tan = roadCurve.getTangentAt(t).normalize();
-    right.crossVectors(tan, up).normalize();
+  for (let i = 0; i <= 140; i++) {
+    const t = i / 140;
+    const frame = sampleRoadFrame(t);
+    const p = frame.p;
+    const rVec = frame.right;
     const inTunnel = p.x < bWestX + 0.8 && Math.abs(p.z - BRIDGE_Z) < 4.5;
     if (inTunnel) {
       prevRailL = null;
       prevRailR = null;
       continue;
     }
-    const onBridge = t >= 0.775;
-    const onApproach = t >= 0.62 && t < 0.775;
+    const onBridge = t >= 0.79;
+    const onTurn = t > 0.715 && t < 0.79;
+    const onApproach = t >= 0.60 && t <= 0.715;
 
     // Roadside wooden delineator posts with white/amber prismatic reflector band (exact cover.jpg foreground!)
-    if (!onBridge && i % 4 === 1) {
-      const mpR = p.clone().addScaledVector(right, halfW + 0.56);
+    if (!onBridge && !onTurn && i % 5 === 1) {
+      const mpR = p.clone().addScaledVector(rVec, halfW + 0.56);
       acc.addBeam(mpR.x, mpR.y - 0.3, mpR.z, mpR.x, mpR.y + 0.96, mpR.z, 0.12, 0.12, cedar, 4, 0.84);
       acc.addBox(mpR.x, mpR.y + 0.82, mpR.z, 0.135, 0.16, 0.135, 0, 0, 0, whiteRefl, 7, 1.0);
     }
-    if (!onBridge && !onApproach && i % 7 === 2) {
-      const mpL = p.clone().addScaledVector(right, -(halfW + 0.42));
+    if (!onBridge && !onTurn && !onApproach && i % 8 === 2) {
+      const mpL = p.clone().addScaledVector(rVec, -(halfW + 0.42));
       acc.addBeam(mpL.x, mpL.y - 0.3, mpL.z, mpL.x, mpL.y + 0.78, mpL.z, 0.11, 0.11, cedar, 4, 0.84);
       acc.addBox(mpL.x, mpL.y + 0.66, mpL.z, 0.125, 0.13, 0.125, 0, 0, 0, amberRefl, 7, 1.0);
     }
 
-    // Cedar-and-steel guardrails on higher bridge approach & both sides of bridge up to tunnel mouth
-    if (onApproach || onBridge) {
-      const rpL = p.clone().addScaledVector(right, -(halfW + 0.26)).add(new THREE.Vector3(0, 0.90, 0));
+    // Cedar-and-steel guardrails along uphill approach, sweeping R=16m turn & Steel Bridge up to tunnel mouth
+    if (onApproach || onTurn || onBridge) {
+      const rpL = p.clone().addScaledVector(rVec, -(halfW + 0.26)).add(new THREE.Vector3(0, 0.90, 0));
       if (prevRailL) {
         acc.addBeam(prevRailL.x, prevRailL.y, prevRailL.z, rpL.x, rpL.y, rpL.z, 0.18, 0.26, cedar, 4, 0.90);
         acc.addBeam(prevRailL.x, prevRailL.y - 0.22, prevRailL.z, rpL.x, rpL.y - 0.22, rpL.z, 0.06, 0.16, iron, 5, 0.85);
@@ -1616,8 +1634,8 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
       prevRailL = null;
     }
 
-    if (onBridge) {
-      const rpR = p.clone().addScaledVector(right, halfW + 0.26).add(new THREE.Vector3(0, 0.90, 0));
+    if (onTurn || onBridge) {
+      const rpR = p.clone().addScaledVector(rVec, halfW + 0.26).add(new THREE.Vector3(0, 0.90, 0));
       if (prevRailR) {
         acc.addBeam(prevRailR.x, prevRailR.y, prevRailR.z, rpR.x, rpR.y, rpR.z, 0.18, 0.26, cedar, 4, 0.90);
         acc.addBeam(prevRailR.x, prevRailR.y - 0.22, prevRailR.z, rpR.x, rpR.y - 0.22, rpR.z, 0.06, 0.16, iron, 5, 0.85);
@@ -1630,12 +1648,10 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
   }
 
   // B. Ochre Diamond Winding-Road Sign (roadworks.cpp curveSign() + curveMark()!)
-  for (const st of [0.30, 0.56]) {
-    const sp = sampleRoadDeck(st);
-    const stan = roadCurve.getTangentAt(st).normalize();
-    right.crossVectors(stan, up).normalize();
-    const sPos = sp.clone().addScaledVector(right, halfW + 0.95);
-    const yaw = Math.atan2(stan.x, stan.z);
+  for (const st of [0.30, 0.64]) {
+    const fS = sampleRoadFrame(st);
+    const sPos = fS.p.clone().addScaledVector(fS.right, halfW + 0.95);
+    const yaw = Math.atan2(fS.tan.x, fS.tan.z);
     acc.addBeam(sPos.x, sPos.y - 0.3, sPos.z, sPos.x, sPos.y + 2.35, sPos.z, 0.09, 0.09, iron, 5, 0.88);
     acc.addBox(sPos.x, sPos.y + 2.35, sPos.z, 0.84, 0.84, 0.04, yaw, 0, Math.PI * 0.25, [0.76, 0.42, 0.02], 8, 1.0);
   }
@@ -1831,9 +1847,536 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
   return {
     group,
     roadCurve,
+    roadMat,
+    archMat,
     tunnelCapTopY: tunnelCap.tunnelCapTopY,
     disposables: [roadGeo, roadMat, archGeo, archMat, tunnelCap.geo, tunnelCap.mat],
   };
+}
+
+// ============================================================================
+// 4B. Full Island Circuit Connectors:
+//  1) East Coastal Headland Road (Coastal Trail East -> Vermilion-Red Creek-Mouth Arch Bridge -> Piscine & Forest Highway!)
+//  2) West Mountain Tunnel Exit Portal + 34m Illuminated Bore + 3D Mountain Cap + West Pass Road -> Coastal Trail West!
+// ============================================================================
+function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
+  const group = new THREE.Group();
+  const disposables = [];
+  const acc = createMeshAccumulator();
+
+  const cedar = [0.20, 0.135, 0.088];
+  const iron = [0.22, 0.24, 0.26];
+  const darkIron = [0.10, 0.11, 0.13];
+  const stone = [0.21, 0.205, 0.195];
+  const concrete = [0.28, 0.275, 0.265];
+  const darkConcrete = [0.11, 0.115, 0.12];
+  const vermilion = [0.78, 0.12, 0.085];
+  const darkRed = [0.46, 0.065, 0.052];
+  const amberRefl = [0.92, 0.44, 0.04];
+  const whiteRefl = [0.88, 0.90, 0.86];
+  const warmGlow = [1.0, 0.62, 0.22];
+  const tunnelLampGlow = [1.0, 0.58, 0.18];
+  const greenBeacon = [0.16, 0.92, 0.42];
+  const up = new THREE.Vector3(0, 1, 0);
+
+  // Reusable ribbon + sloped retaining wall + cedar/steel guardrail builder (ZERO stair steps on any slope!)
+  const addRoadRibbon = (sampleFn, count, halfWFn, {
+    embankment = true,
+    railL = true,
+    railR = true,
+    skipRailStart = 0,
+    skipRailEnd = count,
+    embStart = 0,
+    embEnd = count,
+    skirtDepth = 4.2,
+  } = {}) => {
+    const rPos = [], rNorm = [], rUv = [], rIdx = [];
+    const spine = [];
+    let accD = 0;
+    let prev = null;
+    for (let i = 0; i <= count; i++) {
+      const u = i / count;
+      const raw = sampleFn(u);
+      const p = new THREE.Vector3(raw.x, raw.y + 0.14, raw.z);
+      const uP = Math.max(0, u - 0.005);
+      const uN = Math.min(1, u + 0.005);
+      const a = sampleFn(uP);
+      const b = sampleFn(uN);
+      const tan = new THREE.Vector3(b.x - a.x, 0, b.z - a.z).normalize();
+      if (tan.lengthSq() < 1e-4) tan.set(1, 0, 0);
+      const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+      if (prev) accD += p.distanceTo(prev);
+      prev = p;
+      const hw = typeof halfWFn === 'function' ? halfWFn(u) : halfWFn;
+      const pL = p.clone().addScaledVector(right, -hw);
+      const pR = p.clone().addScaledVector(right, hw);
+      spine.push({ p, right, tan, hw, d: accD });
+      const k = rPos.length / 3;
+      rPos.push(pL.x, pL.y, pL.z, pR.x, pR.y, pR.z);
+      rNorm.push(0, 1, 0, 0, 1, 0);
+      rUv.push(-hw, accD, hw, accD);
+      if (i < count) rIdx.push(k, k + 3, k + 1, k, k + 2, k + 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(rNorm, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(rUv, 2));
+    g.setIndex(rIdx);
+    const m = new THREE.Mesh(g, roadMat);
+    m.frustumCulled = false;
+    group.add(m);
+    disposables.push(g);
+
+    // Continuous sloped stone retaining embankment cleanly -0.18m below sloped asphalt
+    if (embankment) {
+      for (let i = Math.max(0, embStart); i < Math.min(count, embEnd); i++) {
+        const s0 = spine[i];
+        const s1 = spine[i + 1];
+        const l0T = s0.p.clone().addScaledVector(s0.right, -(s0.hw + 0.22)); l0T.y -= 0.18;
+        const l1T = s1.p.clone().addScaledVector(s1.right, -(s1.hw + 0.22)); l1T.y -= 0.18;
+        const l0B = l0T.clone(); l0B.y -= skirtDepth;
+        const l1B = l1T.clone(); l1B.y -= skirtDepth;
+        const r0T = s0.p.clone().addScaledVector(s0.right, s0.hw + 0.22); r0T.y -= 0.18;
+        const r1T = s1.p.clone().addScaledVector(s1.right, s1.hw + 0.22); r1T.y -= 0.18;
+        const r0B = r0T.clone(); r0B.y -= skirtDepth;
+        const r1B = r1T.clone(); r1B.y -= skirtDepth;
+        acc.addQuad(l0B, l1B, l1T, l0T, s0.right.clone().negate(), s0.d, 0, s1.d, skirtDepth, stone, 6, 0.74);
+        acc.addQuad(r1B, r0B, r0T, r1T, s0.right.clone(), s0.d, 0, s1.d, skirtDepth, stone, 6, 0.70);
+      }
+    }
+
+    let prevL = null;
+    let prevR = null;
+    for (let i = 0; i <= count; i++) {
+      if (i < skipRailStart || i > skipRailEnd) {
+        prevL = null;
+        prevR = null;
+        continue;
+      }
+      const s = spine[i];
+      if (railL) {
+        const pt = s.p.clone().addScaledVector(s.right, -(s.hw + 0.22)).add(new THREE.Vector3(0, 0.86, 0));
+        if (prevL) {
+          acc.addBeam(prevL.x, prevL.y, prevL.z, pt.x, pt.y, pt.z, 0.16, 0.22, cedar, 4, 0.88);
+          acc.addBeam(prevL.x, prevL.y - 0.20, prevL.z, pt.x, pt.y - 0.20, pt.z, 0.05, 0.14, iron, 5, 0.84);
+        }
+        if (i % 2 === 0) {
+          acc.addBeam(pt.x, pt.y - 1.05, pt.z, pt.x, pt.y + 0.14, pt.z, 0.18, 0.18, cedar, 4, 0.82);
+          if (i % 4 === 0) acc.addBox(pt.x, pt.y + 0.02, pt.z, 0.20, 0.09, 0.12, 0, 0, 0, amberRefl, 7, 1.0);
+        }
+        prevL = pt;
+      }
+      if (railR) {
+        const pt = s.p.clone().addScaledVector(s.right, s.hw + 0.22).add(new THREE.Vector3(0, 0.86, 0));
+        if (prevR) {
+          acc.addBeam(prevR.x, prevR.y, prevR.z, pt.x, pt.y, pt.z, 0.16, 0.22, cedar, 4, 0.88);
+          acc.addBeam(prevR.x, prevR.y - 0.20, prevR.z, pt.x, pt.y - 0.20, pt.z, 0.05, 0.14, iron, 5, 0.84);
+        }
+        if (i % 2 === 0) {
+          acc.addBeam(pt.x, pt.y - 1.05, pt.z, pt.x, pt.y + 0.14, pt.z, 0.18, 0.18, cedar, 4, 0.82);
+          if (i % 4 === 0) acc.addBox(pt.x, pt.y + 0.02, pt.z, 0.20, 0.09, 0.12, 0, 0, 0, whiteRefl, 7, 1.0);
+        }
+        prevR = pt;
+      }
+    }
+    return spine;
+  };
+
+  // ==========================================================================
+  // 1. EAST COASTAL HEADLAND ROAD -> VERMILION-RED CREEK-MOUTH ARCH BRIDGE -> PISCINE & FOREST HIGHWAY
+  // ==========================================================================
+  const redZ = -154.0;
+  const redWestX = 8.5;
+  const redEastX = 34.0;
+  const redBaseY = 9.0;
+  const redHW = 2.85;
+  const redDeckY = (f) => redBaseY + Math.sin(f * Math.PI) * 1.55; // Apex 10.55m -> ~3m clear sky gap above trawler mast!
+
+  // 1a. Coastal Trail East End (-46,-126) -> West Red Bridge Abutment (+8.5,-154)
+  addRoadRibbon(
+    (u) => eastCoastRoadPos(u),
+    44,
+    (u) => lerp(2.15, redHW, smoothstep(0.0, 0.35, u)),
+    { embankment: true, railL: true, railR: true, skipRailStart: 2, skipRailEnd: 43, skirtDepth: 8.5 }
+  );
+
+  // 1b. Vermilion-Red Coastal Creek-Mouth Arch Bridge Deck & Iconic Red Steel Through-Arches
+  addRoadRibbon(
+    (u) => ({ x: lerp(redWestX, redEastX, u), y: redDeckY(u), z: redZ }),
+    26,
+    redHW,
+    { embankment: false, railL: false, railR: false }
+  );
+  // Solid stone masonry bridge abutments seated deep into BOTH creek-mouth banks (top strictly below deckY -> ZERO pier bar on road!)
+  acc.addBox(redWestX - 1.6, 2.6, redZ, 4.4, 11.4, redHW * 2.55, 0, 0, 0, stone, 6, 0.80);
+  acc.addBox(redWestX - 1.6, redBaseY - 0.56, redZ, 4.9, 0.72, redHW * 2.75, 0, 0, 0, stone, 6, 0.90);
+  acc.addBox(redEastX + 1.6, 2.6, redZ, 4.4, 11.4, redHW * 2.55, 0, 0, 0, stone, 6, 0.80);
+  acc.addBox(redEastX + 1.6, redBaseY - 0.56, redZ, 4.9, 0.72, redHW * 2.75, 0, 0, 0, stone, 6, 0.90);
+
+  // Twin sweeping Vermilion-Red Steel Arches, Vertical Suspenders, Overhead Bracing, Red Railings & Vintage Lamps
+  const redSteps = 22;
+  const redSpan = redEastX - redWestX;
+  for (const side of [-1, 1]) {
+    const zS = redZ + side * (redHW + 0.38);
+    let prevDeck = null;
+    let prevArch = null;
+    let prevHand = null;
+    for (let k = 0; k <= redSteps; k++) {
+      const f = k / redSteps;
+      const x = lerp(redWestX, redEastX, f);
+      const yD = redDeckY(f);
+      const dPt = new THREE.Vector3(x, yD - 0.34, zS);
+      const lift = Math.sin(f * Math.PI) * 8.4;
+      const aPt = new THREE.Vector3(x, yD + lift - 0.25, zS);
+      const hPt = new THREE.Vector3(x, yD + 1.08, zS);
+      if (prevDeck) {
+        acc.addBeam(prevDeck.x, prevDeck.y, prevDeck.z, dPt.x, dPt.y, dPt.z, 0.42, 0.72, darkRed, 5, 0.86);
+        acc.addBeam(prevArch.x, prevArch.y, prevArch.z, aPt.x, aPt.y, aPt.z, 0.52, 0.62, vermilion, 5, 0.94);
+        acc.addBeam(prevHand.x, prevHand.y, prevHand.z, hPt.x, hPt.y, hPt.z, 0.14, 0.16, vermilion, 5, 0.92);
+        acc.addBeam(prevHand.x, prevHand.y - 0.42, prevHand.z, hPt.x, hPt.y - 0.42, hPt.z, 0.08, 0.08, darkRed, 5, 0.88);
+      }
+      if (k > 0 && k < redSteps && k % 2 === 0) {
+        // Vertical red steel suspenders + railing balusters
+        acc.addBeam(dPt.x, dPt.y + 0.2, dPt.z, aPt.x, aPt.y, aPt.z, 0.14, 0.14, vermilion, 5, 0.90);
+        if (side === 1 && lift > 4.2) {
+          const oppZ = redZ - (redHW + 0.38);
+          acc.addBeam(aPt.x, aPt.y, aPt.z, aPt.x, aPt.y, oppZ, 0.30, 0.30, darkRed, 5, 0.90);
+        }
+      } else if (k > 0 && k < redSteps) {
+        acc.addBeam(x, yD - 0.1, zS, x, yD + 1.08, zS, 0.10, 0.10, darkRed, 5, 0.86);
+      }
+      if (k === 4 || k === 11 || k === 18) {
+        acc.addBeam(x, yD + 0.9, zS, x, yD + 3.6, zS, 0.13, 0.13, darkRed, 5, 0.88);
+        const lz = zS - side * 0.65;
+        acc.addBeam(x, yD + 3.55, zS, x, yD + 3.55, lz, 0.09, 0.09, darkRed, 5, 0.88);
+        acc.addBox(x, yD + 3.40, lz, 0.34, 0.26, 0.46, 0, 0, 0, warmGlow, 9, 1.0);
+      }
+      prevDeck = dPt;
+      prevArch = aPt;
+      prevHand = hPt;
+    }
+  }
+  for (let k = 0; k < 12; k++) {
+    const fM = (k + 0.5) / 12;
+    // Recessed -0.48m below curved asphalt deck so ZERO red horizontal box edges ever poke through the pavement!
+    acc.addBox(lerp(redWestX, redEastX, fM), redDeckY(fM) - 0.48, redZ, redSpan / 12 + 0.22, 0.46, redHW * 2.15, 0, 0, 0, darkRed, 5, 0.78);
+  }
+
+  // 1c. East Red Bridge Abutment (+34, 9.0, -154) -> Piscine des Ormes West Stone Terrace (+46.8, 2.2, -142.5)
+  addRoadRibbon(
+    (u) => {
+      const om = 1.0 - u;
+      return {
+        x: om * om * redEastX + 2 * om * u * 41.2 + u * u * 46.8,
+        y: lerp(redBaseY, 2.15, smoothstep(0.05, 0.95, u)),
+        z: om * om * redZ + 2 * om * u * -152.0 + u * u * -142.5,
+      };
+    },
+    18,
+    redHW,
+    { embankment: true, railL: true, railR: true, skipRailStart: 1, skipRailEnd: 15, skirtDepth: 9.8 }
+  );
+
+  // 1d. Smooth Curved North Y-Junction joining Red Bridge East (+34.0, 9.0, -154) -> Forest Drive Highway Start (+32.8, 8.4, -160.2)
+  const fhStartX = forestRoadX(-160.2);
+  const fhStartY = forestRoadY(-160.2);
+  addRoadRibbon(
+    (u) => ({
+      x: lerp(redEastX, fhStartX, u),
+      y: lerp(redBaseY, fhStartY, u),
+      z: lerp(redZ, -160.2, u),
+    }),
+    10,
+    (u) => lerp(redHW, 3.78, u),
+    { embankment: true, railL: false, railR: false, skirtDepth: 9.8 }
+  );
+
+  // ==========================================================================
+  // 2. WEST MOUNTAIN TUNNEL EXIT PORTAL (-210, 14.2, -172) + WEST PASS ROAD -> COASTAL TRAIL WEST (-176, 11.4, -106.8)
+  // ==========================================================================
+  addRoadRibbon(
+    (u) => westPassRoadPos(u),
+    44,
+    (u) => lerp(2.95, 1.85, smoothstep(0.55, 1.0, u)),
+    { embankment: true, railL: true, railR: true, skipRailStart: 2, skipRailEnd: 42, skirtDepth: 7.8 }
+  );
+
+  // Build oriented West Mountain Tunnel Exit Group (local +X points along (dirX, 0, dirZ) toward Coastal Trail,
+  // local -X extends 34m deep into the lush green mountain!)
+  const wGroup = new THREE.Group();
+  const wRotY = Math.atan2(-WEST_TUNNEL_PORTAL.dirZ, WEST_TUNNEL_PORTAL.dirX);
+  wGroup.position.set(WEST_TUNNEL_PORTAL.x, 0, WEST_TUNNEL_PORTAL.z);
+  wGroup.rotation.y = wRotY;
+  const wAcc = createMeshAccumulator();
+
+  const wDeckY = WEST_TUNNEL_PORTAL.y + 0.14;
+  const wSpring = wDeckY + 2.05;
+  const wRIn = 4.65;
+  const wROut = 6.05;
+  const wEndX = -34.5;
+
+  // Interior asphalt roadway extending 34.5m deep into the illuminated West Mountain Tunnel bore
+  {
+    const bp = [], bn = [], bu = [], bi = [];
+    const wSegs = 24;
+    const wHW = 2.95;
+    for (let i = 0; i <= wSegs; i++) {
+      const f = i / wSegs;
+      const lx = lerp(0.8, wEndX, f);
+      const k = bp.length / 3;
+      bp.push(lx, wDeckY, -wHW, lx, wDeckY, wHW);
+      bn.push(0, 1, 0, 0, 1, 0);
+      bu.push(-wHW, f * 35.3, wHW, f * 35.3);
+      if (i < wSegs) bi.push(k, k + 3, k + 1, k, k + 2, k + 3);
+    }
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
+    bg.setAttribute('normal', new THREE.Float32BufferAttribute(bn, 3));
+    bg.setAttribute('uv', new THREE.Float32BufferAttribute(bu, 2));
+    bg.setIndex(bi);
+    const bm = new THREE.Mesh(bg, roadMat);
+    bm.frustumCulled = false;
+    wGroup.add(bm);
+    disposables.push(bg);
+  }
+
+  // Cut-stone & concrete Horseshoe Tunnel Exit Portal (pilasters, splayed wing-walls, 18 voussoirs, keystone, cornice, green lane beacons)
+  for (const s of [-1, 1]) {
+    wAcc.addBox(-0.5, wDeckY + 0.8, s * 5.35, 2.2, 4.4, 1.6, 0, 0, 0, concrete, 6, 0.84);
+    wAcc.addBox(0.55, wDeckY + 2.1, s * 7.8, 2.6, 8.6, 4.0, s * 0.36, 0, 0, stone, 6, 0.78);
+    wAcc.addBox(-0.6, wDeckY + 4.4, s * 6.9, 2.2, 7.0, 2.3, 0, 0, 0, concrete, 6, 0.82);
+    for (let h = 0; h < 3; h++) {
+      wAcc.addBox(0.62, wDeckY + 0.82 + h * 0.60, s * 4.68, 0.08, 0.28, 0.40, 0, 0, 0, amberRefl, 7, 1.0);
+    }
+  }
+  const wArchSegs = 18;
+  for (let k = 0; k < wArchSegs; k++) {
+    const aM = ((k + 0.5) / wArchSegs) * Math.PI;
+    const rM = (wRIn + wROut) * 0.5;
+    const vz = -Math.cos(aM) * rM;
+    const vy = wSpring + Math.sin(aM) * rM;
+    const segArc = (Math.PI / wArchSegs) * wROut * 1.12;
+    const isKey = k === 8 || k === 9;
+    wAcc.addBox(-0.45, vy, vz, isKey ? 2.4 : 2.1, isKey ? (wROut - wRIn) + 0.35 : (wROut - wRIn) + 0.08, segArc, 0, aM - Math.PI * 0.5, 0, isKey ? stone : concrete, 6, isKey ? 0.94 : 0.86);
+  }
+  wAcc.addBox(-0.65, wSpring + wRIn + 1.75, 0, 2.3, 2.1, 15.6, 0, 0, 0, concrete, 6, 0.84);
+  wAcc.addBox(-0.35, wSpring + wRIn + 2.82, 0, 2.9, 0.58, 16.4, 0, 0, 0, stone, 6, 0.92);
+  for (const s of [-1, 1]) {
+    wAcc.addBox(0.64, wSpring + wRIn + 1.25, s * 1.85, 0.22, 0.50, 0.50, 0, 0, 0, darkIron, 5, 0.90);
+    wAcc.addBox(0.78, wSpring + wRIn + 1.25, s * 1.85, 0.08, 0.32, 0.32, 0, 0, 0, greenBeacon, 9, 1.0);
+  }
+  wAcc.addBox(0.72, wSpring + wRIn + 1.25, 0, 0.14, 0.62, 2.4, 0, 0, 0, [0.10, 0.24, 0.16], 5, 0.92);
+
+  // 34.5m Illuminated Barrel Vault Interior + 6 Concrete Ribs + 5 Pairs of Warm Sodium Ceiling Lamps + Curbs + Pitch-Black End Bulkhead
+  const wBoreRings = 9;
+  const wBoreArc = 16;
+  for (let ir = 0; ir < wBoreRings; ir++) {
+    const f0 = ir / wBoreRings;
+    const f1 = (ir + 1) / wBoreRings;
+    const x0 = lerp(-0.3, wEndX, f0);
+    const x1 = lerp(-0.3, wEndX, f1);
+    const aoMid = (lerp(0.56, 0.14, Math.pow(f0, 0.65)) + lerp(0.56, 0.14, Math.pow(f1, 0.65))) * 0.5;
+    for (const s of [-1, 1]) {
+      const zW = s * wRIn;
+      const nW = new THREE.Vector3(0, 0, -s);
+      const p00 = new THREE.Vector3(x0, wDeckY - 0.2, zW);
+      const p10 = new THREE.Vector3(x1, wDeckY - 0.2, zW);
+      const p11 = new THREE.Vector3(x1, wSpring, zW);
+      const p01 = new THREE.Vector3(x0, wSpring, zW);
+      if (s === 1) wAcc.addQuad(p00, p10, p11, p01, nW, x0, 0, x1, 2.2, darkConcrete, 6, aoMid);
+      else wAcc.addQuad(p10, p00, p01, p11, nW, x0, 0, x1, 2.2, darkConcrete, 6, aoMid);
+    }
+    for (let ia = 0; ia < wBoreArc; ia++) {
+      const a0 = (ia / wBoreArc) * Math.PI;
+      const a1 = ((ia + 1) / wBoreArc) * Math.PI;
+      const aM = (a0 + a1) * 0.5;
+      const p00 = new THREE.Vector3(x0, wSpring + Math.sin(a0) * wRIn, -Math.cos(a0) * wRIn);
+      const p10 = new THREE.Vector3(x1, wSpring + Math.sin(a0) * wRIn, -Math.cos(a0) * wRIn);
+      const p11 = new THREE.Vector3(x1, wSpring + Math.sin(a1) * wRIn, -Math.cos(a1) * wRIn);
+      const p01 = new THREE.Vector3(x0, wSpring + Math.sin(a1) * wRIn, -Math.cos(a1) * wRIn);
+      wAcc.addQuad(p00, p01, p11, p10, new THREE.Vector3(0, -Math.sin(aM), Math.cos(aM)), x0, a0 * 2.0, x1, a1 * 2.0, darkConcrete, 6, aoMid);
+    }
+  }
+  for (let r = 0; r < 6; r++) {
+    const rx = -2.2 - r * 5.5;
+    const ribAO = lerp(0.46, 0.14, r / 5);
+    for (let k = 0; k < 10; k++) {
+      const aM = ((k + 0.5) / 10) * Math.PI;
+      wAcc.addBox(rx, wSpring + Math.sin(aM) * (wRIn - 0.16), -Math.cos(aM) * (wRIn - 0.16), 0.44, 0.32, 1.55, 0, aM - Math.PI * 0.5, 0, darkIron, 5, ribAO);
+    }
+    if (r < 5) {
+      const lx = rx - 1.4;
+      for (const ang of [Math.PI * 0.33, Math.PI * 0.67]) {
+        wAcc.addBox(lx, wSpring + Math.sin(ang) * (wRIn - 0.24), -Math.cos(ang) * (wRIn - 0.24), 1.4, 0.18, 0.32, 0, ang - Math.PI * 0.5, 0, tunnelLampGlow, 9, 1.0);
+      }
+    }
+  }
+  for (const s of [-1, 1]) {
+    wAcc.addBox(wEndX * 0.5, wDeckY + 0.22, s * 3.85, -wEndX, 0.50, 1.45, 0, 0, 0, stone, 6, 0.44);
+    for (let c = 0; c < 7; c++) {
+      wAcc.addBox(-2.4 - c * 4.5, wDeckY + 0.38, s * 3.10, 0.24, 0.12, 0.08, 0, 0, 0, amberRefl, 7, 1.0);
+    }
+  }
+  wAcc.addBox(wEndX + 0.15, wSpring + 2.0, 0, 0.8, 12.0, 12.0, 0, 0, 0, [0.008, 0.009, 0.012], 5, 0.05);
+
+  const wArchGeo = wAcc.build();
+  const wArchMesh = new THREE.Mesh(wArchGeo, archMat);
+  wArchMesh.frustumCulled = false;
+  wGroup.add(wArchMesh);
+  disposables.push(wArchGeo);
+
+  // 3D Sculpted Granite & Forested Mountain Overhang Cap seamlessly roofing over the West Mountain Tunnel Exit!
+  const cW = WEST_TUNNEL_PORTAL.dirX;
+  const sW = WEST_TUNNEL_PORTAL.dirZ;
+  const localToWorldXZ = (lx, lz) => ({
+    x: WEST_TUNNEL_PORTAL.x + lx * cW - lz * sW,
+    z: WEST_TUNNEL_PORTAL.z + lx * sW + lz * cW,
+  });
+  const wHalfZ = 24.0;
+  const wXFront = -0.50;
+  const wXBack = -42.0;
+  const westCapTopY = (lx, lz) => {
+    const ux = clamp((wXFront - lx) / (wXFront - wXBack), 0.0, 1.0);
+    const adz = Math.abs(lz);
+    const vz = clamp(adz / wHalfZ, 0.0, 1.0);
+    const crown = Math.cos(vz * Math.PI * 0.5);
+    const brow = (wDeckY + 9.1) + smoothstep(0.0, 0.16, ux) * 3.4;
+    const peak = brow + smoothstep(0.0, 0.62, ux) * 19.5 * (0.45 + 0.55 * crown) + Math.sin(lx * 0.14 + lz * 0.11) * 1.1;
+    const skirtT = Math.max(smoothstep(0.46, 0.96, vz), smoothstep(0.75, 1.0, ux));
+    const wp = localToWorldXZ(lx, lz);
+    const terrY = okinawaHeight(wp.x, wp.z) - 2.4;
+    const rawY = lerp(peak, Math.min(peak, terrY), skirtT * skirtT);
+    const minRoof = adz < 7.4 && ux < 0.92 ? wSpring + 6.2 + smoothstep(0.04, 0.22, ux) * 1.5 : -10.0;
+    return Math.max(rawY, minRoof);
+  };
+  {
+    const cp = [], cu = [], ci = [];
+    const NU = 16, NV = 28;
+    for (let iu = 0; iu <= NU; iu++) {
+      const u = iu / NU;
+      const lx = lerp(wXFront, wXBack, u);
+      for (let iv = 0; iv <= NV; iv++) {
+        const v = iv / NV;
+        const lz = lerp(-wHalfZ, wHalfZ, v);
+        const xW = iu === 0 ? Math.sin(lz * 0.26) * 0.30 : (1.0 - u) * Math.sin(lz * 0.22 + u * 5.0) * 0.38;
+        cp.push(lx + xW, westCapTopY(lx, lz), lz);
+        cu.push(u, v);
+      }
+    }
+    for (let iu = 0; iu < NU; iu++) {
+      for (let iv = 0; iv < NV; iv++) {
+        const a = iu * (NV + 1) + iv, b = a + 1, c = a + (NV + 1), d = c + 1;
+        ci.push(a, c, b, b, c, d);
+      }
+    }
+    const fBase = cp.length / 3;
+    const NA = 24, NR = 5;
+    for (let ir = 0; ir <= NR; ir++) {
+      const sr = ir / NR;
+      for (let ia = 0; ia <= NA; ia++) {
+        const f = ia / NA;
+        const ang = lerp(-0.18 * Math.PI, 1.18 * Math.PI, f);
+        const zIn = -Math.cos(ang) * 5.10;
+        const yIn = wSpring + Math.sin(ang) * 5.10;
+        const xIn = -1.10;
+        let zOut, yOut;
+        if (f < 0.16) {
+          zOut = -wHalfZ; yOut = lerp(wDeckY - 12.0, westCapTopY(wXFront, -wHalfZ), f / 0.16);
+        } else if (f > 0.84) {
+          zOut = wHalfZ; yOut = lerp(westCapTopY(wXFront, wHalfZ), wDeckY - 12.0, (f - 0.84) / 0.16);
+        } else {
+          zOut = lerp(-wHalfZ, wHalfZ, (f - 0.16) / 0.68);
+          yOut = westCapTopY(wXFront, zOut);
+        }
+        const xOut = wXFront + Math.sin(zOut * 0.26) * 0.30;
+        const ease = Math.pow(sr, 0.88);
+        const crag = Math.sin(sr * Math.PI) * (0.45 * Math.sin(ang * 5.0 + sr * 4.0) + 0.30 * Math.cos(zOut * 0.35));
+        cp.push(lerp(xIn, xOut, ease) + crag, lerp(yIn, yOut, ease), lerp(zIn, zOut, ease));
+        cu.push(sr, f);
+      }
+    }
+    for (let ir = 0; ir < NR; ir++) {
+      for (let ia = 0; ia < NA; ia++) {
+        const a = fBase + ir * (NA + 1) + ia, b = a + 1, c = a + (NA + 1), d = c + 1;
+        ci.push(a, c, b, b, c, d);
+      }
+    }
+    const capGeo = new THREE.BufferGeometry();
+    capGeo.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3));
+    capGeo.setAttribute('uv', new THREE.Float32BufferAttribute(cu, 2));
+    capGeo.setIndex(ci);
+    capGeo.computeVertexNormals();
+    const capMat = attachSharedUniforms(
+      new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        side: THREE.DoubleSide,
+        uniforms: {},
+        vertexShader: /* glsl */ `
+          out vec3 vWPos;
+          out vec3 vNorm;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWPos = wp.xyz;
+            vNorm = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          precision highp float;
+          ${FOREST_COMMON_GLSL}
+          in vec3 vWPos;
+          in vec3 vNorm;
+          layout(location = 0) out vec4 fragColor;
+          void main() {
+            vec3 p = vWPos;
+            vec3 n = normalize(vNorm);
+            if (!gl_FrontFacing) n = -n;
+            vec3 V = normalize(uCamPos - p);
+            vec3 sunDir = normalize(mix(uAirSunDir, FD_SUN_DIR, uForestDrive));
+            vec3 sunCol = mix(vec3(1.85, 1.52, 1.15), FD_SUN_COL, uForestDrive);
+            vec3 skyCol = mix(vec3(0.32, 0.48, 0.66), FD_SKY_COL, uForestDrive);
+            float gN = fdFbm(p.xz * 0.14 + vec2(p.y * 0.08, 0.0));
+            float fine = fdFbm(p.xz * 0.42 + p.y * 0.25);
+            vec3 rockCol = mix(vec3(0.068, 0.072, 0.074), vec3(0.15, 0.145, 0.135), gN) * (0.68 + 0.56 * fine);
+            float up = clamp(n.y, 0.0, 1.0);
+            float moss = ss(0.24, 0.68, up + (gN - 0.5) * 0.45) * ss(16.0, 23.0, p.y);
+            vec3 forestMoss = mix(vec3(0.022, 0.064, 0.016), vec3(0.095, 0.165, 0.032), clamp(fine * 0.7 + gN * 0.5 - 0.15, 0.0, 1.0));
+            vec3 col = mix(rockCol, forestMoss, moss * 0.90);
+            float ndl = max(dot(n, sunDir), 0.0);
+            float ao = clamp(0.48 + 0.52 * up * (0.55 + 0.45 * gN), 0.38, 1.0);
+            vec3 skyAmb = mix(FD_EARTH_COL * 1.45, skyCol * 1.22, n.y * 0.5 + 0.5);
+            vec3 lit = col * (skyAmb * (0.72 + 0.55 * ao) + sunCol * ndl * (0.56 + 0.44 * ao));
+            fragColor = vec4(applyForestMist(lit, p), 1.0);
+          }
+        `,
+      }),
+      sharedUniforms
+    );
+    const capMesh = new THREE.Mesh(capGeo, capMat);
+    capMesh.frustumCulled = false;
+    wGroup.add(capMesh);
+    disposables.push(capGeo, capMat);
+  }
+  group.add(wGroup);
+
+  const mainGeo = acc.build();
+  const mainMesh = new THREE.Mesh(mainGeo, archMat);
+  mainMesh.frustumCulled = false;
+  group.add(mainMesh);
+  disposables.push(mainGeo);
+
+  const westTunnelWorldCapY = (wx, wz) => {
+    const dx = wx - WEST_TUNNEL_PORTAL.x;
+    const dz = wz - WEST_TUNNEL_PORTAL.z;
+    const lx = dx * cW + dz * sW;
+    const lz = -dx * sW + dz * cW;
+    if (lx < wXFront && lx > wXBack + 1.0 && Math.abs(lz) < wHalfZ - 1.5) {
+      return westCapTopY(lx, lz);
+    }
+    return -999.0;
+  };
+
+  return { group, westTunnelWorldCapY, disposables };
 }
 
 // ============================================================================
@@ -1921,10 +2464,15 @@ export function compileForestRiverValley(sharedUniforms) {
   const disposables = [];
   const instancedSets = [];
 
-  // 1. Lakeside 2-Lane Forest Highway, Reflector Posts, Pier & Arched Bridge
+  // 1. Lakeside 2-Lane Forest Highway, Reflector Posts, Pier, Arched Bridge & Northern Mountain Tunnel
   const infra = buildScenicHighwayAndBridge(sharedUniforms);
   group.add(infra.group);
   disposables.push(...infra.disposables);
+
+  // 1B. Full Coastal Loop Connectors: East Headland Road + Vermilion-Red Creek-Mouth Arch Bridge + West Mountain Tunnel Exit & Pass Road!
+  const coastalLoop = buildCoastalLoopConnectors(sharedUniforms, infra.roadMat, infra.archMat);
+  group.add(coastalLoop.group);
+  disposables.push(...coastalLoop.disposables);
 
   const sharedFloraMat = createForestMaterial(sharedUniforms, { instanced: true, windSway: 1.0 });
   const sharedRockMat = createForestMaterial(sharedUniforms, { instanced: true, windSway: 0.0 });
@@ -1969,9 +2517,14 @@ export function compileForestRiverValley(sharedUniforms) {
 
   const rng = createRng(921052);
   const isClearRoad = (x, z, pad = 5.4) => {
-    if (z < -156 && z > -462 && Math.abs(x - forestRoadX(z)) < pad) return false;
-    // Keep Arched Steel Bridge deck & Mountain Tunnel Portal entrance (x ∈ [-24.5, bEastX+4.5]) 100% unobstructed!
-    if (Math.abs(z - BRIDGE_Z) < 8.5 && x > -24.5 && x < forestRoadX(BRIDGE_Z) + 4.5) return false;
+    if (z < -156 && z > -436 && Math.abs(x - forestRoadX(z)) < pad) return false;
+    // Keep wide R=16m Quarter-Circle Bridge Turn (center=(10.5,-434), R=16m) 100% clear of trees, shrubs & boulders!
+    if (x >= 9.5 && x <= 34.0 && z <= -432.5 && z >= -458.5) {
+      const arcDist = Math.abs(Math.hypot(x - 10.5, z + 434.0) - 16.0);
+      if (arcDist < pad + 1.2) return false;
+    }
+    // Keep Arched Steel Bridge deck & Mountain Tunnel Portal entrance (x ∈ [-24.5, 13.0]) 100% unobstructed!
+    if (Math.abs(z - BRIDGE_Z) < 8.5 && x > -24.5 && x < 13.5) return false;
     if (Math.hypot(x - (forestRoadX(-182) + 8.6), z + 182) < 9.5) return false;
     if (Math.hypot(x - 56.0, z + 130.0) < 22.0) return false;
     return true;
@@ -2038,6 +2591,54 @@ export function compileForestRiverValley(sharedUniforms) {
     const z = rng() < 0.65 ? rng.range(-195, -495) : -468.0 - Math.pow(rng(), 1.1) * 40.0;
     const x = z > -468.0 ? -125.0 - Math.pow(rng(), 1.2) * 120.0 : rng.range(-180, 120);
     if (pushConifer(x, z, { scMin: 0.90, scMax: 1.42 })) cFar++;
+  }
+  // 3e. Lush Dark-Green Conifer Hills framing the West Mountain Tunnel Exit & West Pass Road (240 pines & firs!)
+  const isClearWestPass = (x, z) => {
+    for (let k = 0; k <= 12; k++) {
+      const wp = westPassRoadPos(k / 12);
+      if (Math.hypot(x - wp.x, z - wp.z) < 6.4) return false;
+    }
+    // Keep portal front throat clear while letting conifers crown the 3D tunnel mountain peak above!
+    const dx = x - WEST_TUNNEL_PORTAL.x;
+    const dz = z - WEST_TUNNEL_PORTAL.z;
+    const outDist = dx * WEST_TUNNEL_PORTAL.dirX + dz * WEST_TUNNEL_PORTAL.dirZ;
+    const latDist = Math.abs(dx * WEST_TUNNEL_PORTAL.dirZ - dz * WEST_TUNNEL_PORTAL.dirX);
+    if (outDist > -2.5 && outDist < 12.0 && latDist < 8.5) return false;
+    return true;
+  };
+  let cWPass = 0;
+  for (let i = 0; i < 1500 && cWPass < 340; i++) {
+    let x, z;
+    if (i < 580) {
+      // Left (West) dark-green forested coastal hill beside the West Pass Road
+      x = rng.range(-270.0, -195.0);
+      z = rng.range(-182.0, -100.0);
+    } else if (i < 1120) {
+      // Right (North-East) dark-green forested volcanic hill behind the Coastal Trail
+      x = rng.range(-192.0, -100.0);
+      z = rng.range(-202.0, -124.0);
+    } else {
+      // Mountain peak crowning directly OVER the West Mountain Tunnel Exit roof!
+      x = WEST_TUNNEL_PORTAL.x - rng.range(4.0, 30.0) + rng.range(-18.0, 18.0);
+      z = WEST_TUNNEL_PORTAL.z - rng.range(4.0, 34.0) + rng.range(-14.0, 14.0);
+    }
+    if (!isClearWestPass(x, z)) continue;
+    const capH = coastalLoop.westTunnelWorldCapY(x, z);
+    const h = Math.max(okinawaHeight(x, z), capH);
+    if (h < 5.0 || h > 64.0) continue;
+    const sc = rng.range(0.72, 1.24);
+    const tint = rng.range(0.74, 1.08);
+    const rec = {
+      x, y: h - 1.15, z,
+      ry: rng() * Math.PI * 2,
+      rx: (rng() - 0.5) * 0.05, rz: (rng() - 0.5) * 0.05,
+      sx: sc * rng.range(0.88, 1.08), sy: sc, sz: sc * rng.range(0.88, 1.08),
+      tr: tint, tg: tint * rng.range(0.92, 1.05), tb: tint,
+      seed: rng(),
+    };
+    if (rng() < 0.54) pinePlaces.push(rec);
+    else firPlaces.push(rec);
+    cWPass++;
   }
   addInstancedSet(buildPineArchetype(101, false), sharedFloraMat, pinePlaces);
   addInstancedSet(buildPineArchetype(109, true), sharedFloraMat, firPlaces);

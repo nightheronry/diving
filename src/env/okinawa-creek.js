@@ -292,19 +292,79 @@ export const RIVER_HEAD_Z = -494.0;
 // Exact ammosu/forest-drive-bench lakeside Forest Highway spline (single source of truth for road, terrain, car & boat!)
 export function forestRoadX(z) {
   const s = clamp(-140.0 - z, 0.0, 340.0);
-  // South approach (z = -140..-190) curves cleanly eastward onto the solid forested hillside behind the estuary cove
-  // (NEVER sticking out as a chopped brick stump into the bay!), then hugs the wide Alpine Mirror Lake (-190..-450)!
+  // South approach (z = -140..-190) curves cleanly eastward onto the solid forested hillside behind the estuary cove,
+  // hugs the winding creek valley (-190..-345), and holds cleanly at x=+26.5 through z=-434 (dX/dz = 0)
+  // to feed the wide R=16m C1-continuous quarter-circle turn onto the Arched Steel Bridge at (10.5, -450)!
   const southTuck = (1.0 - smoothstep(10.0, 52.0, s)) * 16.5;
-  return 21.0 + Math.sin((s - 45.0) * 0.0155) * 9.5 + Math.sin(s * 0.031) * 2.2 + southTuck;
+  const base = 21.0 + Math.sin((s - 45.0) * 0.0155) * 9.5 + Math.sin(s * 0.031) * 2.2 + southTuck;
+  const turnPrep = smoothstep(205.0, 294.0, s);
+  return lerp(base, 26.5, turnPrep);
 }
 
 export function forestRoadY(z) {
   const s = clamp(-140.0 - z, 0.0, 340.0);
-  // Classic cover.jpg low waterside elevation (2.4..3.3m just above lake!), climbing gently to Arched Bridge at z=-450!
+  // Classic cover.jpg low waterside elevation (2.4..3.3m just above creek), rising smoothly at South end (z=-160 -> 8.4m)
+  // to meet the Red Creek-Mouth Coastal Bridge East Abutment, and climbing gently to level 10.88m at z=-434 for the Northern Bridge!
   const baseGrade = 2.55 + 0.52 * Math.sin(s * 0.022) + 0.16 * Math.cos(s * 0.052);
-  const southClimb = (1.0 - smoothstep(12.0, 50.0, s)) * 2.6;
-  const bridgeClimb = smoothstep(262.0, 310.0, s) * 8.2;
-  return baseGrade + southClimb + bridgeClimb;
+  const southClimb = (1.0 - smoothstep(14.0, 58.0, s)) * 5.85;
+  const bridgeClimb = smoothstep(238.0, 294.0, s) * 8.2;
+  return lerp(baseGrade + southClimb + bridgeClimb, 10.88, smoothstep(284.0, 294.0, s));
+}
+
+// East Coastal Headland Connector Road (Coastal Trail East end x=-46,z=-126 -> West Red Creek-Mouth Bridge Abutment x=+8.5,z=-154)
+export function eastCoastRoadPos(u) {
+  const t = clamp(u, 0.0, 1.0);
+  const om = 1.0 - t;
+  // Cubic Bezier curving gracefully over the green coastal headland behind the waterfall & straightening East onto the Red Bridge!
+  const x = om * om * om * -46.0 + 3 * om * om * t * -26.0 + 3 * om * t * t * -6.0 + t * t * t * 8.5;
+  const z = om * om * om * -126.0 + 3 * om * om * t * -139.0 + 3 * om * t * t * -154.0 + t * t * t * -154.0;
+  const y = lerp(11.2, 9.0, smoothstep(0.15, 0.96, t)) + Math.sin(t * Math.PI) * 0.65;
+  return { x, y, z };
+}
+
+// West Mountain Tunnel Exit -> Coastal Trail Pass Road (Tunnel Exit x=-210,z=-172 -> Coastal Trail West end x=-176,z=-106.6)
+export const WEST_TUNNEL_PORTAL = {
+  x: -210.0,
+  y: 14.2,
+  z: -172.0,
+  // Outward unit direction toward Coastal Trail (SSE); bore goes inward along (-dirX, -dirZ)
+  dirX: 0.4472,
+  dirZ: 0.8944,
+};
+
+export function westPassRoadPos(u) {
+  const t = clamp(u, 0.0, 1.0);
+  const om = 1.0 - t;
+  // Emerges straight along WEST_TUNNEL_PORTAL (dirX=0.4472, dirZ=0.8944) and sweeps smoothly East into Coastal Trail West end (-176, 11.4, -106.8)!
+  const x = om * om * om * -210.0 + 3 * om * om * t * -198.0 + 3 * om * t * t * -191.0 + t * t * t * -176.0;
+  const z = om * om * om * -172.0 + 3 * om * om * t * -148.0 + 3 * om * t * t * -110.5 + t * t * t * -106.8;
+  const y = lerp(14.2, 11.4, smoothstep(0.06, 0.96, t));
+  return { x, y, z };
+}
+
+// Analytic closest-point distance to eastCoastRoadPos / westPassRoadPos for crisp terrain grading & foliage clearance
+function distToEastCoastRoad(x, z) {
+  if (x < -56.0 || x > 18.0 || z > -115.0 || z < -166.0) return null;
+  let bestD = 999.0;
+  let bestP = null;
+  for (let i = 0; i <= 14; i++) {
+    const p = eastCoastRoadPos(i / 14);
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < bestD) { bestD = d; bestP = p; }
+  }
+  return { d: bestD, p: bestP };
+}
+
+function distToWestPassRoad(x, z) {
+  if (x < -228.0 || x > -164.0 || z > -94.0 || z < -188.0) return null;
+  let bestD = 999.0;
+  let bestP = null;
+  for (let i = 0; i <= 14; i++) {
+    const p = westPassRoadPos(i / 14);
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < bestD) { bestD = d; bestP = p; }
+  }
+  return { d: bestD, p: bestP };
 }
 
 // Volcanic Coastal Clifftop Trail spline on the West Headland (x: -46 -> -178, facing SW over sunset ocean!)
@@ -367,11 +427,11 @@ export function riverWaterBounds(z) {
   const valleyMax = roadEdgeW;
   const valleyMin = valleyMax - valleyW;
 
-  // Smooth transition from coastal mouth (-196..-226) -> Creek Valley -> Bridge Gorge (-422..-446)
+  // Smooth transition from coastal mouth (-196..-226) -> Creek Valley -> Bridge Gorge (-418..-446)
   const fromMouth = smoothstep(-196.0, -228.0, z);
-  const toBridge = smoothstep(-422.0, -446.0, z);
+  const toBridge = smoothstep(-418.0, -446.0, z);
   const bMin = -17.2;
-  const bMax = 7.2;
+  const bMax = 6.8;
   const minX = lerp(lerp(mCx - mHw, valleyMin, fromMouth), bMin, toBridge);
   const maxX = lerp(lerp(mCx + mHw, valleyMax, fromMouth), bMax, toBridge);
   return { minX, maxX };
@@ -540,23 +600,37 @@ export function okinawaHeight(x, z) {
   }
 
   // Carve Northern Gorge & Waterfall Plunge Basin (z = -434 .. -494) cleanly beneath the Arched Steel Bridge
-  // (centered at x=-5.0 under bridge with 12.0m half-width so BOTH x=-24 & x=+12.8 bridge abutments stay anchored in solid rock!)
+  // (centered at x=-5.2 under bridge with 11.6m half-width so BOTH x=-22.2 tunnel cliff & x=+10.5 east abutment sit in solid rock!)
   const inNorthGorgeZ = smoothstep(-434.0, -448.0, z) * (1.0 - smoothstep(-486.0, -498.0, z));
-  const northCx = lerp(-5.0, 0.0, smoothstep(-456.0, -476.0, z));
-  const northChannelW = lerp(12.0, 23.0, smoothstep(-456.0, -480.0, z));
-  const northBank = 1.0 - smoothstep(northChannelW * 0.78, northChannelW + 3.5, Math.abs(x - northCx));
+  const northCx = lerp(-5.2, 0.0, smoothstep(-456.0, -476.0, z));
+  const northChannelW = lerp(11.6, 23.0, smoothstep(-456.0, -480.0, z));
+  const northBank = 1.0 - smoothstep(northChannelW * 0.78, northChannelW + 3.2, Math.abs(x - northCx));
   if (inNorthGorgeZ * northBank > 0.001) {
     const nSmooth = inNorthGorgeZ * northBank;
     y = lerp(y, creekBedY, nSmooth * nSmooth * (3.0 - 2.0 * nSmooth));
   }
 
-  // Exact flat graded roadbed pad along the Lakeside Forest Highway (z = -158 .. -442) so asphalt sits 100% flush!
-  const roadPadZ = smoothstep(-152.0, -166.0, z) * (1.0 - smoothstep(-436.0, -446.0, z));
+  // Exact flat graded roadbed pad along the Lakeside Forest Highway (z = -158 .. -435) so asphalt sits 100% flush!
+  const roadPadZ = smoothstep(-152.0, -166.0, z) * (1.0 - smoothstep(-433.0, -438.0, z));
   if (roadPadZ > 0.001) {
     const rd = Math.abs(x - roadX);
-    const pad = (1.0 - smoothstep(3.9, 7.6, rd)) * roadPadZ;
+    const pad = (1.0 - smoothstep(4.2, 8.6, rd)) * roadPadZ;
     if (pad > 0.001) {
-      y = lerp(y, roadY - 0.14, pad * 0.96);
+      y = lerp(y, roadY - 0.18, pad * 0.98);
+    }
+  }
+
+  // Exact flat graded mountain-cut shelf for the wide R=16m Quarter-Circle Bridge Turn (center=(10.5, -434), R=16m)!
+  // Ensures ZERO green hillside ever pokes through the curved corner asphalt while solid rock supports the entire turn!
+  if (x > 8.5 && x < 42.0 && z < -428.0 && z > -468.0) {
+    const dxA = x - 10.5;
+    const dzA = z + 434.0;
+    const arcR = Math.hypot(dxA, dzA);
+    const inQuad = smoothstep(8.5, 11.2, x) * smoothstep(-431.0, -434.5, z);
+    const arcPad = (1.0 - smoothstep(4.5, 11.5, Math.abs(arcR - 16.0))) * inQuad;
+    if (arcPad > 0.001) {
+      const aS = arcPad * arcPad * (3.0 - 2.0 * arcPad);
+      y = lerp(y, 10.88 - 0.22, aS * 0.99);
     }
   }
 
@@ -663,15 +737,86 @@ export function okinawaHeight(x, z) {
       y = lerp(y, targetY, sMask);
     }
   }
-  // Keep the open SW coastal sunset bay cleanly underwater immediately past the basalt cliff drop (x ∈ [-195, -122])!
-  if (x < -122.0 && x > -245.0 && z > -118.0) {
+  // Keep the open SW coastal sunset bay cleanly underwater immediately past the basalt cliff drop (x ∈ [-182, -122])!
+  if (x < -122.0 && x > -196.0 && z > -118.0) {
     const tz = coastalTrailZ(Math.max(x, -178.0));
     const openSeaW =
       smoothstep(-122.0, -138.0, x) *
-      (1.0 - smoothstep(-188.0, -242.0, x)) *
+      (1.0 - smoothstep(-176.0, -190.0, x)) *
       smoothstep(tz + 5.2, tz + 9.8, z);
     if (openSeaW > 0.001) {
       y = lerp(y, -9.5, openSeaW);
+    }
+  }
+
+  // Sculpt the Two Lush Green Flanking Coastal Hills & Mountain Massif framing the West Mountain Tunnel Exit
+  // and West Pass Road (x ∈ [-285, -172], z ∈ [-225, -96] — strictly North of z=-96 so VISTAS[2] sunset sea stays 100% open!)
+  if (x < -165.0 && x > -295.0 && z < -92.0 && z > -235.0) {
+    const wPass = distToWestPassRoad(x, z);
+    // Left (West) green forested headland hill rising beside the pass road (x ∈ [-275, -196], z ∈ [-180, -98])
+    const leftHillX = smoothstep(-192.0, -214.0, x) * (1.0 - smoothstep(-255.0, -288.0, x));
+    const leftHillZ = smoothstep(-95.0, -118.0, z) * (1.0 - smoothstep(-188.0, -225.0, z));
+    if (leftHillX * leftHillZ > 0.001) {
+      const lhH = 16.0 + leftHillX * leftHillZ * (18.5 + macroN * 10.5 + ridgeN * 6.0);
+      y = lerp(y, Math.max(y, lhH), leftHillX * leftHillZ * 0.92);
+    }
+    // Mountain ridge directly behind & around the West Mountain Tunnel Exit (-210, 14.2, -172) rising to +34..+46m!
+    const tunHill = Math.exp(-Math.pow((x + 216.0) / 34.0, 2.0) - Math.pow((z + 194.0) / 28.0, 2.0));
+    if (tunHill > 0.01) {
+      y = Math.max(y, 16.0 + tunHill * (28.0 + macroN * 8.0 + ridgeN * 5.0));
+    }
+    // Flat graded mountain pass roadbed along westPassRoadPos (-210,-172 -> -176,-106.8) with generous shoulder cut
+    if (wPass && wPass.d < 13.0) {
+      const pPad = 1.0 - smoothstep(5.0, 12.5, wPass.d);
+      const pS = pPad * pPad * (3.0 - 2.0 * pPad);
+      y = lerp(y, Math.min(y, wPass.p.y - 0.28), pS);
+      // Support road floor if crossing a slight dip near the coastal cove
+      const floorPad = 1.0 - smoothstep(3.2, 7.2, wPass.d);
+      y = lerp(y, wPass.p.y - 0.25, floorPad * 0.96);
+    }
+    // Carve clean heightfield tunnel-bore slot strictly BEHIND the West Mountain Tunnel Exit Portal (-210, 14.2, -172)
+    // along inward bore axis (-dirX, -dirZ) so ZERO terrain triangles block the hollow 3D tunnel exit!
+    const rdx = x - WEST_TUNNEL_PORTAL.x;
+    const rdz = z - WEST_TUNNEL_PORTAL.z;
+    const inward = -(rdx * WEST_TUNNEL_PORTAL.dirX + rdz * WEST_TUNNEL_PORTAL.dirZ); // >0 = deep inside mountain bore
+    const lat = Math.abs(rdx * WEST_TUNNEL_PORTAL.dirZ - rdz * WEST_TUNNEL_PORTAL.dirX);
+    if (inward > -4.5 && inward < 42.0 && lat < 15.5) {
+      const slotIn = smoothstep(-4.0, 0.5, inward) * (1.0 - smoothstep(33.0, 41.0, inward));
+      const slotLat = 1.0 - smoothstep(5.8, 14.5, lat);
+      const wSlot = slotIn * slotLat;
+      if (wSlot > 0.001) {
+        const ws = wSlot * wSlot * (3.0 - 2.0 * wSlot);
+        y = lerp(y, Math.min(y, WEST_TUNNEL_PORTAL.y - 2.4), ws);
+      }
+    }
+  }
+
+  // Flat graded headland terrace roadbed along eastCoastRoadPos (Coastal Trail East end -46,-126 -> Red Bridge +8.5,-154)
+  if (x > -56.0 && x < 18.0 && z < -115.0 && z > -166.0) {
+    const eRoad = distToEastCoastRoad(x, z);
+    if (eRoad && eRoad.d < 11.5) {
+      // Grade cleanly right up to the Red Bridge West Abutment (x=+8.5) so ZERO green ridge ever pokes over the pavement!
+      const onLand = 1.0 - smoothstep(9.2, 12.4, x);
+      const ePad = (1.0 - smoothstep(4.4, 10.6, eRoad.d)) * onLand;
+      if (ePad > 0.001) {
+        const eS = ePad * ePad * (3.0 - 2.0 * ePad);
+        y = lerp(y, Math.min(y, eRoad.p.y - 0.36), eS);
+        const sup = (1.0 - smoothstep(2.8, 6.5, eRoad.d)) * onLand;
+        y = lerp(y, eRoad.p.y - 0.30, sup * 0.96);
+      }
+    }
+  }
+
+  // Smooth terrace ramp connecting Red Creek-Mouth Bridge East Abutment (+34, 9.0, -154) to Piscine des Ormes (+47, 2.2, -142.5)
+  if (x > 29.0 && x < 52.0 && z < -136.0 && z > -162.0) {
+    const tP = clamp((x - 34.0) / 13.0, 0.0, 1.0);
+    const pzLine = lerp(-154.0, -142.5, tP);
+    const pyLine = lerp(9.0, 2.2, smoothstep(0.05, 0.95, tP));
+    const dLine = Math.abs(z - pzLine);
+    const pRamp = (1.0 - smoothstep(3.2, 8.2, dLine)) * smoothstep(30.5, 33.5, x) * (1.0 - smoothstep(46.5, 50.5, x));
+    if (pRamp > 0.001) {
+      const prS = pRamp * pRamp * (3.0 - 2.0 * pRamp);
+      y = lerp(y, pyLine - 0.28, prS * 0.96);
     }
   }
 
@@ -1239,12 +1384,18 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
   const rng = createRng(884217);
 
   const pushRock = (x, y, z, sx, sy, sz, rx, ry, rz, rockType, mossBias, wetBias, archIdx) => {
-    // Strictly keep the entire navigable Alpine Mirror Lake, River, Forest Highway & West Coastal Trail corridor clear!
+    // Strictly keep the entire navigable Creek Valley, Forest Highway, Coastal Trail, Red Bridge & West Tunnel Pass clear!
     if (z < -102.0 && z > -496.0) {
       const b = riverWaterBounds(z);
-      if (x > b.minX - 2.0 && x < b.maxX + 9.0) return;
+      if (x > b.minX - 6.0 && x < b.maxX + 10.0) return;
     }
     if (isInsideCoastalTrailZone(x, z, 38.0)) return;
+    if (Math.abs(z + 154.0) < 12.0 && x > -2.0 && x < 48.0) return;
+    const eRd = distToEastCoastRoad(x, z);
+    if (eRd && eRd.d < 10.5) return;
+    const wRd = distToWestPassRoad(x, z);
+    if (wRd && wRd.d < 14.0) return;
+    if (Math.hypot(x - WEST_TUNNEL_PORTAL.x, z - WEST_TUNNEL_PORTAL.z) < 28.0) return;
     const idx = archIdx !== undefined ? archIdx : (rng() * archetypes.length) | 0;
     buckets[idx].push({ x, y, z, sx, sy, sz, rx, ry, rz, rockType, mossBias, wetBias });
   };
@@ -1922,6 +2073,16 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     if (z < -108.0 && z >= -202.0 && Math.abs(x - creekCenterX(z)) < creekHalfWidth(z) + 2.6) continue;
     if (z < -152.0 && Math.abs(x - forestRoadX(z)) < 7.5) continue;
     if (isInsideCoastalTrailZone(x, z, 20.0)) continue;
+    const eRd = distToEastCoastRoad(x, z);
+    if (eRd && eRd.d < 6.0) continue;
+    const wRd = distToWestPassRoad(x, z);
+    if (wRd && wRd.d < 6.8) continue;
+    {
+      const tx = x - WEST_TUNNEL_PORTAL.x, tz = z - WEST_TUNNEL_PORTAL.z;
+      const tIn = -(tx * WEST_TUNNEL_PORTAL.dirX + tz * WEST_TUNNEL_PORTAL.dirZ);
+      const tLat = Math.abs(tx * WEST_TUNNEL_PORTAL.dirZ - tz * WEST_TUNNEL_PORTAL.dirX);
+      if (tIn > -6.0 && tIn < 42.0 && tLat < 13.0) continue;
+    }
 
     const sx = (okinawaHeight(x + 1.2, z) - okinawaHeight(x - 1.2, z)) / 2.4;
     const sz = (okinawaHeight(x, z + 1.2) - okinawaHeight(x, z - 1.2)) / 2.4;
@@ -1952,6 +2113,14 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     const h = okinawaHeight(x, z);
     if (h < 3.8 || isInsidePiscineFootprint(x, z, 3.0, 3.0) || isInsideCoastalTrailZone(x, z, 22.0)) continue;
     if (z < -202.0 && z > -530.0 && x > -255.0 && x < forestRoadX(z) + 48.0) continue;
+    const wRd2 = distToWestPassRoad(x, z);
+    if (wRd2 && wRd2.d < 6.8) continue;
+    {
+      const tx = x - WEST_TUNNEL_PORTAL.x, tz = z - WEST_TUNNEL_PORTAL.z;
+      const tIn = -(tx * WEST_TUNNEL_PORTAL.dirX + tz * WEST_TUNNEL_PORTAL.dirZ);
+      const tLat = Math.abs(tx * WEST_TUNNEL_PORTAL.dirZ - tz * WEST_TUNNEL_PORTAL.dirX);
+      if (tIn > -6.0 && tIn < 42.0 && tLat < 13.0) continue;
+    }
 
     const sc = (1.9 + rng() * 2.4) * (1.0 + t * 1.35);
     placements.push({
@@ -2123,10 +2292,18 @@ export function compileOkinawaCreek(sharedUniforms) {
 
   function resolveCollision(pos, clearance = 1.05) {
     if (Math.abs(pos.x) > 920.0 || pos.z < -750.0) return;
-    // Allow free camera flight straight into the 3D illuminated Mountain Tunnel bore at z = -450!
+    // Allow free camera flight straight into the Northern Bridge Tunnel bore AND West Mountain Tunnel Exit bore!
     if (pos.x < -21.0 && pos.x > -59.5 && Math.abs(pos.z + 450.0) < 4.4 && pos.y > 9.5 && pos.y < 18.2) {
       const deckMin = forestRoadY(-450.0) + 1.1;
       if (pos.y < deckMin) pos.y = deckMin;
+      return;
+    }
+    const wdx = pos.x - WEST_TUNNEL_PORTAL.x;
+    const wdz = pos.z - WEST_TUNNEL_PORTAL.z;
+    const wIn = -(wdx * WEST_TUNNEL_PORTAL.dirX + wdz * WEST_TUNNEL_PORTAL.dirZ);
+    const wLat = Math.abs(wdx * WEST_TUNNEL_PORTAL.dirZ - wdz * WEST_TUNNEL_PORTAL.dirX);
+    if (wIn > -1.0 && wIn < 34.0 && wLat < 4.2 && pos.y > 13.0 && pos.y < 21.5) {
+      if (pos.y < WEST_TUNNEL_PORTAL.y + 1.1) pos.y = WEST_TUNNEL_PORTAL.y + 1.1;
       return;
     }
     const wingAdvance = smoothstep(210.0, 680.0, Math.abs(pos.x)) * 125.0;

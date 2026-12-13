@@ -1750,7 +1750,10 @@ function boardVessel() {
   if (cyberCreek) cyberCreek.stopFollow();
   ccdBlend = 0.0;
   if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
+  coastalStrolling = false;
+  sharedUniforms.uCoastalTrail.value = 0.0;
   hideCcdBarImmediately();
+  hideOverlayBarImmediately(coastalBarEl);
   if (document.pointerLockElement) document.exitPointerLock?.();
   flyBlend = null;
   _velocity.set(0, 0, 0);
@@ -1830,8 +1833,11 @@ function enterForestDriveMode(zStart = -214.0, autoCruise = true) {
   if (cyberCreek) cyberCreek.stopFollow();
   ccdBlend = 0.0;
   if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
+  coastalStrolling = false;
+  sharedUniforms.uCoastalTrail.value = 0.0;
   hideCcdBarImmediately();
   hideOverlayBarImmediately(boatBarEl);
+  hideOverlayBarImmediately(coastalBarEl);
   if (document.pointerLockElement) document.exitPointerLock?.();
   flyBlend = null;
   _velocity.set(0, 0, 0);
@@ -1870,7 +1876,10 @@ function enterForestRiverCruise(z = -206.0, heading = null, opts = {}) {
   if (cyberCreek) cyberCreek.stopFollow();
   ccdBlend = 0.0;
   if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
+  coastalStrolling = false;
+  sharedUniforms.uCoastalTrail.value = 0.0;
   hideCcdBarImmediately();
+  hideOverlayBarImmediately(coastalBarEl);
   if (document.pointerLockElement) document.exitPointerLock?.();
   flyBlend = null;
   _velocity.set(0, 0, 0);
