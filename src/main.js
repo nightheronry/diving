@@ -1745,7 +1745,10 @@ function syncBoatBarUI() {
 
 function boardVessel() {
   if (!vessel) return;
-  if (forestDriveCar?.state.driving) forestDriveCar.exitCar();
+  if (forestDriveCar?.state.driving) {
+    forestDriveCar.exitCar();
+    hideOverlayBarImmediately(driveBarEl);
+  }
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
   if (cyberCreek) cyberCreek.stopFollow();
   ccdBlend = 0.0;
@@ -1826,7 +1829,83 @@ boatDiveBtn?.addEventListener('click', (e) => {
   disembarkVessel({ moveCamera: true });
 });
 
-function enterForestDriveMode(zStart = -214.0, autoCruise = true) {
+const driveBarEl = document.getElementById('drive-bar');
+const driveTelemetryEl = document.getElementById('drive-telemetry');
+const driveCruiseBtn = document.getElementById('drive-cruise-btn');
+const driveCamBtn = document.getElementById('drive-cam-btn');
+const driveLightsBtn = document.getElementById('drive-lights-btn');
+const driveExitBtn = document.getElementById('drive-exit-btn');
+const driveHopBtns = Array.from(document.querySelectorAll('#drive-bar [data-drive-hop]'));
+
+function syncDriveBarUI() {
+  if (!driveBarEl) return;
+  const st = forestDriveCar?.state;
+  const active = Boolean(st && st.driving && !afterlightOpen && ccdBlend < 0.35);
+  driveBarEl.classList.toggle('visible', active);
+  driveBarEl.setAttribute('aria-hidden', active ? 'false' : 'true');
+  if (!active || !st) return;
+  if (driveTelemetryEl) {
+    const pct = Math.round(st.progress * 100);
+    const lapTag = st.laps > 0 ? ` · 第${st.laps + 1}圈` : '';
+    driveTelemetryEl.textContent = `🚗 ${st.kmh} km/h · 環島 ${pct}%${lapTag}`;
+  }
+  if (driveCruiseBtn) {
+    driveCruiseBtn.classList.toggle('ccd-accent', st.autoCruise);
+    driveCruiseBtn.textContent = st.autoCruise ? '⏯️ 自動巡航' : '🎮 手動駕駛';
+  }
+  if (driveCamBtn) {
+    driveCamBtn.textContent = st.camMode === 1 ? '🏎️ 追尾 [V]' : '🎥 駕駛艙 [V]';
+  }
+  if (driveLightsBtn) {
+    driveLightsBtn.classList.toggle('light-on', st.headlightsOn);
+    driveLightsBtn.textContent = st.headlightsOn ? '💡 頭燈開 [L]' : '💡 頭燈 [L]';
+  }
+  driveHopBtns.forEach((b) => {
+    const h = b.dataset.driveHop;
+    const match =
+      (h === 'highway' && (st.segmentId === 'forest-highway' || st.segmentId === 'north-turn')) ||
+      (h === 'north-bridge' && st.segmentId === 'north-bridge') ||
+      (h === 'tunnel' && st.segmentId === 'mountain-tunnel') ||
+      (h === 'coastal' && (st.segmentId === 'coastal-trail' || st.segmentId === 'west-pass' || st.segmentId === 'east-headland')) ||
+      (h === 'red-bridge' && (st.segmentId === 'red-bridge' || st.segmentId === 'south-turn'));
+    b.classList.toggle('active', match);
+  });
+}
+
+driveCruiseBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!forestDriveCar?.state.driving) return;
+  forestDriveCar.state.autoCruise = !forestDriveCar.state.autoCruise;
+  syncDriveBarUI();
+  updateHudDepthAndZone();
+});
+driveCamBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!forestDriveCar?.state.driving) return;
+  forestDriveCar.setCameraMode(forestDriveCar.state.camMode + 1);
+  syncDriveBarUI();
+});
+driveLightsBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!forestDriveCar?.state.driving) return;
+  forestDriveCar.toggleLights();
+  syncDriveBarUI();
+});
+driveHopBtns.forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!forestDriveCar?.state.driving) return;
+    forestDriveCar.gotoLandmark(btn.dataset.driveHop);
+    syncDriveBarUI();
+    updateHudDepthAndZone();
+  });
+});
+driveExitBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  exitForestDriveMode();
+});
+
+function enterForestDriveMode(zOrOpts = -214.0, autoCruise = true) {
   if (!forestDriveCar) return;
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
   if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
@@ -1842,30 +1921,61 @@ function enterForestDriveMode(zStart = -214.0, autoCruise = true) {
   flyBlend = null;
   _velocity.set(0, 0, 0);
   if (vessel) vessel.setStormMode(0, true);
-  sharedUniforms.uForestDrive.value = 1.0;
-  forestDriveCar.enterCar(zStart, autoCruise);
-  if (okinawaCreek?.forestRoadX && okinawaCreek?.forestRoadY) {
-    camera.position.set(okinawaCreek.forestRoadX(zStart) + 1.2, okinawaCreek.forestRoadY(zStart) + 1.4, zStart);
-  }
+  forestDriveCar.enterCar(zOrOpts, autoCruise);
+  sharedUniforms.uForestDrive.value = forestDriveCar.state.forestFactor;
+  sharedUniforms.uCoastalTrail.value = forestDriveCar.state.coastalFactor;
+  camera.position.set(forestDriveCar.state.x + 0.5, forestDriveCar.state.y + 1.25, forestDriveCar.state.z);
   activeVp = 17;
   vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 17));
   if (oceanCinema) oceanCinema.resetHistory();
   syncBoatBarUI();
+  syncDriveBarUI();
   updateHudDepthAndZone();
 }
 
 function exitForestDriveMode() {
   if (!forestDriveCar || !forestDriveCar.state.driving) return;
   forestDriveCar.exitCar();
+  hideOverlayBarImmediately(driveBarEl);
   camera.fov = 62;
   camera.updateProjectionMatrix();
   syncBoatBarUI();
+  syncDriveBarUI();
 }
 
 window.__drive = {
-  enter: (zStart = -214.0, autoCruise = true) => enterForestDriveMode(zStart, autoCruise),
+  enter: (zOrOpts = -214.0, autoCruise = true) => enterForestDriveMode(zOrOpts, autoCruise),
   exit: () => exitForestDriveMode(),
   setZ: (z, autoCruise = false) => enterForestDriveMode(z, autoCruise),
+  setS: (s, autoCruise = false) => {
+    if (!forestDriveCar?.state.driving) enterForestDriveMode({ s, autoCruise }, autoCruise);
+    else {
+      forestDriveCar.setS(s, autoCruise);
+      syncDriveBarUI();
+      updateHudDepthAndZone();
+    }
+  },
+  goto: (landmarkId, autoCruise = true, camMode = null) => {
+    if (!forestDriveCar?.state.driving) {
+      enterForestDriveMode({ landmark: landmarkId, autoCruise, ...(camMode !== null ? { camMode } : {}) }, autoCruise);
+    } else {
+      if (camMode !== null) forestDriveCar.setCameraMode(camMode);
+      forestDriveCar.gotoLandmark(landmarkId, autoCruise);
+      syncDriveBarUI();
+      updateHudDepthAndZone();
+    }
+  },
+  setCamMode: (m) => {
+    if (!forestDriveCar) return;
+    forestDriveCar.setCameraMode(m);
+    syncDriveBarUI();
+  },
+  setLights: (on) => {
+    if (!forestDriveCar) return;
+    forestDriveCar.toggleLights(on);
+    syncDriveBarUI();
+  },
+  getCircuitInfo: () => forestDriveCar?.getCircuitInfo?.() || null,
   getState: () => forestDriveCar ? ({ ...forestDriveCar.state }) : null,
 };
 
@@ -2731,16 +2841,27 @@ window.addEventListener('keydown', (e) => {
     }
     syncBoatBarUI();
   }
-  if (e.code === 'KeyV' && vessel && vessel.state.piloting) {
-    vessel.setCameraMode(vessel.state.camMode + 1);
-    syncBoatBarUI();
+  if (e.code === 'KeyV') {
+    if (forestDriveCar?.state.driving) {
+      forestDriveCar.setCameraMode(forestDriveCar.state.camMode + 1);
+      syncDriveBarUI();
+    } else if (vessel && vessel.state.piloting) {
+      vessel.setCameraMode(vessel.state.camMode + 1);
+      syncBoatBarUI();
+    }
   }
-  if (e.code === 'KeyL' && vessel) {
-    vessel.toggleLights();
-    syncBoatBarUI();
+  if (e.code === 'KeyL') {
+    if (forestDriveCar?.state.driving) {
+      forestDriveCar.toggleLights();
+      syncDriveBarUI();
+    } else if (vessel) {
+      vessel.toggleLights();
+      syncBoatBarUI();
+    }
   }
   if (e.code === 'Space' && forestDriveCar?.state.driving) {
     forestDriveCar.state.autoCruise = !forestDriveCar.state.autoCruise;
+    syncDriveBarUI();
   }
   if (e.code === 'KeyE' && !afterlightOpen && ccdBlend < 0.35) {
     if (forestDriveCar?.state.driving) {
@@ -2802,8 +2923,10 @@ function updateHudDepthAndZone() {
   if (zoneValEl) {
     let zName = 'Open Coral Reef';
     if (forestDriveCar && forestDriveCar.state.driving) {
-      const modeTag = forestDriveCar.state.autoCruise ? '自動巡航' : '手動駕駛';
-      zName = `🚗 森林公路 · 夕陽林道 ${forestDriveCar.state.kmh} km/h (${modeTag})`;
+      const st = forestDriveCar.state;
+      const modeTag = st.autoCruise ? '自動巡航' : '手動駕駛';
+      const pct = Math.round(st.progress * 100);
+      zName = `🚗 環島 · ${st.segmentName} · ${st.kmh} km/h (${modeTag} ${pct}%)`;
     } else if (sharedUniforms.uCoastalTrail.value > 0.45) {
       const segTag = p.x > -86 ? '橘園石牆' : p.x > -126 ? '金色芒草坡' : '玄武岩海崖';
       zName = `🍊 火山海岸步道 · ${segTag}`;
@@ -2979,26 +3102,32 @@ function updateCameraAndUniforms(dt, elapsed) {
   }
   camera.updateMatrixWorld();
 
-  // Smoothly blend Forest Drive sunset & Volcanic Coastal Trail golden sunset based on player location!
+  // Smoothly blend Forest Drive sunset & Volcanic Coastal Trail golden sunset based on player location (including full 360° car circuit!)
   const aboveWaterMask = THREE.MathUtils.smoothstep(camera.position.y, -0.35, 0.55);
   const inCoastTrailX = THREE.MathUtils.smoothstep(-camera.position.x, 38.0, 52.0) * (1.0 - THREE.MathUtils.smoothstep(-camera.position.x, 182.0, 206.0));
   const inCoastTrailZ = THREE.MathUtils.smoothstep(-camera.position.z, 92.0, 104.0) * (1.0 - THREE.MathUtils.smoothstep(-camera.position.z, 138.0, 152.0));
   const inCoastTrailY = THREE.MathUtils.smoothstep(camera.position.y, 4.5, 9.0);
-  const targetCT = (!drivingCar && !pilotingBoat && !afterlightOpen) ? (inCoastTrailX * inCoastTrailZ * inCoastTrailY) : 0.0;
+  const targetCT = drivingCar
+    ? (forestDriveCar.state.coastalFactor * (1.0 - forestDriveCar.state.tunnelFactor))
+    : (!pilotingBoat && !afterlightOpen)
+      ? (inCoastTrailX * inCoastTrailZ * inCoastTrailY)
+      : 0.0;
 
   const inValleyZ = THREE.MathUtils.smoothstep(-camera.position.z, 136.0, 174.0);
-  const targetFD = (drivingCar ? 1.0 : inValleyZ * aboveWaterMask * (1.0 - targetCT)) * (afterlightOpen ? 0.0 : 1.0);
+  const targetFD = (drivingCar ? forestDriveCar.state.forestFactor : inValleyZ * aboveWaterMask * (1.0 - targetCT)) * (afterlightOpen ? 0.0 : 1.0);
   sharedUniforms.uForestDrive.value = THREE.MathUtils.lerp(
     sharedUniforms.uForestDrive.value,
     targetFD,
-    drivingCar ? 1.0 : 1.0 - Math.exp(-dt * 4.5)
+    1.0 - Math.exp(-dt * (drivingCar ? 3.8 : 4.5))
   );
   sharedUniforms.uCoastalTrail.value = THREE.MathUtils.lerp(
     sharedUniforms.uCoastalTrail.value,
     targetCT,
-    1.0 - Math.exp(-dt * 5.0)
+    1.0 - Math.exp(-dt * (drivingCar ? 3.8 : 5.0))
   );
-  if (sharedUniforms.uForestDrive.value > 0.005) {
+  // Gate solar lens flares strictly OFF inside the solid 420m underground mountain tunnel!
+  const skyVisMask = 1.0 - THREE.MathUtils.smoothstep(sharedUniforms.uTunnelDark.value, 0.06, 0.45);
+  if (sharedUniforms.uForestDrive.value > 0.005 && skyVisMask > 0.005) {
     _fdSunWorld.copy(camera.position).addScaledVector(_FD_SUN_DIR, 600.0);
     _fdSunProj.copy(_fdSunWorld).project(camera);
     const frontFace = _fdSunProj.z < 1.0 && _fdSunProj.z > -1.0;
@@ -3008,11 +3137,11 @@ function updateCameraAndUniforms(dt, elapsed) {
     const edgeVis =
       (1.0 - THREE.MathUtils.smoothstep(Math.abs(sx - 0.5), 0.48, 0.78)) *
       (1.0 - THREE.MathUtils.smoothstep(Math.abs(sy - 0.5), 0.45, 0.72));
-    postMat.uniforms.uForestSunVis.value = frontFace ? edgeVis : 0.0;
+    postMat.uniforms.uForestSunVis.value = frontFace ? edgeVis * skyVisMask : 0.0;
   } else {
     postMat.uniforms.uForestSunVis.value = 0.0;
   }
-  if (sharedUniforms.uCoastalTrail.value > 0.005) {
+  if (sharedUniforms.uCoastalTrail.value > 0.005 && skyVisMask > 0.005) {
     _fdSunWorld.copy(camera.position).addScaledVector(_CT_SUN_DIR, 600.0);
     _fdSunProj.copy(_fdSunWorld).project(camera);
     const frontFace = _fdSunProj.z < 1.0 && _fdSunProj.z > -1.0;
@@ -3022,7 +3151,7 @@ function updateCameraAndUniforms(dt, elapsed) {
     const edgeVis =
       (1.0 - THREE.MathUtils.smoothstep(Math.abs(sx - 0.5), 0.52, 0.84)) *
       (1.0 - THREE.MathUtils.smoothstep(Math.abs(sy - 0.5), 0.48, 0.78));
-    postMat.uniforms.uCoastalSunVis.value = frontFace ? edgeVis : 0.0;
+    postMat.uniforms.uCoastalSunVis.value = frontFace ? edgeVis * skyVisMask : 0.0;
   } else {
     postMat.uniforms.uCoastalSunVis.value = 0.0;
   }
@@ -3136,6 +3265,7 @@ function updateCameraAndUniforms(dt, elapsed) {
 
   if (frameCount % 8 === 0) {
     if (vessel) syncBoatBarUI();
+    syncDriveBarUI();
     syncCoastalBarUI();
     updateHudDepthAndZone();
     updateAudioBadge();

@@ -829,6 +829,17 @@ body.has-touch .mobile-controls {
   pointer-events: auto;
 }
 
+.drive-bar {
+  bottom: 50px;
+  padding: 4px 8px;
+  gap: 4px;
+}
+
+.drive-bar .ccd-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
 .hud-hidden .ccd-bar,
 .hud-hidden .ccd-eco-drawer,
 .hud-hidden .ccd-follow-card {

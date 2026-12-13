@@ -158,6 +158,18 @@
           <button id="piscine-torch-btn" class="ccd-btn" type="button" title="切換手電筒與即時動態彈射 GI (Key F)">🔦 手電筒 [F]</button>
         </div>
         <button id="afterlight-exit-btn" class="afterlight-exit-btn" type="button" title="離開 Afterlight 返回海島與大海">🌊 返回大海</button>
+        <div id="drive-bar" class="ccd-bar drive-bar" aria-hidden="true">
+          <span id="drive-telemetry" class="ccd-tag">🚗 50 km/h · 環島 0%</span>
+          <button id="drive-cruise-btn" class="ccd-btn ccd-accent" type="button" title="切換自動環島巡航 / 手動駕駛 WASD (Space)">⏯️ 自動巡航</button>
+          <button id="drive-cam-btn" class="ccd-btn" type="button" title="切換駕駛艙視角 / 追尾視角 (Key V)">🎥 駕駛艙 [V]</button>
+          <button id="drive-lights-btn" class="ccd-btn" type="button" title="切換頭燈（進隧道自動開啟）(Key L)">💡 頭燈 [L]</button>
+          <button class="ccd-btn" data-drive-hop="highway" type="button">🌲 林道</button>
+          <button class="ccd-btn" data-drive-hop="north-bridge" type="button">🌉 北鐵橋</button>
+          <button class="ccd-btn" data-drive-hop="tunnel" type="button">🚇 隧道</button>
+          <button class="ccd-btn" data-drive-hop="coastal" type="button">🍊 海岸道</button>
+          <button class="ccd-btn" data-drive-hop="red-bridge" type="button">🌉 朱紅橋</button>
+          <button id="drive-exit-btn" class="ccd-btn" type="button" title="下車自由探索 (Key E)">🚶 下車 [E]</button>
+        </div>
         <div id="coastal-bar" class="ccd-bar" aria-hidden="true">
           <span class="ccd-tag">🍊 海岸步道</span>
           <button class="ccd-btn" data-ct-vp="0" type="button">🍊 橘園石牆</button>
@@ -232,7 +244,7 @@
           <button class="vp-btn" data-vp="14">🚢 探險船</button>
           <button class="vp-btn" data-vp="15">🐋 座頭鯨</button>
           <button class="vp-btn" data-vp="16">🌲 森林河道</button>
-          <button class="vp-btn" data-vp="17">🚗 森林公路</button>
+          <button class="vp-btn" data-vp="17">🚗 環島駕車</button>
           <button class="vp-btn" data-vp="18">🍊 海岸步道</button>
         </div>
       </div>

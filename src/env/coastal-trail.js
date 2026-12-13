@@ -121,7 +121,7 @@ const COAST_COMMON_GLSL = /* glsl */ `
 // ============================================================================
 function buildCoastalFootpath(sharedUniforms) {
   const segs = 132;
-  const halfW = 1.52;
+  const halfW = 1.92;
   const pos = [];
   const norm = [];
   const uv = [];
@@ -195,8 +195,8 @@ function buildCoastalFootpath(sharedUniforms) {
 
         void main() {
           float edgeNoise = ctFbm(vUv * vec2(1.4, 0.55));
-          float u = abs(vUv.x) + (edgeNoise - 0.5) * 0.38;
-          float alpha = 1.0 - smoothstep(0.94, 1.44, u);
+          float u = abs(vUv.x) + (edgeNoise - 0.5) * 0.36;
+          float alpha = 1.0 - smoothstep(1.36, 1.84, u);
           if (alpha < 0.04) discard;
 
           float macro = ctFbm(vUv * 0.72);
@@ -208,18 +208,18 @@ function buildCoastalFootpath(sharedUniforms) {
           // Tactile volcanic brown earth tread + crisp dark/pale multi-tone gravel grit (exact Images 1-8 path!)
           vec3 soil = mix(vec3(0.068, 0.048, 0.034), vec3(0.135, 0.094, 0.060), macro);
           vec3 gravel = mix(vec3(0.11, 0.10, 0.092), vec3(0.24, 0.21, 0.175), grit);
-          float tread = 1.0 - smoothstep(0.0, 0.62, abs(vUv.x));
+          float tread = 1.0 - smoothstep(0.0, 0.92, abs(vUv.x));
           vec3 col = mix(gravel, soil, tread * 0.68) * (0.68 + 0.56 * pebbles);
           col = mix(col, vec3(0.22, 0.195, 0.17) * (0.75 + 0.55 * grit), stones * 0.62);
           col += vec3(0.16, 0.145, 0.125) * brightSpeck * (0.35 + 0.65 * (1.0 - tread));
 
           // Mossy dark-green grassy path margin
-          float grassEdge = smoothstep(0.66, 1.18, u);
+          float grassEdge = smoothstep(1.06, 1.56, u);
           col = mix(col, vec3(0.048, 0.078, 0.022), grassEdge * 0.74);
 
           // Scattered crimson fallen camellia blossoms on earth edge (Images 2 & 3!)
           float petalCell = ctHash21(floor(vUv * 4.4));
-          float petalDot = smoothstep(0.966, 0.984, petalCell) * smoothstep(0.32, 0.92, u) * (1.0 - smoothstep(0.20, 0.50, length(fract(vUv * 4.4) - 0.5)));
+          float petalDot = smoothstep(0.966, 0.984, petalCell) * smoothstep(0.58, 1.32, u) * (1.0 - smoothstep(0.20, 0.50, length(fract(vUv * 4.4) - 0.5)));
           col = mix(col, vec3(0.62, 0.042, 0.024), petalDot * 0.92);
 
           vec3 n = normalize(vNorm + vec3((grit - 0.5) * 0.30, 0.0, (pebbles - 0.5) * 0.28));
@@ -1086,19 +1086,19 @@ export function compileCoastalTrail(sharedUniforms) {
       }
     }
   }
-  // Right (North / Inland) continuous dark basalt stone wall along Orchard -> Meadow -> Cliff!
-  buildStoneWallRun(-46, -158, +1, 2.02, 5);
+  // Right (North / Inland) continuous dark basalt stone wall along Orchard -> Meadow -> Cliff (drivable clearance!)
+  buildStoneWallRun(-46, -158, +1, 2.46, 5);
   // Left (South / Seaward) basalt stone wall along Citrus Orchard Lane (ends at x=-85 to open Silver-Grass Meadow!)
-  buildStoneWallRun(-46, -85, -1, 2.02, 5);
+  buildStoneWallRun(-46, -85, -1, 2.46, 5);
   // Low stone wall accent curving along seaward cliff ledge further west (Images 7 & 8!)
-  buildStoneWallRun(-146, -166, -1, 2.55, 3);
+  buildStoneWallRun(-146, -166, -1, 2.85, 3);
   // Secondary terraced stone wall higher up the green inland hillside (Image 4 right-hillside background!)
   buildStoneWallRun(-78, -142, +1, 13.5, 3);
-  // Loose volcanic trail-edge border cobbles (Images 1-8!)
+  // Loose volcanic trail-edge border cobbles (Images 1-8 — clear of car wheelbase!)
   for (let i = 0; i < 280; i++) {
     const x = rng.range(-46, -176);
     const side = rng() < 0.5 ? -1 : 1;
-    const off = rng.range(1.25, 2.35);
+    const off = rng.range(1.75, 2.75);
     const z = coastalTrailZ(x) + side * off;
     const y = Math.max(coastalTrailY(x) - 0.12, okinawaHeight(x, z)) + 0.03;
     const sc = rng.range(0.16, 0.38);
@@ -1209,19 +1209,19 @@ export function compileCoastalTrail(sharedUniforms) {
     }
   }
 
-  // Segment 1 (x = -46 .. -86): Dense Tangerine Orchard & Camellia Trees lining BOTH basalt stone walls (Images 1 & 3!)
+  // Segment 1 (x = -46 .. -86): Dense Tangerine Orchard & Camellia Trees lining BOTH basalt stone walls (Images 1 & 3, drivable clear!)
   for (let x = -48; x >= -86; x -= 4.2) {
     const tz = coastalTrailZ(x);
-    plantOrchardTree(x + rng.range(-0.7, 0.7), tz - rng.range(3.1, 4.2), rng.range(0.92, 1.24), true, x < -66 || rng() < 0.45);
-    plantOrchardTree(x + rng.range(-1.1, 1.1), tz - rng.range(7.0, 10.2), rng.range(0.95, 1.28), true, false);
+    plantOrchardTree(x + rng.range(-0.7, 0.7), tz - rng.range(3.65, 4.75), rng.range(0.92, 1.24), true, x < -66 || rng() < 0.45);
+    plantOrchardTree(x + rng.range(-1.1, 1.1), tz - rng.range(7.4, 10.6), rng.range(0.95, 1.28), true, false);
     if (x >= -84) {
-      plantOrchardTree(x + rng.range(-0.7, 0.7), tz + rng.range(3.1, 4.2), rng.range(0.88, 1.18), x > -76, x <= -72);
+      plantOrchardTree(x + rng.range(-0.7, 0.7), tz + rng.range(3.65, 4.75), rng.range(0.88, 1.18), x > -76, x <= -72);
     }
   }
   // Segment 2 & 3 (x = -90 .. -162): Accent red camellia & tangerine trees beside right stone wall & bluff (Images 2, 5, 6, 7, 8!)
   for (const [tx, offN, sc, hasT, hasC] of [
-    [-91, 3.6, 1.12, true, true],
-    [-108, 4.4, 0.96, false, true],
+    [-91, 4.0, 1.12, true, true],
+    [-108, 4.6, 0.96, false, true],
     [-124, 5.2, 1.04, true, true],
     [-142, 4.8, 1.05, false, true],
     [-158, 5.2, 1.02, true, true],
@@ -1243,7 +1243,7 @@ export function compileCoastalTrail(sharedUniforms) {
   const heroPineGeo = buildOrchardCanopyGeo(131, true);
   const heroPine = new THREE.Mesh(heroPineGeo, heroPineMat);
   const hpX = -167.0;
-  const hpZ = coastalTrailZ(hpX) - 3.6;
+  const hpZ = coastalTrailZ(hpX) - 3.9;
   heroPine.position.set(hpX, Math.max(coastalTrailY(hpX) - 0.1, okinawaHeight(hpX, hpZ)) - 0.1, hpZ);
   heroPine.rotation.y = 0.25;
   heroPine.frustumCulled = false;
@@ -1265,7 +1265,7 @@ export function compileCoastalTrail(sharedUniforms) {
     const inCliff = smoothstep(-126.0, -138.0, x);
 
     const seaSide = rng() < lerp(0.42, 0.68, inMeadow);
-    const minOff = 1.32;
+    const minOff = 1.72;
     // Keep seaward cliff edge crisp and low so ocean, basalt cliffs & white surf stay 100% open!
     const maxOff = seaSide ? lerp(11.5, 2.45, inCliff) : 18.0;
     const off = minOff + Math.pow(rng(), 1.30) * (maxOff - minOff);
