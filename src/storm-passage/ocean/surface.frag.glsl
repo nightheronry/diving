@@ -89,15 +89,15 @@ void main() {
     ripCurv = clamp(-rInfo.a * 0.35 + length(ripSlope) * 0.85, 0.0, 1.4) * rMask;
   }
 
-  // Sheltered 2-Zone Mask following the EXACT winding S-curve forest creek (matches user sketch — ZERO fjord!):
-  //  1. Winding S-curve Creek Mouth entering at x≈+11.5, sweeping East to +21.5 around the olive-green headland, then NW!
-  //  2. Inland Meandering Forest River (z ∈ [-200, -502], x ∈ [-52, +32])
+  // Sheltered 2-Zone Mask following the EXACT winding Forest Creek Valley (溪谷):
+  //  1. Winding S-curve Creek Mouth entering at x≈+11.5, sweeping East to +21.5 around the olive-green headland!
+  //  2. Inland Meandering Forest Creek Valley (z ∈ [-198, -502], trimmed to x ∈ [-28, +30])
   float sCreek = clamp(-108.0 - vWorld.z, 0.0, 390.0);
-  float mouthCx = 11.5 * (1.0 - smoothstep(0.0, 42.0, sCreek)) + 21.5 * exp(-pow((sCreek - 40.0) / 26.0, 2.0));
-  float mouthZ = smoothstep(106.0, 134.0, -vWorld.z) * (1.0 - smoothstep(200.0, 228.0, -vWorld.z));
+  float mouthCx = 11.5 * (1.0 - smoothstep(0.0, 42.0, sCreek)) + 21.5 * exp(-pow((sCreek - 40.0) / 26.0, 2.0)) + 11.2 * smoothstep(50.0, 105.0, sCreek);
+  float mouthZ = smoothstep(106.0, 134.0, -vWorld.z) * (1.0 - smoothstep(198.0, 226.0, -vWorld.z));
   float mouthX = 1.0 - smoothstep(10.5, 20.5, abs(vWorld.x - mouthCx));
-  float lakeZ = smoothstep(198.0, 228.0, -vWorld.z) * (1.0 - smoothstep(498.0, 526.0, -vWorld.z));
-  float lakeX = (1.0 - smoothstep(52.0, 82.0, -vWorld.x)) * (1.0 - smoothstep(28.0, 48.0, vWorld.x));
+  float lakeZ = smoothstep(194.0, 224.0, -vWorld.z) * (1.0 - smoothstep(498.0, 526.0, -vWorld.z));
+  float lakeX = (1.0 - smoothstep(28.0, 48.0, -vWorld.x)) * (1.0 - smoothstep(28.0, 46.0, vWorld.x));
   float riverMask = clamp(max(mouthZ * mouthX, lakeZ * lakeX), 0.0, 1.0);
   float wfFoam = 0.0;
   if (riverMask > 0.005) {
@@ -308,9 +308,10 @@ void main() {
           water += searchColor * beam * (.047+.39*foam+(.101+foam*.86)*sat(dot(normal,ray))+spot*2.78);
         }
       }
-      // Warm golden bridge / pier sodium lamp reflections across the stormy canyon river!
+      // Warm golden bridge, mountain tunnel portal & pier sodium lamp reflections across the stormy canyon river!
       if (riverMask > 0.05) {
         float bridgeGlow = lamp(vec3(-5.0, 14.8, -450.0) - vWorld, normal, eye) * 3.2
+          + lamp(vec3(-22.2, 15.2, -450.0) - vWorld, normal, eye) * 2.4
           + lamp(vec3(17.0, 4.6, -182.0) - vWorld, normal, eye) * 1.8;
         water += vec3(1.0, 0.62, 0.22) * bridgeGlow * riverMask * (1.0 - 0.65 * foam);
       }
@@ -396,9 +397,10 @@ void main() {
       float riverFres = mix(baseF, clamp(F * mix(1.18, 1.55, uForestDrive) + mix(0.08, 0.22, uForestDrive), 0.0, 0.96), riverMask);
       vec3 cWater = mix(underCalm, calmMirror, riverFres) * (1.0 - 0.55 * shipShadow) + sunGlint;
 
-      // Warm lantern reflections on calm river water near Pier & Arched Bridge
+      // Warm lantern & mountain tunnel portal reflections on calm valley creek water
       if (riverMask > 0.05) {
         float cRiverLamp = lamp(vec3(-5.0, 14.8, -450.0) - vWorld, normal, eye) * 1.8
+          + lamp(vec3(-22.2, 15.2, -450.0) - vWorld, normal, eye) * 1.6
           + lamp(vec3(17.0, 4.6, -182.0) - vWorld, normal, eye) * 1.2;
         cWater += vec3(1.0, 0.64, 0.24) * cRiverLamp * riverMask;
       }

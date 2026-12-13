@@ -200,7 +200,7 @@ export async function createStormPassageUnified(
     ocean.sea.rogue.amplitude = 0
     state.rogueAlert = false
     const wb = riverWaterBounds(z)
-    const rawX = xOverride !== null ? xOverride : (z < -225 ? forestRoadX(z) - 24.0 : creekCenterX(z))
+    const rawX = xOverride !== null ? xOverride : 0.5 * (wb.minX + wb.maxX)
     const x = xOverride !== null ? xOverride : Math.max(wb.minX + 4.0, Math.min(wb.maxX - 4.0, rawX))
     const hdg = heading !== null ? heading : -0.14
     vessel.resetAt(x, z, hdg)

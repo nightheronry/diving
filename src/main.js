@@ -154,13 +154,16 @@ let afterlightReady = false;
 let afterlightExitCooldownUntil = 0;
 let oceanAudioWasMutedBeforeAfterlight = false;
 const ccdBarEl = document.getElementById('ccd-bar');
+function hideOverlayBarImmediately(el) {
+  if (!el) return;
+  el.style.transition = 'none';
+  el.classList.remove('visible');
+  el.setAttribute('aria-hidden', 'true');
+  void el.offsetWidth;
+  el.style.transition = '';
+}
 function hideCcdBarImmediately() {
-  if (!ccdBarEl) return;
-  ccdBarEl.style.transition = 'none';
-  ccdBarEl.classList.remove('visible');
-  ccdBarEl.setAttribute('aria-hidden', 'true');
-  void ccdBarEl.offsetWidth;
-  ccdBarEl.style.transition = '';
+  hideOverlayBarImmediately(ccdBarEl);
 }
 const ccdEcoDrawerEl = document.getElementById('ccd-eco-drawer');
 const ccdEcoBtnEl = document.getElementById('ccd-eco-btn');
@@ -1828,6 +1831,7 @@ function enterForestDriveMode(zStart = -214.0, autoCruise = true) {
   ccdBlend = 0.0;
   if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
   hideCcdBarImmediately();
+  hideOverlayBarImmediately(boatBarEl);
   if (document.pointerLockElement) document.exitPointerLock?.();
   flyBlend = null;
   _velocity.set(0, 0, 0);
