@@ -16,6 +16,7 @@ import { OceanCinemaPipeline } from './env/ocean-cinema.js';
 import { createMarineSnowSystem } from './env/marine-snow.js';
 import { spawnSeabedDetritusAsync } from './env/seabed-detritus.js';
 import { createExpeditionVessel } from './env/expedition-vessel.js';
+import { createHumpbackWhaleRig } from './env/humpback-whale.js';
 import { sampleStormWave } from './ocean/storm-waves.js';
 
 // ============================================================================
@@ -101,6 +102,7 @@ let deformableSand = null;
 let ecology = null;
 let sharkRig = null;
 let whalePod = null;
+let humpbackWhale = null;
 let marineLife = null;
 let oceanSystem = null;
 let waterHeightfield = null;
@@ -1667,8 +1669,55 @@ window.__vessel = {
   }) : null,
 };
 
+function flyToHumpbackWhale(instant = false) {
+  if (!humpbackWhale) return;
+  if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
+  if (cyberCreek) cyberCreek.stopFollow();
+  const pose = humpbackWhale.getInspectPose();
+  activeVp = 15;
+  vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 15));
+  if (instant) {
+    camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    if (camera.position.y < -1.0 && terrain) terrain.resolveCollision(camera.position, 1.55);
+    yaw = pose.yaw;
+    pitch = pose.pitch;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    flyBlend = null;
+    if (oceanCinema) oceanCinema.resetHistory();
+  } else {
+    let dyaw = pose.yaw - yaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    flyBlend = {
+      startPos: camera.position.clone(),
+      endPos: new THREE.Vector3(pose.pos[0], pose.pos[1], pose.pos[2]),
+      startYaw: yaw,
+      endYaw: yaw + dyaw,
+      startPitch: pitch,
+      endPitch: pose.pitch,
+      t: 0,
+    };
+  }
+}
+
+window.__humpback = {
+  flyTo: (instant = true) => flyToHumpbackWhale(instant),
+  cueCanyon: () => humpbackWhale?.cueCanyonEncounter(),
+  cueSurface: () => humpbackWhale?.cueSurfaceEncounter(),
+  getState: () => humpbackWhale ? ({
+    pos: [humpbackWhale.pos.x, humpbackWhale.pos.y, humpbackWhale.pos.z],
+    headPos: [humpbackWhale.headPos.x, humpbackWhale.headPos.y, humpbackWhale.headPos.z],
+    flukePos: [humpbackWhale.flukePos.x, humpbackWhale.flukePos.y, humpbackWhale.flukePos.z],
+  }) : null,
+};
+
 function setViewpoint(index, instant = false) {
   if (!VIEWPOINTS.length || !terrain) return;
+  if (index === 15) {
+    flyToHumpbackWhale(instant);
+    return;
+  }
   if (index === 14) {
     boardVessel();
     return;
@@ -1688,8 +1737,13 @@ function setViewpoint(index, instant = false) {
   vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === index));
 
   if (!instant && whalePod) {
-    if (index === 5) whalePod.controller.cueSurfaceEncounter();
-    else if (index === 0) whalePod.controller.cueCanyonEncounter();
+    if (index === 5) {
+      whalePod.controller.cueSurfaceEncounter();
+      humpbackWhale?.cueSurfaceEncounter();
+    } else if (index === 0) {
+      whalePod.controller.cueCanyonEncounter();
+      humpbackWhale?.cueCanyonEncounter();
+    }
   }
 
   if (cyberCreek) cyberCreek.stopFollow();
@@ -2737,6 +2791,7 @@ function animate(now = performance.now()) {
   waterCaustics.update(elapsed);
   sharkRig.controller.update(dt, camera.position);
   whalePod.controller.update(dt, camera.position);
+  if (humpbackWhale) humpbackWhale.update(dt, elapsed, camera.position, waterHeightfield, vessel, whalePod);
   if (okinawaCreek) okinawaCreek.update(elapsed);
   if (piscineDesOrmes) {
     piscineDesOrmes.update(elapsed, camera);
@@ -3059,6 +3114,11 @@ async function boot() {
     oceanScene.add(whalePod.effectsMesh);
     shadowScene.add(whalePod.motherShadowMesh);
     shadowScene.add(whalePod.calfShadowMesh);
+
+    // Additional 1:1 Adult Humpback Whale (Megaptera novaeangliae) swimming alongside Mother & Calf Sperm Whales!
+    humpbackWhale = createHumpbackWhaleRig(terrain, sharedUniforms);
+    scene.add(humpbackWhale.mesh);
+    shadowScene.add(humpbackWhale.shadowMesh);
 
     marineLife = compileMarineLife(terrain, sharedUniforms, ecology.anemoneAnchors);
     scene.add(marineLife.group);
