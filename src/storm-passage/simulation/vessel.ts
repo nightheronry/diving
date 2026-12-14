@@ -1,5 +1,5 @@
 import { Euler, Quaternion, Vector3 } from 'three'
-import { riverWaterBounds } from '../../env/okinawa-creek.js'
+import { EXPEDITION_PIER_BOUNDS, riverWaterBounds } from '../../env/okinawa-creek.js'
 import { clamp, damp, smooth } from './math.ts'
 import type { Sea } from '../ocean/spectrum.ts'
 
@@ -105,11 +105,15 @@ export class Vessel {
     // right alongside the Lakeside Forest Highway all the way to the Grand Headwaters Waterfall Basin (z = -480)!
     if (this.position.z < -104 && Math.abs(this.position.x) < 960) {
       const { minX, maxX } = riverWaterBounds(this.position.z)
-      const inRiverMouth = this.position.z >= -124 && this.position.x >= minX - 1.5 && this.position.x <= maxX + 1.5
-      const inRiverDeep = this.position.z < -124 && this.position.x >= minX - 10.0 && this.position.x <= maxX + 10.0
+      // Wide welcoming bay-mouth funnel (z ∈ [-126, -104]) accepting any boat heading straight toward the Red Bridge!
+      const mouthFlare = smooth(-132, -104, this.position.z)
+      const entryMinX = minX - 6.0 * mouthFlare
+      const entryMaxX = maxX + 13.0 * mouthFlare
+      const inRiverMouth = this.position.z >= -126 && this.position.x >= entryMinX && this.position.x <= entryMaxX
+      const inRiverDeep = this.position.z < -126 && this.position.x >= minX - 10.0 && this.position.x <= maxX + 10.0
       if (inRiverMouth || inRiverDeep) {
-        const navMin = minX + 3.6
-        const navMax = maxX - 3.6
+        const navMin = minX + 3.4 - 5.5 * mouthFlare
+        const navMax = maxX - 3.4 + 12.0 * mouthFlare
         if (this.position.x < navMin) {
           this.position.x = navMin
           this.speed *= 0.94
@@ -125,6 +129,54 @@ export class Vessel {
         this.position.z = -104
         if (this.course.z < 0) {
           this.speed *= 0.72
+        }
+      }
+    }
+
+    // Solid 3-station hull collision (bow, midship, stern) against the Timber Expedition Pier (z = -182)
+    // AND Piscine des Ormes coastal seawall so the trawler docks smoothly alongside & NEVER clips through!
+    const hullBoxes = [
+      EXPEDITION_PIER_BOUNDS,
+      { minX: 41.5, maxX: 84.0, minZ: -142.0, maxZ: -107.0 },
+    ]
+    const hullR = 2.75
+    for (const box of hullBoxes) {
+      for (const station of [-4.4, 0.0, 4.4]) {
+        const sx = this.position.x + sine * station
+        const sz = this.position.z - cosine * station
+        const cx = clamp(sx, box.minX, box.maxX)
+        const cz = clamp(sz, box.minZ, box.maxZ)
+        const dx = sx - cx
+        const dz = sz - cz
+        const d2 = dx * dx + dz * dz
+        if (d2 < hullR * hullR) {
+          let nx = 0
+          let nz = 0
+          let pen = 0
+          if (d2 > 1e-6) {
+            const d = Math.sqrt(d2)
+            nx = dx / d
+            nz = dz / d
+            pen = hullR - d
+          } else {
+            // Deep inside box fallback: push cleanly out along nearest face (prefer West -X into open river!)
+            const dLeft = Math.abs(sx - box.minX)
+            const dRight = Math.abs(box.maxX - sx)
+            const dSouth = Math.abs(box.maxZ - sz)
+            const dNorth = Math.abs(sz - box.minZ)
+            const m = Math.min(dLeft, dRight, dSouth, dNorth)
+            if (m === dLeft) { nx = -1; pen = dLeft + hullR }
+            else if (m === dRight) { nx = 1; pen = dRight + hullR }
+            else if (m === dSouth) { nz = 1; pen = dSouth + hullR }
+            else { nz = -1; pen = dNorth + hullR }
+          }
+          this.position.x += nx * pen
+          this.position.z += nz * pen
+          // Damp only velocity component pushing INTO the pier/seawall so boat slides smoothly along dock fenders!
+          const vn = this.course.x * nx + this.course.z * nz
+          if (vn < 0) {
+            this.speed *= 0.82
+          }
         }
       }
     }

@@ -1019,6 +1019,17 @@ export function isInsidePiscineFootprint(x, z, padX = 2.0, padZ = 2.0) {
   return false;
 }
 
+// Shared single source of truth for the Timber Expedition Pier on the East riverbank (z = -182):
+// Anchored solidly into dry grassy bank (x = 26.8) and projecting cleanly to x = 16.4,
+// leaving an 18.4m wide navigable channel (x ∈ [-2.0, 16.4]) while providing exact hull collision!
+export const EXPEDITION_PIER_BOUNDS = {
+  minX: 16.4,
+  maxX: 27.2,
+  minZ: -185.2,
+  maxZ: -178.8,
+  deckY: 1.35,
+};
+
 export function isInsideOkinawaCreek(x, z) {
   return z < -104.0 && z > -435.0 && Math.abs(x - creekCenterX(z)) < creekHalfWidth(z) + 26.0;
 }
@@ -1590,7 +1601,9 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
   const rng = createRng(884217);
 
   const pushRock = (x, y, z, sx, sy, sz, rx, ry, rz, rockType, mossBias, wetBias, archIdx) => {
-    // Strictly keep the entire navigable Creek Valley, Forest Highway, Coastal Trail, Red Bridge, West Tunnel Pass & Rapids Lane clear!
+    // Strictly keep the entire Bay-to-Creek-Mouth boat approach funnel, navigable Creek Valley,
+    // Forest Highway, Coastal Trail, Red Bridge, West Tunnel Pass & Rapids Lane 100% clear!
+    if (z < -62.0 && z >= -114.0 && x > -2.0 && x < 39.0) return;
     if (z < -102.0 && z > -496.0) {
       const b = riverWaterBounds(z);
       if (x > b.minX - 6.0 && x < b.maxX + 10.0) return;

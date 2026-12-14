@@ -4,6 +4,7 @@ import {
   creekCenterX,
   creekHalfWidth,
   eastCoastRoadPos,
+  EXPEDITION_PIER_BOUNDS,
   forestRoadX,
   forestRoadY,
   isInsidePiscineFootprint,
@@ -1808,18 +1809,29 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
   const tunnelCap = buildTunnelMountainCap(sharedUniforms, portalX, bBaseY);
   group.add(tunnelCap.mesh);
 
-  // D. Lakeside Timber Expedition Pier & A-Frame Cedar Boathouse (z = -182, flush on the curving creek East bank!)
-  const pierZ = -182.0;
-  const pierShoreX = riverWaterBounds(pierZ).maxX + 1.2;
-  acc.addBox(pierShoreX - 4.0, 1.35, pierZ, 9.4, 0.32, 6.2, 0, 0, 0, cedar, 4, 0.86);
-  for (const px of [pierShoreX - 8.2, pierShoreX - 4.2, pierShoreX - 0.2]) {
-    for (const pz of [pierZ - 2.7, pierZ + 2.7]) {
-      acc.addBeam(px, -5.5, pz, px, 2.45, pz, 0.32, 0.32, cedar, 4, 0.76);
+  // D. Lakeside Timber Expedition Pier & A-Frame Cedar Boathouse (z = -182, solidly anchored into East bank
+  //    and synced 1:1 with EXPEDITION_PIER_BOUNDS so the trawler docks cleanly alongside & NEVER clips through!)
+  const pierZ = 0.5 * (EXPEDITION_PIER_BOUNDS.minZ + EXPEDITION_PIER_BOUNDS.maxZ);
+  const pierMinX = EXPEDITION_PIER_BOUNDS.minX;
+  const pierMaxX = EXPEDITION_PIER_BOUNDS.maxX;
+  const pierLen = pierMaxX - pierMinX;
+  const pierWidth = EXPEDITION_PIER_BOUNDS.maxZ - EXPEDITION_PIER_BOUNDS.minZ;
+  const pierCenterX = 0.5 * (pierMinX + pierMaxX);
+  const pierY = EXPEDITION_PIER_BOUNDS.deckY;
+  // Main timber deck extending firmly into the grassy East bank (x = 27.2) -> mooring face at x = 16.4
+  acc.addBox(pierCenterX, pierY, pierZ, pierLen, 0.34, pierWidth, 0, 0, 0, cedar, 4, 0.86);
+  // Heavy dark timber bumper rub-rail & fenders along the West mooring edge (x = 16.4)
+  acc.addBox(pierMinX - 0.08, pierY - 0.08, pierZ, 0.22, 0.42, pierWidth + 0.12, 0, 0, 0, darkIron, 5, 0.80);
+  // Sturdy cedar pilings driven deep into the riverbed & bank
+  for (const px of [pierMinX + 0.45, pierMinX + 4.4, pierMaxX - 2.2]) {
+    for (const pz of [pierZ - 2.75, pierZ + 2.75]) {
+      acc.addBeam(px, -5.5, pz, px, pierY + 1.15, pz, 0.34, 0.34, cedar, 4, 0.76);
     }
   }
-  for (const pz of [pierZ - 2.7, pierZ + 2.7]) {
-    acc.addBeam(pierShoreX - 8.0, 1.45, pz, pierShoreX - 8.0, 4.35, pz, 0.15, 0.15, darkIron, 5, 0.85);
-    acc.addBox(pierShoreX - 8.0, 4.45, pz, 0.44, 0.50, 0.44, 0, 0, 0, warmGlow, 9, 1.0);
+  // Twin glowing warm harbor lanterns crowning the West mooring bollards
+  for (const pz of [pierZ - 2.75, pierZ + 2.75]) {
+    acc.addBeam(pierMinX + 0.55, pierY + 0.10, pz, pierMinX + 0.55, pierY + 3.05, pz, 0.15, 0.15, darkIron, 5, 0.85);
+    acc.addBox(pierMinX + 0.55, pierY + 3.15, pz, 0.44, 0.50, 0.44, 0, 0, 0, warmGlow, 9, 1.0);
   }
   // A-frame Cedar Boathouse tucked firmly on the East bank opposite the pier
   const bhX = forestRoadX(pierZ) + 8.6;
