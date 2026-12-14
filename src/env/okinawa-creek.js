@@ -1063,17 +1063,18 @@ function buildIslandTerrainGeometry() {
       const b = a + 1;
       const c = a + vertsX;
       const d = c + 1;
-      // Omit ONLY the deep interior tunnel-portal back-wall quads (10+ meters INSIDE the opaque barrel vault
-      // and 100% roofed by the 3D Mountain Overhang Caps) so visible thresholds stay 100% solid with ZERO sky sliver
-      // while ZERO heightfield triangles ever cross the continuous 420m underground tunnel bore!
+      // Omit ONLY the exact interior tunnel-portal quads whose elevation actually crosses the drivable tunnel bore!
+      // NEVER cut solid mountain overburden sitting safely above the tunnel ceiling (prevents overhead sky holes!).
       const qx = 0.25 * (pos[a * 3] + pos[b * 3] + pos[c * 3] + pos[d * 3]);
       const qz = 0.25 * (pos[a * 3 + 2] + pos[b * 3 + 2] + pos[c * 3 + 2] + pos[d * 3 + 2]);
-      if (qx < -33.5 && qx > -54.0 && Math.abs(qz + 450.0) < 7.8) continue;
+      const qMinY = Math.min(pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1], pos[d * 3 + 1]);
+      const qMaxY = Math.max(pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1], pos[d * 3 + 1]);
+      if (qx < -33.0 && qx > -52.0 && Math.abs(qz + 450.0) < 7.8 && qMinY < 21.5 && qMaxY > 9.5) continue;
       const wdx = qx - WEST_TUNNEL_PORTAL.x;
       const wdz = qz - WEST_TUNNEL_PORTAL.z;
       const wIn = -(wdx * WEST_TUNNEL_PORTAL.dirX + wdz * WEST_TUNNEL_PORTAL.dirZ);
       const wLat = Math.abs(wdx * WEST_TUNNEL_PORTAL.dirZ - wdz * WEST_TUNNEL_PORTAL.dirX);
-      if (wIn > 9.0 && wIn < 30.0 && wLat < 7.5) continue;
+      if (wIn > 8.0 && wIn < 28.0 && wLat < 7.8 && qMinY < 25.0 && qMaxY > 12.8) continue;
       indices.push(a, c, b, b, c, d);
     }
   }

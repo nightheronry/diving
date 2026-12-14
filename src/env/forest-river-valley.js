@@ -1310,12 +1310,16 @@ function buildTunnelMountainCap(sharedUniforms, xPortal, bBaseY) {
     const crownProfile = Math.cos(vz * Math.PI * 0.5);
     const ridgeRise = smoothstep(0.0, 0.58, ux) * (24.5 + 4.5 * Math.sin(dz * 0.08));
     const frontBrow = (deckY + 9.4) + smoothstep(0.0, 0.14, ux) * 3.8;
-    const peakY = frontBrow + ridgeRise * (0.45 + 0.55 * crownProfile) + rockN(x, z) * (0.6 + 1.2 * ux);
+    const realTerrY = okinawaHeight(x, z);
+    const peakY = Math.max(
+      frontBrow + ridgeRise * (0.45 + 0.55 * crownProfile),
+      lerp(frontBrow, realTerrY + 2.8, smoothstep(0.12, 0.52, ux) * (1.0 - smoothstep(0.72, 0.92, ux)))
+    ) + rockN(x, z) * (0.6 + 1.2 * ux);
     // Blend outer North/South/West flanks cleanly beneath heightfield terrain so zero edges ever float!
     const sideTuck = smoothstep(0.46, 0.96, vz);
-    const backTuck = smoothstep(0.76, 1.0, ux);
+    const backTuck = smoothstep(0.78, 1.0, ux);
     const skirtT = Math.max(sideTuck, backTuck);
-    const terrY = okinawaHeight(x, z) - 2.4;
+    const terrY = realTerrY - 2.4;
     const rawY = lerp(peakY, Math.min(peakY, terrY), skirtT * skirtT);
     // Strictly keep the rock roof cleanly ABOVE the inner concrete tunnel vault everywhere over the bore!
     const minRoof = adz < 7.8 && ux < 0.94 ? ySpring + 6.45 + smoothstep(0.04, 0.20, ux) * 1.6 : -10.0;
@@ -2316,21 +2320,28 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
     x: WEST_TUNNEL_PORTAL.x + lx * cW - lz * sW,
     z: WEST_TUNNEL_PORTAL.z + lx * sW + lz * cW,
   });
-  const wHalfZ = 24.0;
+  const wHalfZ = 26.0;
   const wXFront = -0.50;
-  const wXBack = -42.0;
+  const wXBack = -44.0;
   const westCapTopY = (lx, lz) => {
     const ux = clamp((wXFront - lx) / (wXFront - wXBack), 0.0, 1.0);
     const adz = Math.abs(lz);
     const vz = clamp(adz / wHalfZ, 0.0, 1.0);
     const crown = Math.cos(vz * Math.PI * 0.5);
-    const brow = (wDeckY + 9.1) + smoothstep(0.0, 0.16, ux) * 3.4;
-    const peak = brow + smoothstep(0.0, 0.62, ux) * 19.5 * (0.45 + 0.55 * crown) + Math.sin(lx * 0.14 + lz * 0.11) * 1.1;
-    const skirtT = Math.max(smoothstep(0.46, 0.96, vz), smoothstep(0.75, 1.0, ux));
     const wp = localToWorldXZ(lx, lz);
-    const terrY = okinawaHeight(wp.x, wp.z) - 2.4;
+    const realTerrY = okinawaHeight(wp.x, wp.z);
+    const brow = (wDeckY + 9.2) + smoothstep(0.0, 0.14, ux) * 3.8;
+    // Climb organically right up the real steep mountain slope (realTerrY + 3.2m across the cutout zone ux ∈ [0.25..0.72])
+    // so ZERO overhead sky gap can EVER open between the tunnel overhang roof and the 65m rocky mountainside!
+    const slopeTarget = Math.max(brow + smoothstep(0.0, 0.58, ux) * 26.0 * (0.48 + 0.52 * crown), realTerrY + 3.0 * (1.0 - smoothstep(0.68, 0.90, ux)));
+    const peak = lerp(brow, slopeTarget, smoothstep(0.06, 0.44, ux)) + Math.sin(lx * 0.14 + lz * 0.11) * 1.1;
+    // Tuck cleanly below the solid uncut terrain ONLY strictly outside the portal cutout (|lz| > 11m or ux > 0.76)!
+    const sideTuck = smoothstep(0.44, 0.94, vz);
+    const backTuck = smoothstep(0.76, 1.0, ux);
+    const skirtT = Math.max(sideTuck, backTuck);
+    const terrY = realTerrY - 2.6;
     const rawY = lerp(peak, Math.min(peak, terrY), skirtT * skirtT);
-    const minRoof = adz < 7.4 && ux < 0.92 ? wSpring + 6.2 + smoothstep(0.04, 0.22, ux) * 1.5 : -10.0;
+    const minRoof = adz < 8.0 && ux < 0.90 ? wSpring + 6.3 + smoothstep(0.04, 0.22, ux) * 1.6 : -10.0;
     return Math.max(rawY, minRoof);
   };
   {
@@ -2419,17 +2430,24 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
             vec3 sunDir = normalize(mix(uAirSunDir, FD_SUN_DIR, uForestDrive));
             vec3 sunCol = mix(vec3(1.85, 1.52, 1.15), FD_SUN_COL, uForestDrive);
             vec3 skyCol = mix(vec3(0.32, 0.48, 0.66), FD_SKY_COL, uForestDrive);
-            float gN = fdFbm(p.xz * 0.14 + vec2(p.y * 0.08, 0.0));
-            float fine = fdFbm(p.xz * 0.42 + p.y * 0.25);
-            vec3 rockCol = mix(vec3(0.068, 0.072, 0.074), vec3(0.15, 0.145, 0.135), gN) * (0.68 + 0.56 * fine);
-            float up = clamp(n.y, 0.0, 1.0);
-            float moss = ss(0.24, 0.68, up + (gN - 0.5) * 0.45) * ss(16.0, 23.0, p.y);
-            vec3 forestMoss = mix(vec3(0.022, 0.064, 0.016), vec3(0.095, 0.165, 0.032), clamp(fine * 0.7 + gN * 0.5 - 0.15, 0.0, 1.0));
-            vec3 col = mix(rockCol, forestMoss, moss * 0.90);
-            float ndl = max(dot(n, sunDir), 0.0);
-            float ao = clamp(0.48 + 0.52 * up * (0.55 + 0.45 * gN), 0.38, 1.0);
-            vec3 skyAmb = mix(FD_EARTH_COL * 1.45, skyCol * 1.22, n.y * 0.5 + 0.5);
-            vec3 lit = col * (skyAmb * (0.72 + 0.55 * ao) + sunCol * ndl * (0.56 + 0.44 * ao));
+            float gN = fdFbm(p.xz * 0.16 + vec2(p.y * 0.10, 0.0));
+            float mid = fdFbm(p.xz * 0.55 + p.y * 0.42);
+            float fine = fdFbm(p.xz * 1.85 + p.y * 1.45);
+            float strata = sin(p.y * 1.35 + gN * 5.0 + mid * 2.1) * 0.5 + 0.5;
+            // Crisp granite bump perturbation & warm weathered coastal tuff matching adjacent CyberCreekDive cliffs!
+            vec3 bn = normalize(n + vec3((mid - 0.5) * 0.42 + (fine - 0.5) * 0.28, (fine - 0.5) * 0.22, (gN - 0.5) * 0.42 + (fine - 0.5) * 0.28));
+            vec3 darkBasalt = vec3(0.068, 0.072, 0.072);
+            vec3 warmGranite = vec3(0.225, 0.195, 0.155);
+            vec3 rockCol = mix(darkBasalt, warmGranite, gN * 0.58 + strata * 0.42);
+            rockCol *= (0.58 + 0.72 * mid) * (0.76 + 0.44 * fine);
+            float up = clamp(bn.y, 0.0, 1.0);
+            float moss = ss(0.42, 0.76, up + (gN - 0.5) * 0.48 + (mid - 0.5) * 0.34) * ss(17.5, 24.5, p.y);
+            vec3 forestMoss = mix(vec3(0.028, 0.068, 0.018), vec3(0.118, 0.172, 0.036), clamp(fine * 0.62 + mid * 0.52 - 0.16, 0.0, 1.0));
+            vec3 col = mix(rockCol, forestMoss, moss * 0.86);
+            float ndl = max(dot(bn, sunDir), 0.0);
+            float ao = clamp(0.46 + 0.54 * up * (0.55 + 0.45 * gN), 0.36, 1.0);
+            vec3 skyAmb = mix(FD_EARTH_COL * 1.45, skyCol * 1.22, bn.y * 0.5 + 0.5);
+            vec3 lit = col * (skyAmb * (0.72 + 0.55 * ao) + sunCol * ndl * (0.62 + 0.44 * ao));
             fragColor = vec4(applyForestMist(lit, p), 1.0);
           }
         `,
@@ -2727,6 +2745,11 @@ export function compileForestRiverValley(sharedUniforms) {
     const capH = coastalLoop.westTunnelWorldCapY(x, z);
     const h = Math.max(okinawaHeight(x, z), capH);
     if (h < 5.0 || h > 64.0) continue;
+    // Reject sheer vertical cliff faces around the West Tunnel overhang so zero tree trunks hang in mid-air!
+    const hSample = (sx, sz) => Math.max(okinawaHeight(sx, sz), coastalLoop.westTunnelWorldCapY(sx, sz));
+    const gxW = (hSample(x + 1.8, z) - hSample(x - 1.8, z)) / 3.6;
+    const gzW = (hSample(x, z + 1.8) - hSample(x, z - 1.8)) / 3.6;
+    if (Math.hypot(gxW, gzW) > 1.05) continue;
     const sc = rng.range(0.72, 1.24);
     const tint = rng.range(0.74, 1.08);
     const rec = {
