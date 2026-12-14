@@ -101,25 +101,34 @@ void main() {
   float riverMask = clamp(max(mouthZ * mouthX, lakeZ * lakeX), 0.0, 1.0);
   float wfFoam = 0.0;
   if (riverMask > 0.005) {
-    // Organic turbulent noise warp so waterfall plunge eddies break into natural foam (never bullseye rings!)
-    float eddyN = texture2D(uN2, vWorld.xz * 0.065 + vec2(0.0, -uTime * 0.18)).r;
-    float eddyN2 = texture2D(uFoam, vWorld.xz * 0.055 + vec2(uTime * 0.08, -uTime * 0.24)).r;
-
-    // 1. West Estuary Coastal Tributary Cascade at (-24.0, -148.5)
-    vec2 wf1Vec = vWorld.xz - vec2(-24.0, -148.5);
+    // Radially-advected turbulent hydraulic-jump eddies & chaotic plunge boil (ZERO bullseye sine rings!)
+    // 1. West Estuary Coastal Tributary Cascade at (-24.0, -144.2)
+    vec2 wf1Vec = vWorld.xz - vec2(-24.0, -144.2);
     float wf1R = length(wf1Vec);
     vec2 wf1Dir = wf1R > 0.08 ? (wf1Vec / wf1R) : vec2(0.0, 1.0);
-    float ring1 = exp(-wf1R * 0.10) * (1.0 - smoothstep(8.0, 22.0, wf1R));
-    ripSlope += wf1Dir * (cos(wf1R * 2.2 - uTime * 4.8 + eddyN * 4.0) * 0.22 * ring1);
-    wfFoam += exp(-wf1R * 0.26) * (0.75 + 0.55 * eddyN2);
+    float j1Env = exp(-wf1R * 0.13) * (1.0 - smoothstep(7.0, 20.0, wf1R));
+    vec2 j1ChopA = texture2D(uN2, vWorld.xz * 0.26 - wf1Dir * uTime * 0.72).rg - 0.5;
+    vec2 j1ChopB = texture2D(uN2, vWorld.xz * 0.64 - wf1Dir * uTime * 1.35 + vec2(0.31, -0.17)).rg - 0.5;
+    float j1FoamN = texture2D(uFoam, vWorld.xz * 0.095 - wf1Dir * uTime * 0.36).r;
+    ripSlope += (j1ChopA * 0.42 + j1ChopB * 0.28) * j1Env;
+    wfFoam += exp(-wf1R * 0.24) * (0.45 + 0.85 * j1FoamN) * smoothstep(0.18, 0.72, j1FoamN + exp(-wf1R * 0.38));
 
-    // 2. Colossal 26m Grand Headwaters Cascade Waterfall at (0.0, -490.0)
-    vec2 wf2Vec = vWorld.xz - vec2(0.0, -490.0);
+    // 2. Colossal 26m Grand Headwaters Bernoulli Waterfall Plunge Pool at (0.0, -486.6)
+    vec2 wf2Vec = vWorld.xz - vec2(0.0, -486.6);
     float wf2R = length(wf2Vec);
     vec2 wf2Dir = wf2R > 0.08 ? (wf2Vec / wf2R) : vec2(0.0, 1.0);
-    float ring2 = exp(-wf2R * 0.055) * (1.0 - smoothstep(14.0, 42.0, wf2R));
-    ripSlope += wf2Dir * (cos(wf2R * 1.9 - uTime * 4.5 + eddyN * 4.5) * 0.26 * ring2 * (0.4 + 0.8 * eddyN2));
-    wfFoam += exp(-wf2R * 0.14) * (0.85 + 0.70 * eddyN2) + exp(-wf2R * 0.055) * smoothstep(0.45, 0.85, eddyN2) * 0.45;
+    float j2Env = exp(-wf2R * 0.068) * (1.0 - smoothstep(14.0, 38.0, wf2R));
+    // Multi-scale outward-advected turbulent chop (hydraulic jump dissipation into chaotic river ripples)
+    vec2 j2ChopA = texture2D(uN2, vWorld.xz * 0.18 - wf2Dir * uTime * 0.82).rg - 0.5;
+    vec2 j2ChopB = texture2D(uN2, vWorld.xz * 0.48 - wf2Dir * uTime * 1.55 + vec2(j2ChopA.y * 0.35, -j2ChopA.x * 0.35)).rg - 0.5;
+    vec2 j2ChopC = texture2D(uN2, vWorld.xz * 1.15 - wf2Dir * uTime * 2.15 + vec2(0.19, 0.43)).rg - 0.5;
+    ripSlope += (j2ChopA * 0.52 + j2ChopB * 0.40 + j2ChopC * 0.22) * j2Env;
+
+    float j2FoamA = texture2D(uFoam, vWorld.xz * 0.085 - wf2Dir * uTime * 0.42).r;
+    float j2FoamB = texture2D(uFoam, vWorld.xz * 0.21 - wf2Dir * uTime * 0.78 + vec2(j2ChopA.x * 0.28)).r;
+    float j2Lace = smoothstep(0.28, 0.78, j2FoamA * 0.58 + j2FoamB * 0.62);
+    // Tight boiling whitewater impact collar + organic lacy outward-drifting aerated froth!
+    wfFoam += exp(-wf2R * 0.16) * (0.55 + 0.85 * j2FoamA) + exp(-wf2R * 0.072) * j2Lace * 0.58;
 
     // Gentle capillary micro-ripples ported from land.glsl lake() for crisp vertical molten-gold sun shimmer!
     vec2 flowUv = vWorld.xz * vec2(0.18, 0.34) + vec2(0.02 * uTime, -0.14 * uTime);

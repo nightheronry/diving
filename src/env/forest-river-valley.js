@@ -7,6 +7,9 @@ import {
   EXPEDITION_PIER_BOUNDS,
   forestRoadX,
   forestRoadY,
+  inflowCenterX,
+  inflowHalfWidth,
+  inflowSurfaceY,
   isInsidePiscineFootprint,
   okinawaHeight,
   rapidsCenterX,
@@ -2776,12 +2779,14 @@ export function compileForestRiverValley(sharedUniforms) {
     else firPlaces.push(rec);
     cWPass++;
   }
-  // 3f. Lush Alpine Pines & Douglas Firs framing the Elevated Alpine Headwaters Lake Shores & Rapids Gorge Rim (220 trees!)
+  // 3f. Lush Alpine Pines & Douglas Firs framing the Elevated Alpine Headwaters Lake Shores, Rapids Gorge Rim
+  //     AND BOTH Wooded Banks of the NW Glacial Meltwater Inflow River (z ∈ [-738, -497.5])!
   let cAlpine = 0;
   for (let i = 0; i < 1200 && cAlpine < 220; i++) {
     const z = rng.range(-646.0, -497.5);
     const x = rng.range(-148.0, 126.0);
     if (z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.4) continue;
+    if (z <= -594.0 && Math.abs(x - inflowCenterX(z)) < inflowHalfWidth(z) + 4.0) continue;
     const h = okinawaHeight(x, z);
     if (h < ALPINE_LAKE_Y + 1.15 || h > 33.5) continue;
     // Keep western sunset sightline low & airy so golden sun & 39-summit glacier peaks stay 100% open!
@@ -2799,6 +2804,29 @@ export function compileForestRiverValley(sharedUniforms) {
     if (rng() < 0.56) pinePlaces.push(rec);
     else firPlaces.push(rec);
     cAlpine++;
+  }
+  let cInflow = 0;
+  for (let i = 0; i < 650 && cInflow < 115; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const z = rng.range(-736.0, -604.0);
+    const x = inflowCenterX(z) + side * (inflowHalfWidth(z) + 4.2 + Math.pow(rng(), 1.25) * 32.0);
+    const wy = inflowSurfaceY(z);
+    const h = okinawaHeight(x, z);
+    if (h < wy + 1.05 || h > 34.5) continue;
+    // Keep conifers gracefully low along the sunset snow-pass valley so glacier peaks & sunset shine unobstructed!
+    const sc = rng.range(0.44, 0.76);
+    const tint = rng.range(0.74, 1.06);
+    const rec = {
+      x, y: h - 1.10, z,
+      ry: rng() * Math.PI * 2,
+      rx: (rng() - 0.5) * 0.05, rz: (rng() - 0.5) * 0.05,
+      sx: sc * rng.range(0.88, 1.08), sy: sc, sz: sc * rng.range(0.88, 1.08),
+      tr: tint, tg: tint * rng.range(0.92, 1.05), tb: tint,
+      seed: rng(),
+    };
+    if (rng() < 0.55) pinePlaces.push(rec);
+    else firPlaces.push(rec);
+    cInflow++;
   }
   addInstancedSet(buildPineArchetype(101, false), sharedFloraMat, pinePlaces);
   addInstancedSet(buildPineArchetype(109, true), sharedFloraMat, firPlaces);
