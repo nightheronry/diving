@@ -1599,7 +1599,8 @@ function createCcdRockMaterial(sharedUniforms, ccdNoiseTex) {
 
         float aboveWater = ss(-0.15, 0.22, p.y);
         float wet = clamp(max(vMeta.w, ss(1.4, 0.0, abs(p.y - 0.25)) * 0.85), 0.0, 1.0);
-        alb *= mix(1.0, 0.52, wet * aboveWater);
+        // Glossy dark wet basalt look (Houdini waterfall wet volcanic rock contrast!)
+        alb *= mix(1.0, 0.34, wet * aboveWater);
 
         vec3 col;
         if (aboveWater > 0.5) {
@@ -1619,7 +1620,10 @@ function createCcdRockMaterial(sharedUniforms, ccdNoiseTex) {
           skyAmb = mix(skyAmb, mix(vec3(0.095, 0.082, 0.080), vec3(0.28, 0.34, 0.48), skyHemi), uCoastalTrail);
           col = alb * (actSunCol * ndl * mix(0.68, 1.0, ao) + skyAmb * ao);
           vec3 H = normalize(V + actSunDir);
-          col += actSunCol * pow(max(dot(bn, H), 0.0), mix(36.0, 130.0, wet)) * mix(0.035, 0.34, wet) * (1.0 - mm * 0.75);
+          // Subtle wet volcanic basalt sheen (rich glossy dark charcoal-slate, NEVER snow-frosted white caps!)
+          float rockFres = pow(1.0 - max(dot(bn, V), 0.0), 4.6) * wet * (1.0 - mm * 0.85);
+          col += mix(skyAmb * 0.34, actSunCol * 0.14, uForestDrive) * rockFres;
+          col += actSunCol * pow(max(dot(bn, H), 0.0), mix(40.0, 185.0, wet)) * mix(0.035, 0.44, wet) * (1.0 - mm * 0.80);
           vec3 viewDir = normalize(p - uCamPos);
           float fdU = max(0.0, dot(viewDir, fdSunDir));
           float fdA = length(viewDir - fdSunDir);
@@ -1834,19 +1838,141 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     );
   }
 
-  // Hero waterfall cliff shoulders firmly rooted into terrain height (ZERO floating boulders!)
+  // Helper pushing hand-placed Houdini Waterfall Basalt Cliff Ribs & Plunge Shoreline Talus directly into buckets
+  // (bypasses the random-scatter riverWaterBounds exclusion filter, matching RAPIDS_BOULDERS & INFLOW_BOULDERS!)
+  const pushHeroBasalt = (x, y, z, sx, sy, sz, rx, ry, rz, rockType, mossBias, wetBias, archIdx) => {
+    buckets[archIdx % archetypes.length].push({ x, y, z, sx, sy, sz, rx, ry, rz, rockType, mossBias, wetBias });
+  };
+
+  // Hero waterfall cliff shoulders + Houdini-style Wet Fractured Columnar Basalt Amphitheater!
+  // Exact measured plunge geometry: cliff waterline y=0 at z=-492, west bank x=-21.8, east bank x=+21.4!
   const heroWaterfallRocks = [
-    [-11.8, -495.5, 4.4, 3.6, 3.6, 0.12, 1.4, -0.08],
-    [11.8, -495.2, 4.6, 3.8, 3.7, -0.12, 0.4, 0.08],
-    [-14.5, -498.5, 4.6, 3.2, 3.8, 0.08, 1.9, 0.10],
-    [14.5, -498.2, 4.6, 3.4, 3.8, -0.10, 0.6, -0.08],
+    [-13.5, -495.2, 5.2, 5.2, 4.4, 0.12, 1.4, -0.08],
+    [13.8, -495.0, 5.4, 5.4, 4.5, -0.12, 0.4, 0.08],
+    [-16.8, -497.5, 5.4, 4.4, 4.6, 0.08, 1.9, 0.10],
+    [16.8, -497.2, 5.4, 4.4, 4.6, -0.10, 0.6, -0.08],
     [-29.5, -151.5, 3.4, 2.8, 2.8, 0.10, 0.9, 0.08],
     [-19.2, -152.0, 3.0, 2.6, 2.6, -0.08, 2.1, -0.06],
   ];
   for (let i = 0; i < heroWaterfallRocks.length; i++) {
     const [x, z, sx, sy, sz, rx, ry, rz] = heroWaterfallRocks[i];
     const y = okinawaHeight(x, z) - sy * 0.25;
-    pushRock(x, y, z, sx, sy, sz, rx, ry, rz, (i % 3) * 0.22, 0.85, 0.95, i % 3);
+    pushHeroBasalt(x, y, z, sx, sy, sz, rx, ry, rz, 0.48, 0.18, 1.0, i % 3);
+  }
+
+  // Houdini Reference Layer 1A: NATURAL STACKED BLOCKY WET BASALT CLIFF WALL & DIVIDERS!
+  // Uses realistic 1:1..1.5:1 blocky volcanic boulders stacked in stepped ledges (NEVER tall pointy stalagmite fangs!),
+  // strictly capped below the river brink (y <= 22.8m) so roaring whitewater sheets pour naturally OVER & AROUND dark wet rock!
+  const cliffRibSpecs = [
+    // Massive stepped wet dark basalt flanking cliffs framing left (x=-14..-19) & right (x=+14..+19) of the waterfall!
+    [-14.2, 4.2, -491.8, 4.2, 4.0, 4.0, 0.06, 0.4, -0.08],
+    [-14.8, 10.4, -493.0, 4.4, 4.2, 4.2, -0.05, 1.5, 0.07],
+    [-14.6, 16.4, -494.4, 4.2, 3.8, 4.0, 0.08, 2.3, -0.06],
+    [-14.2, 21.2, -495.6, 3.8, 3.2, 3.8, -0.06, 0.9, 0.05],
+    [-18.8, 5.2, -491.4, 4.6, 4.4, 4.4, -0.05, 1.9, 0.06],
+    [-19.2, 12.2, -493.0, 4.8, 4.5, 4.4, 0.07, 0.6, -0.08],
+    [-18.6, 18.8, -494.6, 4.4, 3.8, 4.2, -0.06, 2.7, 0.07],
+
+    [14.4, 4.4, -491.6, 4.4, 4.2, 4.0, -0.06, 2.5, 0.07],
+    [15.0, 10.6, -492.8, 4.5, 4.2, 4.2, 0.05, 1.1, -0.07],
+    [14.8, 16.6, -494.2, 4.2, 3.8, 4.0, -0.08, 0.3, 0.06],
+    [14.4, 21.4, -495.4, 3.8, 3.2, 3.8, 0.06, 1.8, -0.05],
+    [19.0, 5.4, -491.2, 4.6, 4.4, 4.4, 0.05, 0.9, -0.06],
+    [19.4, 12.4, -492.8, 4.8, 4.5, 4.4, -0.07, 2.2, 0.08],
+    [18.8, 19.0, -494.4, 4.4, 3.8, 4.2, 0.06, 1.4, -0.07],
+
+    // Recessed Dark Glossy Wet Basalt Cliff Backing & Stacked Rock Divider Ledges (y <= 21.6m, blocky aspect ratio!)
+    // Visible right behind & between the roaring cellular lace streams (75% water / 25% glistening wet basalt!)
+    // Divider 1 (x ≈ -7.4): stepped wet rock column tucked cleanly behind/between Stream 1 & Stream 2
+    [-7.4, 4.6, -492.2, 2.0, 2.8, 2.6, 0.05, 1.1, 0.06],
+    [-7.5, 10.6, -493.4, 1.8, 2.6, 2.4, -0.06, 2.3, -0.05],
+    [-7.4, 16.4, -494.6, 1.7, 2.5, 2.3, 0.04, 0.7, 0.05],
+    [-7.3, 21.0, -495.6, 1.5, 1.8, 2.0, -0.05, 1.9, -0.04],
+    // Divider 2 (x ≈ -2.0): narrow wet basalt rib splitting Stream 2 & Stream 3 Hero
+    [-2.0, 4.2, -492.4, 1.6, 2.6, 2.4, -0.04, 2.1, -0.05],
+    [-2.1, 10.2, -493.6, 1.5, 2.5, 2.3, 0.06, 0.8, 0.05],
+    [-2.0, 16.2, -494.8, 1.4, 2.4, 2.2, -0.05, 1.6, -0.06],
+    // Divider 3 (x ≈ +3.6): wet basalt outcrop splitting Stream 3 Hero & Stream 4
+    [3.6, 4.4, -492.2, 1.7, 2.7, 2.5, 0.05, 0.9, 0.05],
+    [3.7, 10.6, -493.5, 1.6, 2.6, 2.4, -0.06, 2.4, -0.05],
+    [3.6, 16.6, -494.7, 1.5, 2.5, 2.2, 0.04, 1.3, 0.06],
+    [3.5, 21.2, -495.7, 1.4, 1.7, 1.9, -0.04, 2.8, -0.05],
+    // Divider 4 (x ≈ +8.4): stepped basalt rib separating Stream 4 & Far-East Cascade
+    [8.4, 4.6, -492.0, 2.1, 2.9, 2.6, -0.05, 1.7, -0.06],
+    [8.5, 10.8, -493.2, 1.9, 2.7, 2.5, 0.06, 0.5, 0.05],
+    [8.4, 16.6, -494.5, 1.8, 2.5, 2.3, -0.05, 2.1, -0.05],
+    [8.3, 21.0, -495.5, 1.6, 1.8, 2.0, 0.05, 1.0, 0.04],
+
+    // Stepped Mid-Cliff Wet Basalt Rebound Shelves (under water streams so falling torrents visibly bounce & aerate!)
+    [-4.6, 11.4, -493.2, 2.5, 1.6, 2.2, 0.12, 1.5, -0.08],
+    [0.8, 10.2, -492.9, 2.8, 1.7, 2.3, 0.14, 2.4, 0.08],
+    [6.0, 11.8, -493.1, 2.4, 1.6, 2.1, 0.11, 0.9, -0.10],
+
+    // Low Craggy Wet Basalt Brink Splitters sitting RIGHT in the fast crest water (y = 23.4..24.4m, flat squat rocks like maxres.jpg!)
+    [-11.6, 23.6, -496.0, 2.4, 1.35, 2.1, 0.06, 0.3, -0.08],
+    [-7.4, 24.0, -496.2, 1.65, 0.95, 1.6, -0.05, 1.4, 0.06],
+    [-2.0, 24.1, -496.3, 1.35, 0.85, 1.4, 0.04, 2.5, -0.05],
+    [3.6, 24.0, -496.2, 1.55, 0.92, 1.5, -0.06, 0.9, 0.07],
+    [8.4, 23.8, -495.9, 1.85, 1.10, 1.7, 0.05, 2.1, -0.06],
+    [11.8, 23.5, -495.6, 2.5, 1.40, 2.1, -0.05, 1.2, 0.06],
+  ];
+  for (let i = 0; i < cliffRibSpecs.length; i++) {
+    const [x, y, z, sx, sy, sz, rx, ry, rz] = cliffRibSpecs[i];
+    pushHeroBasalt(x, y, z, sx, sy, sz, rx, ry, rz, 0.48, 0.06, 1.0, i % 4);
+  }
+
+  // Houdini Reference Layer 1B: 42 JAGGED GLOSSY WET BLACK TALUS BOULDERS & SHORELINE BUTTRESSES!
+  // Placed at EXACT measured plunge waterline (rear cliff z=-492..-486, west bank x=-22..-17.5, east bank x=+17.5..+22.5)
+  // Completely obliterates the straight flat rectangular bathtub silhouette while keeping central boat basin (|x|<15, z>-483) 100% open!
+  const plungeTalusSpecs = [
+    // Rear waterfall crash-zone wet basalt talus boulders poking dramatically out of boiling whitewater!
+    [-19.8, 1.8, -491.0, 4.8, 4.2, 4.4, 0.12, 0.5, -0.10],
+    [-15.6, 1.4, -490.2, 4.4, 3.6, 4.0, -0.08, 1.4, 0.09],
+    [-11.8, 0.9, -489.6, 3.6, 2.9, 3.3, 0.10, 2.1, -0.08],
+    [-7.2, 0.45, -489.2, 2.7, 2.1, 2.5, -0.07, 0.8, 0.07],
+    [-3.6, 0.15, -488.6, 2.3, 1.65, 2.2, 0.09, 1.9, -0.06],
+    [-0.4, 0.25, -489.0, 2.5, 1.85, 2.3, -0.06, 2.6, 0.07],
+    [3.2, 0.35, -488.8, 2.6, 1.95, 2.4, 0.11, 0.4, -0.08],
+    [7.4, 0.55, -489.1, 3.0, 2.3, 2.7, -0.09, 1.5, 0.08],
+    [11.6, 1.1, -489.8, 3.8, 3.2, 3.4, 0.08, 2.4, -0.07],
+    [15.8, 1.6, -490.4, 4.5, 3.8, 4.1, -0.10, 0.9, 0.11],
+    [20.2, 2.0, -491.2, 4.9, 4.4, 4.4, 0.09, 1.7, -0.09],
+    // Partially submerged mid-crash splash splitter boulders nestled organically along rear crash wall & flanks!
+    [-12.8, -0.10, -487.2, 3.1, 2.1, 2.8, 0.07, 1.2, -0.06],
+    [-6.6, -0.25, -488.4, 2.1, 1.35, 1.9, -0.06, 2.3, 0.05],
+    [2.6, -0.30, -488.2, 2.0, 1.30, 1.8, 0.08, 0.7, -0.06],
+    [8.6, -0.20, -488.0, 2.5, 1.65, 2.2, -0.08, 1.9, 0.06],
+    [13.4, -0.08, -487.4, 3.2, 2.2, 2.9, 0.06, 2.7, -0.05],
+    // West plunge amphitheater corner & jagged rocky shoreline (EXACT waterline x = -22..-17.5, z = -490..-464!)
+    [-21.4, 2.2, -488.2, 4.6, 4.4, 4.2, 0.10, 0.8, -0.12],
+    [-18.8, 0.55, -486.2, 3.4, 2.5, 3.1, -0.08, 1.7, 0.09],
+    [-21.8, 2.0, -483.8, 4.5, 4.0, 4.1, 0.07, 2.5, -0.08],
+    [-19.2, 0.25, -481.4, 3.1, 2.1, 2.9, -0.09, 0.3, 0.10],
+    [-22.0, 1.8, -479.0, 4.4, 3.8, 4.0, 0.06, 1.4, -0.07],
+    [-19.0, 0.15, -476.4, 3.0, 2.0, 2.8, -0.07, 2.1, 0.08],
+    [-21.6, 1.6, -473.6, 4.2, 3.5, 3.8, 0.08, 0.9, -0.06],
+    [-18.4, 0.05, -470.8, 2.9, 1.9, 2.7, -0.06, 1.8, 0.07],
+    [-20.8, 1.3, -467.8, 3.9, 3.1, 3.6, 0.05, 2.8, -0.05],
+    [-17.8, -0.10, -464.8, 2.7, 1.7, 2.5, -0.05, 0.6, 0.06],
+    // East plunge amphitheater corner & jagged rocky shoreline (EXACT waterline x = +17.5..+22.2, z = -490..-464!)
+    [21.2, 2.4, -488.0, 4.7, 4.5, 4.2, -0.11, 2.2, 0.10],
+    [18.6, 0.60, -486.0, 3.5, 2.6, 3.2, 0.09, 1.1, -0.08],
+    [21.6, 2.1, -483.4, 4.5, 4.0, 4.1, -0.07, 0.4, 0.08],
+    [19.0, 0.30, -481.0, 3.2, 2.2, 2.9, 0.08, 2.7, -0.09],
+    [21.8, 1.9, -478.4, 4.4, 3.8, 4.0, -0.06, 1.6, 0.07],
+    [18.8, 0.18, -475.8, 3.1, 2.1, 2.8, 0.07, 0.7, -0.08],
+    [21.2, 1.7, -473.0, 4.1, 3.4, 3.7, -0.08, 2.3, 0.06],
+    [18.0, 0.08, -470.2, 2.9, 1.9, 2.7, 0.06, 1.3, -0.07],
+    [20.2, 1.4, -467.2, 3.8, 3.0, 3.5, -0.05, 0.2, 0.05],
+    [17.4, -0.08, -464.4, 2.6, 1.7, 2.4, 0.05, 1.9, -0.06],
+    // Estuary West-Cliff Cascade wet basalt crash rocks at x ≈ -24, z ≈ -145
+    [-27.8, 0.2, -145.6, 2.6, 2.0, 2.4, 0.08, 0.9, -0.06],
+    [-24.2, -0.1, -144.4, 2.1, 1.4, 1.9, -0.06, 2.1, 0.07],
+    [-20.6, 0.25, -145.4, 2.5, 1.9, 2.3, 0.09, 1.4, -0.08],
+  ];
+  for (let i = 0; i < plungeTalusSpecs.length; i++) {
+    const [x, y, z, sx, sy, sz, rx, ry, rz] = plungeTalusSpecs[i];
+    pushHeroBasalt(x, y, z, sx, sy, sz, rx, ry, rz, 0.48, 0.08, 1.0, (i + 1) % 4);
   }
 
   // B. Coastal Headland & Surf-Zone Megaliths along near & far extended island shores (x ∈ [-620, +620]!)
@@ -2194,70 +2320,78 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
           float tau = tFall - uTime * uSpeed;
           float contStretch = clamp(vMag / v0Local, 1.0, 5.8);
 
-          // Multi-chute boulder-split flow channels + organic ragged Kelvin-Helmholtz edges
-          float jag1 = texture(uCcdNoise, vec2(vWPos.x * 0.28 + uSeed, tau * 0.42)).b - 0.5;
-          float jag2 = texture(uCcdNoise, vec2(vWPos.x * 0.88 - uSeed, tau * 0.92)).a - 0.5;
-          float edgeX = abs(sx + jag1 * 0.24 + jag2 * 0.11);
-          float sheet = ss(0.99, 0.46, edgeX);
+          // Asymmetric wavy Kelvin-Helmholtz fluid stream borders (NEVER straight boxy rectangular edges!)
+          float jag1 = texture(uCcdNoise, vec2(vWPos.x * 0.36 + uSeed, tau * 0.46)).b - 0.5;
+          float jag2 = texture(uCcdNoise, vec2(vWPos.x * 1.15 - uSeed, tau * 1.05)).a - 0.5;
+          float edgeX = abs(sx + jag1 * 0.34 + jag2 * 0.16);
+          float sheet = ss(0.98, 0.32, edgeX);
 
-          // 2. Multi-scale gravity-accelerated falling water filaments, liquid ligaments & detached spray curtains!
-          float chuteMacro = texture(uCcdNoise, vec2(vWPos.x * 0.34 + uSeed * 0.4, tau * 0.38)).b;
-          float plumeMid = texture(uCcdNoise, vec2(vWPos.x * 0.92 - uSeed + jag1 * 0.15, tau * 0.78)).b;
-          float ligament = texture(uCcdNoise, vec2(vWPos.x * 2.05 + uSeed * 1.3, tau * 1.38)).a;
-          float dropletFine = texture(uCcdNoise, vec2(vWPos.x * 4.4 - uSeed * 0.8, tau * 2.15)).a;
+          // 2. HOUDINI FLIP CELLULAR LACE-WEB FLUID TENDRILS (matches FX Guru Houdini waterfall!):
+          //    Domain-warped dual-scale cellular web carves REAL transparent air gaps where dark wet black basalt shines through!
+          vec2 warpUv = vec2(vWPos.x * 0.55 + uSeed * 0.7, tau * 0.58);
+          vec4 wNoise = texture(uCcdNoise, warpUv);
+          float wx = (wNoise.r - 0.5) * 0.48 + jag1 * 0.28;
+          float wy = (wNoise.g - 0.5) * 0.24;
 
-          // Rayleigh-Taylor breakup carves authentic transparent air gaps between distinct falling chutes & ribbons!
-          float chuteStruct = chuteMacro * 0.52 + plumeMid * 0.48 + ligament * 0.36;
-          float breakupThresh = mix(0.28, 0.52, uIsVeil) + ss(0.35, 1.0, v) * 0.14;
-          float ribbonCut = ss(breakupThresh, breakupThresh + 0.36, chuteStruct + (1.0 - edgeX) * (0.36 - 0.16 * uIsVeil));
+          float nMacro = texture(uCcdNoise, vec2(vWPos.x * 0.52 + wx + uSeed * 0.4, tau * 0.44 + wy)).b;
+          float nMid = texture(uCcdNoise, vec2(vWPos.x * 1.35 + wx * 1.2 - uSeed, tau * 0.92 + wy)).b;
+          float nFine = texture(uCcdNoise, vec2(vWPos.x * 2.95 - wx + uSeed * 1.7, tau * 1.68)).a;
+          float nSpark = texture(uCcdNoise, vec2(vWPos.x * 5.6 - uSeed * 0.8, tau * 2.45)).a;
+
+          // Ridged cellular foam filaments (like real tearing liquid sheets & FLIP lacy foam strands!)
+          float cellWeb1 = pow(1.0 - abs(nMid * 2.0 - 1.0), 1.45);
+          float cellWeb2 = pow(1.0 - abs(nFine * 2.0 - 1.0), 1.65);
+          float clumpCore = nMacro * 0.46 + nMid * 0.36 + cellWeb1 * 0.42 + cellWeb2 * 0.28;
+
+          // Rayleigh-Taylor sheet tearing: intact lacy ribbon near crest -> broken frothy tendrils & transparent air gaps mid-fall!
+          float tearThresh = mix(0.40, 0.62, uIsVeil) + ss(0.18, 0.96, v) * 0.18 + edgeX * 0.26;
+          float ribbonCut = ss(tearThresh, tearThresh + 0.30, clumpCore + (1.0 - edgeX) * (0.28 - 0.14 * uIsVeil));
 
           // 3. WEBER-NUMBER AIR ENTRAINMENT (We ~ vMag^2):
-          //    Glassy translucent emerald-turquoise sheet rolling over lip (vMag ~ 4.5 m/s) ->
-          //    violent aerated whitewater foam plumes as velocity hits 14..22.5 m/s!
-          float weberAero = ss(4.8, 19.5, vMag);
-          float crestFoam = (1.0 - ss(0.0, 0.14, v)) * 0.32 * plumeMid;
-          float impactBloom = ss(0.76, 1.0, v) * 0.45;
+          //    Fast tumbling water immediately aerates into bright frothy whitewater crests over dark translucent water cores!
+          float weberAero = ss(4.2, 16.5, vMag);
+          float crestBoil = (1.0 - ss(0.0, 0.14, v)) * (0.38 + 0.42 * cellWeb1);
+          float impactBloom = ss(0.72, 1.0, v) * 0.52;
           float aero = ss(
-            0.22,
-            0.86,
-            weberAero * 0.58 + plumeMid * 0.46 + ligament * 0.38 + crestFoam + impactBloom + vSurge * 0.14 + uIsVeil * 0.24 - 0.14
+            0.18,
+            0.84,
+            weberAero * 0.48 + cellWeb1 * 0.42 + cellWeb2 * 0.30 + nMid * 0.32 + crestBoil + impactBloom + vSurge * 0.14 + uIsVeil * 0.26 - 0.12
           );
 
-          // Fine high-speed sunlit micro-droplet sparkles stretched by continuity ratio!
-          float sparkle = pow(ss(0.54, 0.92, dropletFine * ligament * (1.4 + 0.15 * contStretch)), 2.2);
+          // High-speed sunlit micro-droplet glints stretched by continuity acceleration
+          float sparkle = pow(ss(0.56, 0.92, nSpark * cellWeb2 * (1.35 + 0.14 * contStretch)), 2.1);
 
-          float topFade = ss(0.0, 0.06, v + jag1 * 0.04);
-          // Blend bottom seamlessly into the 3D Hydraulic-Jump Impact Mound (no sharp horizontal edge!)
-          float botFade = mix(0.45, 1.0, ss(1.0, 0.86, v));
-          float alpha = sheet * topFade * botFade * ribbonCut * mix(0.58 + 0.40 * aero, 0.30 + 0.55 * aero, uIsVeil) * uOpScale;
-          if (alpha < 0.015) discard;
+          float topFade = ss(0.0, 0.055, v + jag1 * 0.035);
+          float botFade = mix(0.32, 1.0, ss(1.0, 0.84, v));
+          float alpha = sheet * topFade * botFade * ribbonCut * mix(0.46 + 0.50 * aero, 0.26 + 0.56 * aero, uIsVeil) * uOpScale;
+          if (alpha < 0.018) discard;
 
-          // 4. Physically-lit 3D water normal + Fresnel refraction + golden sunset Mie forward-scattering!
+          // 4. Photoreal Houdini Whitewater Shading (crisp pure aerated white + dark wet water shadows, ZERO neon cyan/beige barcode!)
           vec3 n = normalize(vNorm + vec3(
-            (plumeMid - 0.5) * 0.58 + (ligament - 0.5) * 0.36,
-            (chuteMacro - 0.5) * 0.34,
-            (dropletFine - 0.5) * 0.24
+            (nMid - 0.5) * 0.72 + (nFine - 0.5) * 0.44,
+            (nMacro - 0.5) * 0.42,
+            (nSpark - 0.5) * 0.28
           ));
           vec3 V = normalize(uCamPos - vWPos);
           vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
           vec3 ctSunDir = normalize(vec3(-0.6200, 0.1450, 0.7711));
           vec3 actSunDir = normalize(mix(mix(CCD_SUN, fdSunDir, uForestDrive), ctSunDir, uCoastalTrail));
-          vec3 wfSun = mix(mix(CCD_SUNC, vec3(2.25, 1.24, 0.64), uForestDrive), vec3(1.88, 1.32, 0.82), uCoastalTrail);
+          // Clean natural sunlight tint (keep whitewater crisp bright white with ONLY subtle golden sunset warmth!)
+          vec3 wfSun = mix(mix(vec3(1.38, 1.40, 1.42), vec3(1.52, 1.24, 0.96), uForestDrive), vec3(1.48, 1.28, 1.06), uCoastalTrail);
 
           float ndl = max(dot(n, actSunDir) * 0.52 + 0.48, 0.0);
-          float fres = pow(1.0 - abs(dot(n, V)), 2.6);
-          // Forward Mie scattering lights up backlit whitewater plumes & spray edges in warm sunset gold!
-          float mieBack = pow(max(dot(-V, actSunDir), 0.0), 3.4) * (0.35 + 0.65 * aero);
-          // Internal core depth shadowing between fluted water chutes for real 3D relief
-          float chuteShade = 0.56 + 0.44 * ss(0.22, 0.82, chuteMacro + 0.18 * vSurge);
+          float fres = pow(1.0 - abs(dot(n, V)), 2.8);
+          float mieBack = pow(max(dot(-V, actSunDir), 0.0), 3.6) * (0.24 + 0.52 * aero);
+          // Deep internal shadow contrast between frothy ridges & translucent water pockets (true 3D volume!)
+          float coreRelief = 0.46 + 0.54 * ss(0.24, 0.84, nMacro * 0.55 + cellWeb1 * 0.45 + 0.14 * vSurge);
 
-          vec3 glassyEmerald = mix(vec3(0.035, 0.29, 0.37), vec3(0.08, 0.23, 0.27), max(uForestDrive, uCoastalTrail)) * (0.68 + 0.58 * ndl) * chuteShade;
-          vec3 aeroTurq = vec3(0.28, 0.66, 0.72) * (0.72 + 0.45 * ndl) * chuteShade;
-          vec3 aeratedWhite = vec3(0.90, 0.96, 1.0) * wfSun * (0.56 + 0.44 * ndl) * (0.72 + 0.28 * chuteShade);
+          vec3 darkWaterCore = mix(vec3(0.055, 0.125, 0.155), vec3(0.065, 0.095, 0.115), max(uForestDrive, uCoastalTrail)) * (0.65 + 0.50 * ndl) * coreRelief;
+          vec3 mistyAqua = mix(vec3(0.42, 0.54, 0.58), vec3(0.46, 0.48, 0.52), max(uForestDrive, uCoastalTrail)) * (0.72 + 0.38 * ndl) * coreRelief;
+          vec3 pureFoamWhite = vec3(0.94, 0.96, 0.99) * wfSun * (0.62 + 0.44 * ndl) * (0.68 + 0.32 * coreRelief);
 
-          vec3 col = mix(glassyEmerald, aeroTurq, ss(0.08, 0.48, aero));
-          col = mix(col, aeratedWhite, ss(0.32, 0.90, aero));
-          col += wfSun * (sparkle * 0.52 + fres * 0.24 + mieBack * 0.42);
+          vec3 col = mix(darkWaterCore, mistyAqua, ss(0.06, 0.44, aero));
+          col = mix(col, pureFoamWhite, ss(0.28, 0.84, aero));
+          col += wfSun * (sparkle * 0.56 + fres * 0.24 + mieBack * 0.36);
 
           float dist = length(uCamPos - vWPos);
           col *= mix(1.0, 0.25 + uLightning * 0.45, uStorm);
@@ -2268,7 +2402,7 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
           float haze = 1.0 - exp(-dist * mix(0.0016, 0.0038, uStorm));
           col = mix(col, wfMist, haze * mix(0.42, 0.92, uStorm));
 
-          fragColor = vec4(col, clamp(alpha, 0.0, 0.96));
+          fragColor = vec4(col, clamp(alpha, 0.0, 0.95));
         }
       `,
     });
@@ -2276,23 +2410,32 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
     return mat;
   };
 
-  // Multi-Layer Volumetric Bernoulli Waterfall Nappes:
-  // A. Estuary West-Cliff Tributary Cascade (x = -24, z = -150) — 2-tier Bernoulli nappes + outer spray veil
-  // B. Colossal 24.6m Grand Headwaters Cascade (x = 0, z = -496) — Inner cliff core + Primary fluted Bernoulli nappe + Outer aerodynamic spray veil + flanking cliff streams!
+  // Houdini Reference Layer 2: 5 DOMINANT, ROARING, ROCK-PARTED HOUDINI WATERFALL CASCADES (~75% water / 25% glossy wet basalt!)
+  // Framed cleanly around our stepped basalt dividers (x = -7.4, -2.0, +3.6, +8.4) so roaring frothy whitewater ribbons
+  // dominate the cliff while dark glossy wet volcanic stone gleams through the organic rock-parted splits & cellular web gaps!
   const curtainSpecs = [
-    // Estuary West-Cliff Cascade (Upper & Lower Bernoulli Nappes)
-    { xCenter: -24.2, zTop: -151.0, yTop: 15.6, yBot: 6.0, topWidth: 5.2, v0Core: 2.95, vy0: 1.5, widthSpread: 0.22, layerOffsetZ: 0.0, fluteAmp: 0.28, seed: 0.13, speed: 1.0, op: 0.94, veil: 0.0 },
-    { xCenter: -24.0, zTop: -148.0, yTop: 7.8, yBot: -0.5, topWidth: 6.2, v0Core: 3.35, vy0: 1.8, widthSpread: 0.26, layerOffsetZ: 0.0, fluteAmp: 0.32, seed: 1.71, speed: 1.12, op: 0.95, veil: 0.0 },
-    { xCenter: -24.0, zTop: -147.8, yTop: 7.7, yBot: -0.5, topWidth: 6.6, v0Core: 3.85, vy0: 1.7, widthSpread: 0.32, layerOffsetZ: 0.22, fluteAmp: 0.26, seed: 2.09, speed: 1.16, op: 0.56, veil: 1.0 },
-    // Grand Headwaters Upper Bernoulli Core (y = 24.62 -> 10.6m) + Outer Wind-Sheared Spray Veil!
-    { xCenter: 0.0, zTop: -495.9, yTop: 24.62, yBot: 10.6, topWidth: 10.2, v0Core: 3.65, vy0: 1.75, widthSpread: 0.20, layerOffsetZ: 0.0, fluteAmp: 0.42, seed: 2.35, speed: 1.04, op: 0.97, veil: 0.0 },
-    { xCenter: 0.0, zTop: -495.7, yTop: 24.55, yBot: 10.2, topWidth: 10.6, v0Core: 4.18, vy0: 1.60, widthSpread: 0.28, layerOffsetZ: 0.25, fluteAmp: 0.36, seed: 3.17, speed: 1.10, op: 0.58, veil: 1.0 },
-    // Grand Headwaters Lower Plunge Bernoulli Core (rebounding from mid-ledge y = 12.1 -> -0.6m!) + Outer Atomized Spray Veil!
-    { xCenter: -0.2, zTop: -492.4, yTop: 12.1, yBot: -0.6, topWidth: 12.0, v0Core: 3.95, vy0: 1.95, widthSpread: 0.24, layerOffsetZ: 0.0, fluteAmp: 0.48, seed: 3.89, speed: 1.14, op: 0.97, veil: 0.0 },
-    { xCenter: -0.2, zTop: -492.1, yTop: 11.9, yBot: -0.6, topWidth: 12.8, v0Core: 4.65, vy0: 1.75, widthSpread: 0.34, layerOffsetZ: 0.32, fluteAmp: 0.38, seed: 4.61, speed: 1.22, op: 0.62, veil: 1.0 },
-    // Twin Flanking Basalt-Cliff Bernoulli Streams
-    { xCenter: 7.4, zTop: -494.2, yTop: 18.8, yBot: -0.5, topWidth: 2.3, v0Core: 2.85, vy0: 1.4, widthSpread: 0.24, layerOffsetZ: 0.0, fluteAmp: 0.22, seed: 5.23, speed: 0.96, op: 0.86, veil: 0.0 },
-    { xCenter: -7.4, zTop: -494.4, yTop: 18.2, yBot: -0.5, topWidth: 2.3, v0Core: 2.80, vy0: 1.4, widthSpread: 0.24, layerOffsetZ: 0.0, fluteAmp: 0.22, seed: 7.11, speed: 0.94, op: 0.84, veil: 0.0 },
+    // A. Estuary West-Cliff Tributary Cascade (3 asymmetric rock-split streams at x ≈ -24)
+    { xCenter: -25.8, zTop: -151.0, yTop: 15.6, yBot: 5.8, topWidth: 2.3, v0Core: 2.9, vy0: 1.5, widthSpread: 0.22, layerOffsetZ: 0.0, fluteAmp: 0.26, seed: 0.13, speed: 1.0, op: 0.92, veil: 0.0 },
+    { xCenter: -22.6, zTop: -150.6, yTop: 15.2, yBot: 6.2, topWidth: 2.1, v0Core: 3.1, vy0: 1.5, widthSpread: 0.24, layerOffsetZ: 0.0, fluteAmp: 0.24, seed: 0.89, speed: 1.06, op: 0.90, veil: 0.0 },
+    { xCenter: -24.2, zTop: -148.0, yTop: 7.8, yBot: -0.5, topWidth: 5.4, v0Core: 3.35, vy0: 1.8, widthSpread: 0.26, layerOffsetZ: 0.0, fluteAmp: 0.32, seed: 1.71, speed: 1.12, op: 0.94, veil: 0.0 },
+    { xCenter: -24.2, zTop: -147.8, yTop: 7.7, yBot: -0.5, topWidth: 5.8, v0Core: 3.85, vy0: 1.7, widthSpread: 0.30, layerOffsetZ: 0.20, fluteAmp: 0.26, seed: 2.09, speed: 1.18, op: 0.48, veil: 1.0 },
+
+    // B. Grand Headwaters Cascade: 5 ROARING SEPARATED ROCK-PARTED TORRENTS pouring proudly over the basalt brink!
+    // Stream 1 (West lacy cliff torrent between x=-12.2 cliff & x=-7.4 basalt divider)
+    { xCenter: -9.8, zTop: -495.6, yTop: 23.6, yBot: -0.6, topWidth: 3.2, v0Core: 3.15, vy0: 1.55, widthSpread: 0.24, layerOffsetZ: 0.0, fluteAmp: 0.32, seed: 1.41, speed: 0.98, op: 0.92, veil: 0.0 },
+    // Stream 2 (West-Center main torrent between x=-7.4 & x=-2.0 basalt dividers -> hits y=11.4 basalt shelf & plunges!)
+    { xCenter: -4.7, zTop: -496.0, yTop: 24.62, yBot: 10.6, topWidth: 4.1, v0Core: 3.75, vy0: 1.75, widthSpread: 0.18, layerOffsetZ: 0.10, fluteAmp: 0.40, seed: 2.35, speed: 1.06, op: 0.98, veil: 0.0 },
+    { xCenter: -4.7, zTop: -492.4, yTop: 12.1, yBot: -0.6, topWidth: 4.3, v0Core: 3.85, vy0: 1.92, widthSpread: 0.22, layerOffsetZ: 0.12, fluteAmp: 0.42, seed: 7.11, speed: 1.14, op: 0.97, veil: 0.0 },
+    { xCenter: -4.7, zTop: -492.2, yTop: 12.0, yBot: -0.6, topWidth: 4.5, v0Core: 4.45, vy0: 1.80, widthSpread: 0.28, layerOffsetZ: 0.30, fluteAmp: 0.34, seed: 7.45, speed: 1.20, op: 0.48, veil: 1.0 },
+    // Stream 3 (Central HERO torrent between x=-2.0 & x=+3.6 basalt dividers -> boldest arched Bernoulli nappe!)
+    { xCenter: 0.8, zTop: -496.1, yTop: 24.62, yBot: 9.6, topWidth: 4.4, v0Core: 4.05, vy0: 1.80, widthSpread: 0.20, layerOffsetZ: 0.16, fluteAmp: 0.44, seed: 3.17, speed: 1.10, op: 0.98, veil: 0.0 },
+    { xCenter: 0.8, zTop: -492.0, yTop: 11.1, yBot: -0.6, topWidth: 4.6, v0Core: 4.25, vy0: 1.98, widthSpread: 0.24, layerOffsetZ: 0.18, fluteAmp: 0.46, seed: 8.59, speed: 1.18, op: 0.98, veil: 0.0 },
+    { xCenter: 0.8, zTop: -491.8, yTop: 11.0, yBot: -0.6, topWidth: 4.9, v0Core: 4.85, vy0: 1.85, widthSpread: 0.30, layerOffsetZ: 0.36, fluteAmp: 0.38, seed: 8.93, speed: 1.24, op: 0.50, veil: 1.0 },
+    // Stream 4 (East-Center torrent between x=+3.6 & x=+8.4 basalt dividers!)
+    { xCenter: 6.0, zTop: -495.8, yTop: 24.45, yBot: 10.8, topWidth: 3.6, v0Core: 3.65, vy0: 1.70, widthSpread: 0.18, layerOffsetZ: 0.08, fluteAmp: 0.38, seed: 4.03, speed: 1.04, op: 0.97, veil: 0.0 },
+    { xCenter: 6.0, zTop: -492.2, yTop: 12.2, yBot: -0.6, topWidth: 3.9, v0Core: 3.75, vy0: 1.90, widthSpread: 0.22, layerOffsetZ: 0.12, fluteAmp: 0.40, seed: 9.27, speed: 1.14, op: 0.96, veil: 0.0 },
+    // Stream 5 (Far East stepped lacy cliff cascade between x=+8.4 basalt divider & x=+14.4 cliff!)
+    { xCenter: 10.8, zTop: -494.8, yTop: 22.8, yBot: -0.6, topWidth: 3.0, v0Core: 3.05, vy0: 1.50, widthSpread: 0.24, layerOffsetZ: 0.0, fluteAmp: 0.30, seed: 5.23, speed: 0.96, op: 0.90, veil: 0.0 },
   ];
 
   const disposables = [];
@@ -2337,11 +2480,11 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
           vec3 p = position;
           float r = uv.y;
           float ang = uv.x * 6.28318;
-          // Multi-lobed jagged hydraulic-jump boiling turbulence (NEVER a smooth uniform hillock!)
-          float lobe = sin(ang * 4.0 + uTime * 3.4) * 0.42 + cos(ang * 7.0 - uTime * 5.6 + r * 6.0) * 0.34;
-          float surge = sin(r * 13.0 - uTime * 8.6 + lobe * 2.4) * 0.48 + cos(ang * 11.0 + uTime * 6.8) * 0.24;
-          p.y += (surge + lobe * 0.35) * (1.0 - smoothstep(0.55, 1.0, r));
-          p.y = max(p.y, -0.08);
+          // Smooth organic churning boil displacement (ZERO spiky triangular mountain peaks!)
+          float lobe = sin(ang * 3.0 + uTime * 2.6) * 0.14 + cos(ang * 5.0 - uTime * 4.2 + r * 4.0) * 0.10;
+          float surge = sin(r * 7.5 - uTime * 6.4 + lobe * 2.0) * 0.14;
+          p.y += (surge + lobe * 0.45) * (1.0 - smoothstep(0.45, 1.0, r));
+          p.y = max(p.y, -0.06);
           vec4 wp = modelMatrix * vec4(p, 1.0);
           vWPos = wp.xyz;
           vNorm = normalize(mat3(modelMatrix) * normal);
@@ -2371,23 +2514,27 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
           float n2 = texture(uCcdNoise, p * 0.68 + vec2(t * 0.38, -t * 1.35)).a;
           float n3 = texture(uCcdNoise, vec2(vUv.x * 5.0, r * 3.8 - t * 1.65)).b;
 
-          // High-contrast frothy lace cutout so churning aerated spray has crisp dark-aqua troughs & golden sunlit peaks!
-          float billow = n1 * 0.42 + n2 * 0.42 + n3 * 0.38;
-          float radialFade = (1.0 - ss(0.28, 0.94, r + (n1 - 0.5) * 0.46 + (n2 - 0.5) * 0.26));
-          float alpha = clamp(radialFade * ss(0.40, 0.86, billow) * 0.86, 0.0, 0.86);
+          // Ragged frothy cellular lace cutout + vertical waterline feather (ZERO hard rear seam from overhead!)
+          float cellLace = pow(1.0 - abs(n1 * 2.0 - 1.0), 1.35) * 0.55 + n2 * 0.45;
+          float billow = n1 * 0.36 + n2 * 0.36 + n3 * 0.34 + cellLace * 0.28;
+          float radialFade = (1.0 - ss(0.14, 0.84, r + (n1 - 0.5) * 0.72 + (n2 - 0.5) * 0.42));
+          float zFeather = ss(-491.6, -489.2, vWPos.z);
+          float alpha = clamp(radialFade * zFeather * ss(0.46, 0.92, billow) * 0.80, 0.0, 0.80);
           if (alpha < 0.015) discard;
 
           vec3 V = normalize(uCamPos - vWPos);
-          vec3 N = normalize(vNorm + vec3((n2 - 0.5) * 0.88, 0.18, (n1 - 0.5) * 0.88));
+          vec3 N = normalize(vNorm + vec3((n2 - 0.5) * 0.95, 0.22, (n1 - 0.5) * 0.95));
           vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
           vec3 actSunDir = normalize(mix(CCD_SUN, fdSunDir, uForestDrive));
-          vec3 wfSun = mix(CCD_SUNC, vec3(1.86, 1.26, 0.78), uForestDrive);
-          float ndl = max(dot(N, actSunDir) * 0.58 + 0.42, 0.0);
-          float mie = pow(max(dot(-V, actSunDir), 0.0), 3.6) * 0.36;
+          vec3 wfSun = mix(vec3(1.36, 1.38, 1.42), vec3(1.56, 1.24, 0.94), uForestDrive);
+          float ndl = max(dot(N, actSunDir) * 0.56 + 0.44, 0.0);
+          float topLight = clamp(vNorm.y * 0.55 + 0.45, 0.0, 1.0);
+          float mie = pow(max(dot(-V, actSunDir), 0.0), 3.6) * 0.34;
 
-          vec3 aquaBase = mix(vec3(0.18, 0.56, 0.64), vec3(0.22, 0.30, 0.34), uForestDrive) * (0.62 + 0.44 * ndl);
-          vec3 foamTop = vec3(0.95, 0.98, 1.0) * wfSun * (0.58 + 0.48 * ndl);
-          vec3 col = mix(aquaBase, foamTop, ss(0.30, 0.78, billow + (1.0 - r) * 0.26));
+          // Crisp luminous whitewater splash boil (NEVER dark muddy grey spikes!)
+          vec3 shadowBase = mix(vec3(0.56, 0.66, 0.72), vec3(0.58, 0.54, 0.52), uForestDrive) * (0.72 + 0.32 * ndl);
+          vec3 foamTop = vec3(0.98, 0.99, 1.0) * wfSun * (0.68 + 0.38 * ndl * topLight);
+          vec3 col = mix(shadowBase, foamTop, ss(0.22, 0.74, billow * 0.78 + topLight * 0.40));
           col += wfSun * mie;
 
           float dist = length(uCamPos - vWPos);
@@ -2402,13 +2549,13 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
     attachSharedUniforms(moundMat, sharedUniforms);
     disposables.push(moundMat);
 
+    // Unified wide ragged boiling whitewater crash apron + subtle mid-ledge splashes (ZERO separate round snowball blobs!)
     const moundSpecs = [
-      // Grand Headwaters Main Plunge Hydraulic Jump (crisp low-profile churning boil, maxH = 1.65m!)
-      [0.0, -0.05, -487.0, 10.6, 5.4, 1.65],
-      // Grand Headwaters Mid-Cliff Rock Ledge Rebound Boil (y = 10.6, z = -492.4)
-      [0.0, 10.55, -492.4, 7.2, 2.8, 1.35],
-      // Estuary West-Cliff Cascade Plunge Jump (x = -24.0, z = -144.2)
-      [-24.0, -0.05, -144.2, 5.8, 3.4, 1.15],
+      [0.4, -0.1, -488.2, 12.6, 4.4, 2.05],
+      [-4.7, 11.4, -492.4, 3.0, 1.5, 0.95],
+      [0.8, 10.2, -492.0, 3.4, 1.7, 1.10],
+      [6.0, 11.6, -492.2, 2.8, 1.5, 0.90],
+      [-24.2, -0.08, -144.4, 4.8, 2.8, 1.35],
     ];
     for (const [mx, my, mz, rx, rz, mh] of moundSpecs) {
       const mGeo = buildHydraulicJumpMoundGeo(mx, my, mz, rx, rz, mh);
@@ -3080,30 +3227,43 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         vec2 p = vWPos.xz;
         float t = uTime;
 
-        // A. Dual Waterfall Hydraulic-Jump Plunge Boils (Estuary Cascade + Grand Headwaters Cascade at z = -486.6!)
-        vec2 dp1 = (p - vec2(-24.0, -144.2)) * vec2(0.14, 0.20);
-        vec2 dp2 = (p - vec2(0.0, -486.6)) * vec2(0.064, 0.095);
-        float er1 = length(dp1);
-        float er2 = length(dp2);
-        float er = min(er1, er2);
-        float churn1 = texture(uCcdNoise, p * 0.14 + vec2(0.0, -t * 0.62)).b;
-        float churn2 = texture(uCcdNoise, p * 0.34 + vec2(t * 0.24, -t * 0.95)).a;
-        float boil = exp(-er * er * 1.15) * (0.55 + 0.98 * churn1) * (0.58 + 0.68 * churn2);
-        float foamBreak = ss(0.22, 0.74, churn1 * 0.62 + churn2 * 0.68);
-        // Pure radially-advected turbulent hydraulic-jump foam lace (ZERO geometric concentric bullseye rings!)
-        vec2 radVec = er2 < er1 ? dp2 : dp1;
-        vec2 radDir = radVec / max(er, 0.001);
-        float radFlow1 = texture(uCcdNoise, p * 0.19 - radDir * t * 0.85 + vec2(churn1 * 0.25)).b;
-        float radFlow2 = texture(uCcdNoise, p * 0.46 - radDir * t * 1.45 - vec2(churn2 * 0.22)).a;
-        float ring = ss(0.28, 0.78, radFlow1 * 0.58 + radFlow2 * 0.62)
-          * ss(0.18, 0.88, er) * exp(-max(er - 0.65, 0.0) * 1.45) * foamBreak * 0.85;
+        // A. Houdini Wide-Line Waterfall Plunge Foam Apron with BOUNDED 2-Phase Flowmap Advection (ZERO radial spoke stretching!)
+        float ph0 = fract(t * 0.46);
+        float ph1 = fract(t * 0.46 + 0.5);
+        float phBl = abs(2.0 * ph0 - 1.0);
 
-        // Swirling aerated downstream foam plume rushing 34m out of Grand Headwaters Plunge Pool toward Steel Bridge!
-        float headTailZ = ss(-489.0, -482.0, p.y) * (1.0 - ss(-468.0, -450.0, p.y));
-        float headTailX = exp(-pow(p.x * 0.088, 2.0));
-        float headPlumeN = texture(uCcdNoise, p * vec2(0.16, 0.09) + vec2(sin(p.y * 0.14 + churn1 * 2.0) * 0.12, -t * 0.58)).b
-          * texture(uCcdNoise, p * 0.44 + vec2(-t * 0.12, -t * 0.92)).a;
-        float headTrail = headTailZ * headTailX * ss(0.18, 0.58, headPlumeN) * 0.78;
+        vec2 c1 = vec2(clamp(p.x, -27.2, -20.8), -144.6);
+        vec2 c2 = vec2(clamp(p.x, -10.5, 10.5), -487.8);
+        vec2 v1 = p - c1;
+        vec2 v2 = p - c2;
+        float d1 = length(v1 * vec2(0.16, 0.22));
+        float d2 = length(v2 * vec2(0.088, 0.115));
+        float er = min(d1, d2);
+        vec2 activeV = d2 < d1 ? v2 : v1;
+        // Outward + downstream surge vector (nonzero everywhere -> ZERO pole!)
+        vec2 flowDir = normalize(vec2(activeV.x * 0.55, max(activeV.y, 0.0) + 3.2));
+
+        float churn1 = mix(
+          texture(uCcdNoise, p * 0.15 - flowDir * ph0 * 0.48).b,
+          texture(uCcdNoise, p * 0.15 - flowDir * ph1 * 0.48 + vec2(0.37, 0.61)).b,
+          phBl
+        );
+        float churn2 = mix(
+          texture(uCcdNoise, p * 0.36 - flowDir * ph0 * 0.68).a,
+          texture(uCcdNoise, p * 0.36 - flowDir * ph1 * 0.68 + vec2(0.53, 0.19)).a,
+          phBl
+        );
+        // Ridged cellular whitewater lace webs (matches Houdini plunge pool foam web!)
+        float cellWeb = pow(1.0 - abs(churn1 * 2.0 - 1.0), 1.4) * 0.62 + churn2 * 0.52;
+        float boil = exp(-er * er * 1.15) * (0.55 + 0.95 * churn1) * (0.52 + 0.72 * churn2);
+        float ring = ss(0.32, 0.80, cellWeb) * ss(0.14, 0.75, er) * exp(-max(er - 0.55, 0.0) * 1.25) * 0.92;
+
+        // Swirling aerated downstream cellular foam plume rushing 36m out of Grand Headwaters Plunge Pool toward Steel Bridge!
+        float headTailZ = ss(-489.0, -482.0, p.y) * (1.0 - ss(-464.0, -448.0, p.y));
+        float headTailX = exp(-pow(p.x * 0.082, 2.0));
+        float headPlumeN = texture(uCcdNoise, p * vec2(0.18, 0.10) + vec2(sin(p.y * 0.14 + churn1 * 2.0) * 0.12, -t * 0.52)).b
+          * texture(uCcdNoise, p * 0.46 + vec2(-t * 0.10, -t * 0.84)).a;
+        float headTrail = headTailZ * headTailX * ss(0.16, 0.54, headPlumeN) * 0.86;
 
         // Subtle frothy downstream drift near estuary cascade
         float tailZ = ss(-146.0, -141.0, p.y) * (1.0 - ss(-134.0, -118.0, p.y));
@@ -3121,12 +3281,12 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
 
         // Softly mask plunge foam against dry shoreline rocks/cliff wall so there is NEVER a flat polygon cutoff edge!
         float openWaterMask = 1.0 - ss(-0.35, 0.18, vShoreH);
-        float alpha = clamp((boil * 1.15 + ring * 0.58 + trail) * openWaterMask + surf, 0.0, 0.92);
+        float alpha = clamp((boil * 1.18 + ring * 0.72 + trail) * openWaterMask + surf, 0.0, 0.92);
         if (alpha < 0.015) discard;
 
-        vec3 baseFoam = mix(vec3(0.36, 0.76, 0.80), vec3(0.44, 0.40, 0.38), uForestDrive);
-        vec3 brightFoam = mix(vec3(1.08, 1.15, 1.20), vec3(1.18, 0.92, 0.68), uForestDrive);
-        vec3 col = mix(baseFoam, brightFoam, clamp(boil * 0.95 + surf * 0.8 + 0.24, 0.0, 1.0));
+        vec3 baseFoam = mix(vec3(0.46, 0.62, 0.68), vec3(0.46, 0.44, 0.46), uForestDrive);
+        vec3 brightFoam = mix(vec3(1.06, 1.10, 1.14), vec3(1.16, 1.02, 0.88), uForestDrive);
+        vec3 col = mix(baseFoam, brightFoam, clamp(boil * 0.95 + ring * 0.75 + surf * 0.8 + 0.22, 0.0, 1.0));
         float dist = length(uCamPos - vWPos);
         col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
         vec3 skyHorizon = mix(mix(vec3(0.26, 0.56, 0.80), vec3(0.68, 0.42, 0.20), uForestDrive), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
@@ -3143,12 +3303,8 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
   group.add(foamMesh);
   disposables.push(foamGeo, foamMat);
 
-  // 3. 14,000 True Ballistic Drag-Physics Particles:
-  //    - Free-falling Bernoulli nappe water clumps detaching under g = 9.81 m/s^2
-  //    - Drag-integrated radial impact splash crowns (p = p0 + v0*(1-e^-kt)/k - g/k*(t-(1-e^-kt)/k))
-  //    - Volumetric fractal cloud-noise mist billows with golden sunset Mie scattering (ZERO flat circular dots!)
-  //    - Whitewater rapids & brink spray
-  const MAX_PARTICLES = 14000;
+  // 3. 20,000 HOUDINI WHITEWATER PARTICLES (FLIP Falling Clumps + Ballistic Splash Crowns + Billowing Volumetric Base Mist Clouds!)
+  const MAX_PARTICLES = 20000;
   const seeds = new Float32Array(MAX_PARTICLES * 4);
   const pPos = new Float32Array(MAX_PARTICLES * 3);
   const rng = createRng(991732);
@@ -3179,7 +3335,7 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
       uniform float uTime;
       uniform vec3 uCamPos;
       uniform float uPixelScale;
-      out float vKind;     // 0 = fine ballistic droplet, 1 = falling Bernoulli water clump, 2 = volumetric fractal mist billow
+      out float vKind;     // 0 = crisp ballistic splash droplet, 1 = falling Houdini FLIP clump, 2 = billowing volumetric mist cloud
       out float vAlpha;
       out float vSunBoost;
       out vec2 vNoiseSeed;
@@ -3192,7 +3348,7 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         return fract(x * (x + x));
       }
 
-      // Exact analytic ballistic integration with quadratic/linear aerodynamic drag k:
+      // Exact analytic ballistic integration with aerodynamic drag k:
       //   p(t) = p0 + v0 * ((1 - exp(-k*t)) / k) - (g/k) * (t - (1 - exp(-k*t)) / k) * yHat
       vec3 ballisticDrag(vec3 p0, vec3 v0, float t, float k, float g) {
         float ek = (1.0 - exp(-k * t)) / max(k, 0.001);
@@ -3216,29 +3372,35 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         float al;
         float kind = 0.0;
 
-        if (zPick < 0.24) {
-          // A. FREE-FALLING BERNOULLI WATERFALL CLUMPS & DETACHED AERATED SPRAY (exact g = 9.81 m/s^2!)
-          //    Peel directly off the Grand Headwaters (78%) & Estuary (22%) Bernoulli parabolic nappes!
-          float isGrand = step(0.22, u);
+        if (zPick < 0.28) {
+          // A. FREE-FALLING HOUDINI FLIP WATER CLUMPS & BROKEN TENDRILS (exact g = 9.81 m/s^2!)
+          //    Spawned directly along the 6 rock-parted Grand Headwaters streams (80%) & Estuary cascade (20%)!
+          float isGrand = step(0.20, u);
+          // Pick one of our EXACT 5 separated rock-parted stream channels (-9.8, -4.7, +0.8, +6.0, +10.8)
+          float slot = floor(w * 5.0);
+          float streamX =
+            slot < 0.5 ? -9.8 :
+            slot < 1.5 ? -4.7 :
+            slot < 2.5 ?  0.8 :
+            slot < 3.5 ?  6.0 : 10.8;
           float sx = (s.y * 2.0 - 1.0);
-          float v0Core = mix(3.2, 4.15, isGrand);
-          float v0 = v0Core * sqrt(max(0.26, 1.0 - 0.50 * sx * sx)) * (0.88 + 0.34 * s.w);
-          float vy0 = mix(1.5, 1.85, isGrand);
-          float dropH = mix(15.6, 24.6, isGrand);
+          float v0Core = mix(3.2, 3.65, isGrand);
+          float v0 = v0Core * (0.86 + 0.28 * s.w);
+          float vy0 = mix(1.5, 1.75, isGrand);
+          float dropH = mix(15.6, 24.4, isGrand);
           float tMax = (-vy0 + sqrt(vy0 * vy0 + 2.0 * 9.81 * dropH)) / 9.81;
           float age = fract(t / tMax + s.x) * tMax;
           float f = age / tMax;
 
-          float x0 = mix(-24.0, 0.0, isGrand) + sx * mix(2.7, 5.2, isGrand);
-          float y0 = mix(15.6, 24.55, isGrand);
-          float z0 = mix(-150.6, -495.5, isGrand);
-          // Slight aerodynamic drag causes detached clumps to fan slightly outward in X & Z during free-fall
-          float aeroDrag = 0.16 + 0.28 * w;
-          p = ballisticDrag(vec3(x0, y0, z0), vec3(sx * (0.4 + 0.8 * v), -vy0, v0), age, aeroDrag, 9.81);
+          float x0 = mix(-24.2 + sx * 2.6, streamX + sx * 1.15, isGrand);
+          float y0 = mix(15.6, 24.4, isGrand);
+          float z0 = mix(-150.6, -495.8, isGrand);
+          float aeroDrag = 0.14 + 0.26 * v;
+          p = ballisticDrag(vec3(x0, y0, z0), vec3(sx * (0.35 + 0.55 * v), -vy0, v0), age, aeroDrag, 9.81);
           p.y = max(-0.2, p.y);
-          kind = step(0.45, s.z); // Mix of stretched falling water globules (kind=1) and fine glittering spray (kind=0)
-          sizeM = kind > 0.5 ? (0.34 + 0.52 * s.w) * (0.65 + 0.55 * f) : (0.06 + 0.12 * s.w);
-          al = (kind > 0.5 ? 0.34 : 0.76) * smoothstep(0.03, 0.18, f) * (1.0 - smoothstep(0.84, 1.0, f));
+          kind = step(0.46, s.z);
+          sizeM = kind > 0.5 ? (0.32 + 0.48 * s.w) * (0.65 + 0.55 * f) : (0.042 + 0.080 * s.w);
+          al = (kind > 0.5 ? 0.34 : 0.78) * smoothstep(0.03, 0.16, f) * (1.0 - smoothstep(0.84, 1.0, f));
         } else if (zPick < 0.42) {
           // B. WHITEWATER RAPIDS & WATERFALL BRINK SPRAY (30m boulder chute z = -524..-495.2)
           float isMist = step(s.z, 0.36);
@@ -3253,55 +3415,58 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
           float rSurfY = mix(24.52, 25.44, rt);
           float rx = rCx + (s.y - 0.5) * rHw * 1.6;
           if (isMist > 0.5) {
-            p = vec3(rx + sin(t * 1.0 + s.w * 18.0) * 0.7, rSurfY + 0.25 + f * (2.8 + 2.6 * w), rz + f * (4.8 + 3.4 * v));
+            p = vec3(rx + sin(t * 1.0 + s.w * 18.0) * 0.7, rSurfY + 0.25 + f * (2.6 + 2.4 * w), rz + f * (4.6 + 3.2 * v));
             sizeM = (1.6 + 2.4 * s.w) * (0.55 + 0.85 * f);
-            al = 0.095 * smoothstep(0.0, 0.20, f) * (1.0 - smoothstep(0.45, 1.0, f));
+            al = 0.085 * smoothstep(0.0, 0.20, f) * (1.0 - smoothstep(0.45, 1.0, f));
           } else {
             p = ballisticDrag(vec3(rx, rSurfY + 0.08, rz), vec3((w - 0.5) * 2.2, 2.2 + 2.8 * s.w, 4.6 + 3.4 * v), age, 0.55, 9.81);
             p.y = max(rSurfY - 0.1, p.y);
-            sizeM = 0.045 + 0.085 * s.w * s.w;
+            sizeM = 0.042 + 0.078 * s.w * s.w;
             al = 0.72 * smoothstep(0.0, 0.12, f) * (1.0 - smoothstep(0.58, 1.0, f));
           }
         } else {
-          // C. HYDRAULIC-JUMP IMPACT SPLASH CROWNS (76%) & DELICATE TRANSLUCENT FRACTAL MIST AURA (24%)
-          //    Balanced so the roaring fluted Bernoulli waterfall & ballistic splash arcs shine in razor-sharp clarity!
-          float isHead = step(0.32, h1(s.x * 19.3 + s.z * 7.1));
-          float isMist = step(s.z, 0.24);
+          // C. TIGHT SCULPTED HOUDINI BASE SPLASH CLOUDS (34%) & EXPLOSIVE IMPACT SPLASH BURSTS (66%)!
+          //    Tightly focused around the wet black talus impact rocks (z = -489..-483, height 0..5.2m) so rolling crash
+          //    clouds hug the rocky impact base while keeping separated waterfall streams & plunge pool 100% razor-sharp!
+          float isHead = step(0.24, h1(s.x * 19.3 + s.z * 7.1));
+          float isMist = step(s.z, 0.34);
           kind = isMist > 0.5 ? 2.0 : 0.0;
-          float onLedge = step(0.72, u);
-          float wfBaseX = mix(-24.0, 0.0, isHead);
-          float wfBaseZ = mix(-144.2, -486.6, isHead) - (onLedge > 0.5 ? 4.8 : 0.0);
-          float wfSpread = mix(1.0, 1.65, isHead);
-          float y0 = onLedge > 0.5 ? mix(7.2, 11.4, isHead) : 0.15;
+          float onLedge = step(0.82, u);
+          float wfBaseX = mix(-24.2, 0.0, isHead);
+          float wfBaseZ = mix(-144.4, -487.4, isHead) - (onLedge > 0.5 ? 4.4 : 0.0);
+          float wfSpread = mix(0.82, 1.50, isHead);
+          float y0 = onLedge > 0.5 ? mix(7.2, 11.0, isHead) : 0.75;
 
           if (isMist > 0.5) {
-            // Delicate sunlit mist aura hovering low around the plunge boil — NEVER obscuring the waterfall core!
-            float T = 3.2 + 2.8 * v;
+            float T = 2.6 + 2.6 * v;
             float age = fract(t / T + s.x) * T;
             float f = age / T;
-            float lat = (s.y - 0.5) * (onLedge > 0.5 ? 8.5 : 12.5) * wfSpread;
+            // Cluster mist directly over the 5 active impact spots (x ∈ [-10.5..+10.5]), drifting softly ABOVE rocks!
+            float lat = (s.y - 0.5) * (onLedge > 0.5 ? 7.5 : 13.0) * wfSpread;
+            float riseH = onLedge > 0.5 ? 2.4 : (2.4 + 3.6 * w);
+            float forwardDrift = onLedge > 0.5 ? (2.2 + 2.8 * v) : (2.4 + 5.0 * v);
             p = vec3(
-              wfBaseX + lat * (0.68 + 0.55 * f) + sin(t * 0.75 + s.w * 20.0 + f * 3.2) * 1.25,
-              y0 + f * (onLedge > 0.5 ? 3.8 : 7.8) * (0.45 + 0.65 * w),
-              wfBaseZ + f * (5.5 + 8.5 * v) + cos(t * 0.62 + s.y * 16.0) * 0.90
+              wfBaseX + lat * (0.76 + 0.28 * f) + sin(t * 0.95 + s.w * 20.0 + f * 3.2) * 0.85,
+              y0 + sin(min(f * 1.35, 1.0) * 1.5708) * riseH * (0.45 + 0.55 * (1.0 - f * 0.35)),
+              wfBaseZ + pow(f, 0.82) * forwardDrift + cos(t * 0.72 + s.y * 16.0) * 0.65
             );
-            sizeM = (1.6 + 2.4 * s.w) * (0.55 + 0.85 * f) * mix(1.0, 1.25, isHead);
-            al = 0.032 * smoothstep(0.0, 0.20, f) * (1.0 - smoothstep(0.36, 1.0, f));
+            sizeM = (1.15 + 1.85 * s.w) * (0.55 + 0.80 * f) * mix(0.82, 1.12, isHead);
+            al = (onLedge > 0.5 ? 0.028 : 0.036) * smoothstep(0.0, 0.18, f) * (1.0 - smoothstep(0.38, 1.0, f));
           } else {
-            // Real drag-integrated radial ballistic impact splash crowns bursting out of the 22.3 m/s plunge impact!
-            float T = 1.05 + 1.15 * v;
+            // Explosive high-energy radial ballistic splash crowns bursting off wet talus boulders!
+            float T = 0.95 + 1.10 * v;
             float age = fract(t / T + s.x) * T;
             float f = age / T;
-            float ang = (s.y - 0.5) * 2.85;
-            float lat = (w - 0.5) * (onLedge > 0.5 ? 8.8 : 12.4) * wfSpread;
-            float vy0 = (onLedge > 0.5 ? 4.4 : 8.4) * (0.45 + 0.88 * s.w) * mix(0.85, 1.20, isHead);
-            float vz0 = (3.8 + 6.8 * v) * mix(0.82, 1.18, isHead);
-            float vx0 = sin(ang) * (2.4 + 4.0 * u);
+            float ang = (s.y - 0.5) * 2.8;
+            float lat = (w - 0.5) * (onLedge > 0.5 ? 7.8 : 13.4) * wfSpread;
+            float vy0 = (onLedge > 0.5 ? 4.4 : 8.6) * (0.42 + 0.92 * s.w) * mix(0.82, 1.24, isHead);
+            float vz0 = (3.8 + 6.8 * v) * mix(0.80, 1.20, isHead);
+            float vx0 = sin(ang) * (2.2 + 3.8 * u);
             float dragK = 0.34 + 0.68 * (1.0 - s.w);
             p = ballisticDrag(vec3(wfBaseX + lat, y0, wfBaseZ), vec3(vx0, vy0, vz0), age, dragK, 9.81);
             p.y = max(-0.2, p.y);
             sizeM = 0.036 + 0.072 * s.w * s.w;
-            al = 0.68 * smoothstep(0.0, 0.08, f) * (1.0 - smoothstep(0.62, 1.0, f));
+            al = 0.78 * smoothstep(0.0, 0.08, f) * (1.0 - smoothstep(0.62, 1.0, f));
           }
         }
 
@@ -3310,7 +3475,7 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         vec4 clip = projectionMatrix * viewMatrix * vec4(p, 1.0);
         gl_Position = clip;
         float dist = max(clip.w, 0.5);
-        float maxPx = kind > 1.5 ? 92.0 : kind > 0.5 ? 20.0 : 5.6;
+        float maxPx = kind > 1.5 ? 74.0 : kind > 0.5 ? 22.0 : 5.4;
         float minPx = kind > 1.5 ? 6.0 : kind > 0.5 ? 2.2 : 1.2;
         gl_PointSize = clamp((sizeM * uPixelScale) / dist, minPx, maxPx);
         vKind = kind;
@@ -3335,36 +3500,40 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
       void main() {
         vec2 c = gl_PointCoord * 2.0 - 1.0;
         float shape;
+        float cloudShade = 1.0;
         if (vKind > 1.5) {
-          // Volumetric fractal cloud-billow mist puff (ZERO flat circular dots!)
+          // Billowing volumetric Houdini cumulus mist puff with cool shadowed underside & bright sunlit upper lobe!
           float r2 = dot(c, c);
           if (r2 > 1.0) discard;
-          float n1 = texture(uCcdNoise, gl_PointCoord * 0.72 + vNoiseSeed).b;
-          float n2 = texture(uCcdNoise, gl_PointCoord * 1.45 - vNoiseSeed * 1.3).a;
-          float puff = (0.45 + 0.85 * n1) * (0.55 + 0.65 * n2);
-          shape = exp(-r2 * 2.6) * (1.0 - r2) * puff;
+          float n1 = texture(uCcdNoise, gl_PointCoord * 0.76 + vNoiseSeed).b;
+          float n2 = texture(uCcdNoise, gl_PointCoord * 1.62 - vNoiseSeed * 1.3).a;
+          // Soft feathery cumulus-sculpted mist puff (ZERO hard round billboard outlines over rocks!)
+          float puff = smoothstep(0.18, 0.82, n1 * 0.62 + n2 * 0.52);
+          shape = exp(-r2 * 3.35) * (1.0 - r2) * puff;
+          // Volumetric top-down self-shadowing across each billowing cloud puff (gl_PointCoord.y = 0 at top, 1 at bottom!)
+          cloudShade = mix(0.66, 1.14, clamp((1.0 - gl_PointCoord.y) * 0.75 + n1 * 0.35, 0.0, 1.0));
         } else if (vKind > 0.5) {
-          // Vertically gravity-stretched falling Bernoulli water clump!
+          // Vertically gravity-stretched falling Houdini FLIP water clump!
           vec2 sc = vec2(c.x * 1.75, c.y * 0.85);
           float r2 = dot(sc, sc);
           if (r2 > 1.0) discard;
-          float n = texture(uCcdNoise, gl_PointCoord * 1.4 + vNoiseSeed).b;
-          shape = pow(1.0 - r2, 1.35) * (0.45 + 0.95 * n);
+          float n = texture(uCcdNoise, gl_PointCoord * 1.5 + vNoiseSeed).b;
+          shape = pow(1.0 - r2, 1.30) * (0.42 + 0.98 * n);
         } else {
-          // Ultra-fine vertically motion-streaked sparkling spray micro-droplet
+          // Crisp vertically motion-streaked sparkling splash micro-droplet
           vec2 sc = vec2(c.x * 1.45, c.y * 0.78);
           float r2 = dot(sc, sc);
           if (r2 > 1.0) discard;
-          shape = pow(1.0 - r2, 1.95);
+          shape = pow(1.0 - r2, 1.90);
         }
         float a = shape * vAlpha;
         if (a < 0.004) discard;
-        // Golden sunset Mie forward-scattering glow when mist/spray is backlit by the low sun!
+        // Natural pure white mist/spray with subtle warm golden backlit sunset rim (never flat orange-beige fog!)
         vec3 V = normalize(uCamPos - vWPos);
         vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
-        float mie = pow(max(dot(-V, fdSunDir), 0.0), 3.2) * uForestDrive;
-        vec3 mistCol = mix(vec3(0.88, 0.96, 0.99), vec3(1.18, 0.88, 0.62), clamp(uForestDrive * 0.55 + mie * 0.75, 0.0, 1.0)) * (0.92 + 0.18 * vSunBoost);
-        vec3 dropCol = mix(vec3(1.18, 1.24, 1.28), vec3(1.42, 1.12, 0.80), uForestDrive * 0.48 + mie * 0.52) * vSunBoost;
+        float mie = pow(max(dot(-V, fdSunDir), 0.0), 3.4) * uForestDrive;
+        vec3 mistCol = mix(vec3(0.90, 0.95, 0.99), vec3(1.08, 0.94, 0.82), clamp(uForestDrive * 0.34 + mie * 0.62, 0.0, 1.0)) * cloudShade * (0.92 + 0.14 * vSunBoost);
+        vec3 dropCol = mix(vec3(1.16, 1.20, 1.26), vec3(1.30, 1.14, 0.96), uForestDrive * 0.32 + mie * 0.55) * vSunBoost;
         vec3 col = vKind > 1.5 ? mistCol : dropCol;
         col *= mix(1.0, 0.24 + uLightning * 0.42, uStorm);
         fragColor = vec4(col, a);

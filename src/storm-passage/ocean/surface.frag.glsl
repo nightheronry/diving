@@ -101,34 +101,54 @@ void main() {
   float riverMask = clamp(max(mouthZ * mouthX, lakeZ * lakeX), 0.0, 1.0);
   float wfFoam = 0.0;
   if (riverMask > 0.005) {
-    // Radially-advected turbulent hydraulic-jump eddies & chaotic plunge boil (ZERO bullseye sine rings!)
-    // 1. West Estuary Coastal Tributary Cascade at (-24.0, -144.2)
-    vec2 wf1Vec = vWorld.xz - vec2(-24.0, -144.2);
+    // 2-PHASE BOUNDED FLOWMAP ADVECTION (Houdini/Valve standard):
+    // Phase wraps cleanly in [0..1) so UV offset NEVER grows unboundedly with uTime -> ZERO radial starburst spokes!
+    float ph0 = fract(uTime * 0.44);
+    float ph1 = fract(uTime * 0.44 + 0.5);
+    float phBlend = abs(2.0 * ph0 - 1.0); // 0 at ph0=0.5, 1 at ph0=0/1
+
+    // 1. West Estuary Coastal Tributary Cascade line source at x ∈ [-27..-21], z = -144.6
+    vec2 wf1Close = vec2(clamp(vWorld.x, -27.2, -20.8), -144.6);
+    vec2 wf1Vec = vWorld.xz - wf1Close;
     float wf1R = length(wf1Vec);
-    vec2 wf1Dir = wf1R > 0.08 ? (wf1Vec / wf1R) : vec2(0.0, 1.0);
-    float j1Env = exp(-wf1R * 0.13) * (1.0 - smoothstep(7.0, 20.0, wf1R));
-    vec2 j1ChopA = texture2D(uN2, vWorld.xz * 0.26 - wf1Dir * uTime * 0.72).rg - 0.5;
-    vec2 j1ChopB = texture2D(uN2, vWorld.xz * 0.64 - wf1Dir * uTime * 1.35 + vec2(0.31, -0.17)).rg - 0.5;
-    float j1FoamN = texture2D(uFoam, vWorld.xz * 0.095 - wf1Dir * uTime * 0.36).r;
-    ripSlope += (j1ChopA * 0.42 + j1ChopB * 0.28) * j1Env;
-    wfFoam += exp(-wf1R * 0.24) * (0.45 + 0.85 * j1FoamN) * smoothstep(0.18, 0.72, j1FoamN + exp(-wf1R * 0.38));
+    vec2 wf1Flow = normalize(wf1Vec + vec2(0.0, 2.6));
+    float j1Env = exp(-wf1R * 0.14) * (1.0 - smoothstep(7.0, 19.0, wf1R));
+    vec2 c1A = texture2D(uN2, vWorld.xz * 0.24 - wf1Flow * ph0 * 0.42).rg - 0.5;
+    vec2 c1B = texture2D(uN2, vWorld.xz * 0.24 - wf1Flow * ph1 * 0.42 + vec2(0.37, 0.61)).rg - 0.5;
+    float f1A = texture2D(uFoam, vWorld.xz * 0.13 - wf1Flow * ph0 * 0.46).r;
+    float f1B = texture2D(uFoam, vWorld.xz * 0.13 - wf1Flow * ph1 * 0.46 + vec2(0.41, 0.29)).r;
+    float f1 = mix(f1A, f1B, phBlend);
+    ripSlope += mix(c1A, c1B, phBlend) * 0.55 * j1Env;
+    wfFoam += exp(-wf1R * 0.22) * smoothstep(0.18, 0.74, f1 + exp(-wf1R * 0.38) * 0.62) * 1.15;
 
-    // 2. Colossal 26m Grand Headwaters Bernoulli Waterfall Plunge Pool at (0.0, -486.6)
-    vec2 wf2Vec = vWorld.xz - vec2(0.0, -486.6);
+    // 2. Grand Headwaters Houdini Multi-Stream Waterfall crash zone: wide line source x ∈ [-11.0..+11.0], z = -490.2
+    //    Eliminates single-point pole completely and surges whitewater organically across the rocky plunge amphitheater!
+    vec2 wf2Close = vec2(clamp(vWorld.x, -11.0, 11.0), -490.2);
+    vec2 wf2Vec = vWorld.xz - wf2Close;
     float wf2R = length(wf2Vec);
-    vec2 wf2Dir = wf2R > 0.08 ? (wf2Vec / wf2R) : vec2(0.0, 1.0);
-    float j2Env = exp(-wf2R * 0.068) * (1.0 - smoothstep(14.0, 38.0, wf2R));
-    // Multi-scale outward-advected turbulent chop (hydraulic jump dissipation into chaotic river ripples)
-    vec2 j2ChopA = texture2D(uN2, vWorld.xz * 0.18 - wf2Dir * uTime * 0.82).rg - 0.5;
-    vec2 j2ChopB = texture2D(uN2, vWorld.xz * 0.48 - wf2Dir * uTime * 1.55 + vec2(j2ChopA.y * 0.35, -j2ChopA.x * 0.35)).rg - 0.5;
-    vec2 j2ChopC = texture2D(uN2, vWorld.xz * 1.15 - wf2Dir * uTime * 2.15 + vec2(0.19, 0.43)).rg - 0.5;
-    ripSlope += (j2ChopA * 0.52 + j2ChopB * 0.40 + j2ChopC * 0.22) * j2Env;
+    // Smooth outward + downstream surge vector (nonzero everywhere -> ZERO singularity!)
+    vec2 wf2Flow = normalize(vec2(wf2Vec.x * 0.58, max(wf2Vec.y, 0.0) + 3.6));
+    float j2Env = exp(-wf2R * 0.075) * (1.0 - smoothstep(14.0, 36.0, wf2R));
 
-    float j2FoamA = texture2D(uFoam, vWorld.xz * 0.085 - wf2Dir * uTime * 0.42).r;
-    float j2FoamB = texture2D(uFoam, vWorld.xz * 0.21 - wf2Dir * uTime * 0.78 + vec2(j2ChopA.x * 0.28)).r;
-    float j2Lace = smoothstep(0.28, 0.78, j2FoamA * 0.58 + j2FoamB * 0.62);
-    // Tight boiling whitewater impact collar + organic lacy outward-drifting aerated froth!
-    wfFoam += exp(-wf2R * 0.16) * (0.55 + 0.85 * j2FoamA) + exp(-wf2R * 0.072) * j2Lace * 0.58;
+    // Dual-scale bounded 2-phase turbulent chop (crisp natural water disturbance, zero stretched spokes!)
+    vec2 j2A0 = texture2D(uN2, vWorld.xz * 0.22 - wf2Flow * ph0 * 0.44).rg - 0.5;
+    vec2 j2A1 = texture2D(uN2, vWorld.xz * 0.22 - wf2Flow * ph1 * 0.44 + vec2(0.37, 0.61)).rg - 0.5;
+    vec2 j2B0 = texture2D(uN2, vWorld.xz * 0.56 - wf2Flow * ph0 * 0.58 + vec2(0.19, 0.43)).rg - 0.5;
+    vec2 j2B1 = texture2D(uN2, vWorld.xz * 0.56 - wf2Flow * ph1 * 0.58 + vec2(0.67, 0.13)).rg - 0.5;
+    vec2 j2Chop = mix(j2A0, j2A1, phBlend) * 0.58 + mix(j2B0, j2B1, phBlend) * 0.38;
+    ripSlope += j2Chop * j2Env;
+
+    // High-contrast Houdini cellular whitewater foam webs surging out from the impact zone & fading into dark glossy plunge water!
+    float fm0 = texture2D(uFoam, vWorld.xz * 0.125 - wf2Flow * ph0 * 0.48 + j2Chop * 0.18).r;
+    float fm1 = texture2D(uFoam, vWorld.xz * 0.125 - wf2Flow * ph1 * 0.48 + j2Chop * 0.18 + vec2(0.41, 0.29)).r;
+    float fmFine0 = texture2D(uFoam, vWorld.xz * 0.30 - wf2Flow * ph0 * 0.64).r;
+    float fmFine1 = texture2D(uFoam, vWorld.xz * 0.30 - wf2Flow * ph1 * 0.64 + vec2(0.53, 0.17)).r;
+    float fmBase = mix(fm0, fm1, phBlend);
+    float fmFine = mix(fmFine0, fmFine1, phBlend);
+    float cellWeb = smoothstep(0.36, 0.82, fmBase * 0.58 + fmFine * 0.56);
+    float crashBoil = exp(-wf2R * 0.21) * (0.72 + 0.55 * fmBase);
+    float driftWeb = exp(-wf2R * 0.078) * cellWeb * 0.86;
+    wfFoam += crashBoil + driftWeb;
 
     // Gentle capillary micro-ripples ported from land.glsl lake() for crisp vertical molten-gold sun shimmer!
     vec2 flowUv = vWorld.xz * vec2(0.18, 0.34) + vec2(0.02 * uTime, -0.14 * uTime);
