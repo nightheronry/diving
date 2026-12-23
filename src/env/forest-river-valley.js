@@ -12,6 +12,7 @@ import {
   inflowSurfaceY,
   isInsideAlpineVillage,
   isInsidePiscineFootprint,
+  isOnCarriageRoad,
   okinawaHeight,
   rapidsCenterX,
   rapidsHalfWidth,
@@ -1695,13 +1696,14 @@ function buildScenicHighwayAndBridge(sharedUniforms) {
       prevRailL = null;
     }
 
-    if (onTurn || onBridge) {
+    const inCarriageGap = onTurn && t >= 0.862 && t <= 0.896;
+    if ((onTurn || onBridge) && !inCarriageGap) {
       const rpR = p.clone().addScaledVector(rVec, halfW + 0.26).add(new THREE.Vector3(0, 0.90, 0));
       if (prevRailR) {
         acc.addBeam(prevRailR.x, prevRailR.y, prevRailR.z, rpR.x, rpR.y, rpR.z, 0.18, 0.26, cedar, 4, 0.90);
         acc.addBeam(prevRailR.x, prevRailR.y - 0.22, prevRailR.z, rpR.x, rpR.y - 0.22, rpR.z, 0.06, 0.16, iron, 5, 0.85);
       }
-      if (i % 2 === 0) acc.addBeam(rpR.x, rpR.y - 1.2, rpR.z, rpR.x, rpR.y + 0.16, rpR.z, 0.22, 0.22, cedar, 4, 0.82);
+      if (i % 2 === 0 || !prevRailR) acc.addBeam(rpR.x, rpR.y - 1.2, rpR.z, rpR.x, rpR.y + 0.16, rpR.z, 0.22, 0.22, cedar, 4, 0.82);
       prevRailR = rpR;
     } else {
       prevRailR = null;
@@ -2655,6 +2657,8 @@ export function compileForestRiverValley(sharedUniforms) {
     // Keep the 30m Whitewater Rapids Spillway Gorge & Elevated Alpine Headwaters Lake water 100% clear of trees!
     if (z <= -494.0 && z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.2) return false;
     if (z <= -514.0 && okinawaHeight(x, z) < ALPINE_LAKE_Y + 0.9) return false;
+    // Keep Abandoned Overgrown Carriage Road corridor clear of blocking trunks (trees frame the verge right outside!)
+    if (isOnCarriageRoad(x, z, 4.95)) return false;
     return true;
   };
   const isOverTunnelCap = (x, z) => x < -24.5 && x > -63.0 && Math.abs(z - BRIDGE_Z) < 23.0;
@@ -2789,6 +2793,7 @@ export function compileForestRiverValley(sharedUniforms) {
     if (z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.4) continue;
     if (z <= -594.0 && Math.abs(x - inflowCenterX(z)) < inflowHalfWidth(z) + 4.0) continue;
     if (isInsideAlpineVillage(x, z, 3.0, 3.0)) continue;
+    if (isOnCarriageRoad(x, z, 4.95)) continue;
     const h = okinawaHeight(x, z);
     if (h < ALPINE_LAKE_Y + 1.15 || h > 33.5) continue;
     // Keep western sunset sightline low & airy so golden sun & 39-summit glacier peaks stay 100% open!

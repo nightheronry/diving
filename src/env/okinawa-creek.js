@@ -427,6 +427,115 @@ export function isInsideAlpineVillage(x, z, padX = 0.0, padZ = 0.0) {
   );
 }
 
+// ============================================================================
+// Abandoned Overgrown Medieval Carriage Road (廢棄馬車路・荒煙蔓草)
+// Connects Northern Bridge R=16m Highway Outer Shoulder (18.8, 10.92, -451.2)
+// up through the forested hillside & alpine lakeside cove straight into
+// Saint-Ormes Village South Entrance Lane (89.6, 26.35, -557.5)!
+// ============================================================================
+export const CARRIAGE_ROAD_CTRL = [
+  [18.6, 10.94, -450.8], // u=0.00: Flush into R=16m asphalt highway outer shoulder
+  [23.8, 12.60, -461.2], // u=0.10: Sweeps off highway onto mossy wooded slope
+  [30.0, 15.65, -474.0], // u=0.20: Climbs gently past plunge cliff rim
+  [36.2, 19.55, -488.2], // u=0.30: Bends along conifer ridge above waterfall
+  [42.8, 23.85, -502.5], // u=0.40: Mossy sunken hollow-way rising onto plateau
+  [50.8, 26.65, -516.5], // u=0.50: Crests dry (+1.20m above lake!) onto Alpine Lake rim
+  [60.2, 26.95, -530.5], // u=0.60: Dry lakeside bluff overlook (abandoned horse cart bend!)
+  [70.4, 26.85, -540.5], // u=0.70: Curves East (+X) around rocky south lakeside cape
+  [80.2, 26.55, -544.5], // u=0.80: Runs along southern stone wall of Saint-Ormes
+  [89.4, 26.35, -547.0], // u=0.90: Enters twin moss-draped Village South Gate Pillars
+  [89.6, 26.35, -558.5], // u=1.00: Merges seamlessly into Saint-Ormes Market Lane!
+];
+
+function catmull1D(p0, p1, p2, p3, t) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (
+    2.0 * p1 +
+    (-p0 + p2) * t +
+    (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
+    (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+  );
+}
+
+export function carriageRoadPos(u) {
+  const n = CARRIAGE_ROAD_CTRL.length - 1;
+  const f = clamp(u, 0.0, 1.0) * n;
+  const i = Math.min(n - 1, Math.floor(f));
+  const t = f - i;
+  const p0 = CARRIAGE_ROAD_CTRL[Math.max(0, i - 1)];
+  const p1 = CARRIAGE_ROAD_CTRL[i];
+  const p2 = CARRIAGE_ROAD_CTRL[Math.min(n, i + 1)];
+  const p3 = CARRIAGE_ROAD_CTRL[Math.min(n, i + 2)];
+  return {
+    x: catmull1D(p0[0], p1[0], p2[0], p3[0], t),
+    y: catmull1D(p0[1], p1[1], p2[1], p3[1], t),
+    z: catmull1D(p0[2], p1[2], p2[2], p3[2], t),
+  };
+}
+
+export function carriageRoadFrame(u) {
+  const du = 0.004;
+  const p = carriageRoadPos(u);
+  const p0 = carriageRoadPos(Math.max(0.0, u - du));
+  const p1 = carriageRoadPos(Math.min(1.0, u + du));
+  const tx = p1.x - p0.x;
+  const ty = p1.y - p0.y;
+  const tz = p1.z - p0.z;
+  const tLen = Math.hypot(tx, ty, tz) || 1.0;
+  const hLen = Math.hypot(tx, tz) || 1.0;
+  // Horizontal right vector: cross(tanXZ, up(0,1,0)) = (-tz, 0, tx) / hLen
+  return {
+    x: p.x,
+    y: p.y,
+    z: p.z,
+    tanX: tx / tLen,
+    tanY: ty / tLen,
+    tanZ: tz / tLen,
+    rightX: -tz / hLen,
+    rightZ: tx / hLen,
+  };
+}
+
+// Pre-sampled dense polyline for ultra-fast O(1)-bbox closest-point queries during heightfield & forest generation
+const CARRIAGE_ROAD_SAMPLES = [];
+for (let i = 0; i <= 56; i++) {
+  const u = i / 56;
+  const p = carriageRoadPos(u);
+  CARRIAGE_ROAD_SAMPLES.push({ u, x: p.x, y: p.y, z: p.z });
+}
+
+export function distToCarriageRoad(x, z) {
+  if (x < 4.0 || x > 106.0 || z > -438.0 || z < -572.0) return null;
+  let bestD2 = 1e9;
+  let best = null;
+  for (let i = 0; i < CARRIAGE_ROAD_SAMPLES.length - 1; i++) {
+    const a = CARRIAGE_ROAD_SAMPLES[i];
+    const b = CARRIAGE_ROAD_SAMPLES[i + 1];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const ab2 = abx * abx + abz * abz || 1e-6;
+    const t = clamp(((x - a.x) * abx + (z - a.z) * abz) / ab2, 0.0, 1.0);
+    const px = a.x + abx * t;
+    const pz = a.z + abz * t;
+    const d2 = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = {
+        d: Math.sqrt(d2),
+        u: a.u + (b.u - a.u) * t,
+        p: { x: px, y: a.y + (b.y - a.y) * t, z: pz },
+      };
+    }
+  }
+  return best;
+}
+
+export function isOnCarriageRoad(x, z, pad = 4.2) {
+  const c = distToCarriageRoad(x, z);
+  return Boolean(c && c.d < pad);
+}
+
 export function rapidsCenterX(z) {
   // Natural meandering S-curve draining from the Alpine Lake outlet (z=-528) straight into the Grand Waterfall brink (x=0, z=-496)
   const t = clamp((-z - 496.0) / 32.0, 0.0, 1.0);
@@ -905,6 +1014,25 @@ export function okinawaHeight(x, z) {
     if (wallBand > 0.001) {
       const wallY = Math.min(30.8, rapidsSurfaceY(z) + 2.4 + macroN * 2.2 + (detailN - 0.5) * 1.1);
       y = lerp(y, Math.max(y, wallY), wallBand * 0.85);
+    }
+  }
+
+  // Grade smooth sunken hollow-way / terraced shelf for the Abandoned Overgrown Carriage Road
+  // connecting the North Bridge R=16m Highway Turn (18.6, 10.94, -450.8) -> Saint-Ormes Village South Gate (89.6, 26.35, -558.5)!
+  if (x > 6.0 && x < 104.0 && z < -442.0 && z > -568.0) {
+    const cr = distToCarriageRoad(x, z);
+    if (cr && cr.d < 12.8) {
+      const endFade = smoothstep(0.0, 0.048, cr.u) * (1.0 - smoothstep(0.89, 0.98, cr.u));
+      if (endFade > 0.001) {
+        const bedPad = (1.0 - smoothstep(3.15, 11.8, cr.d)) * endFade;
+        const bS = bedPad * bedPad * (3.0 - 2.0 * bedPad);
+        const corePad = (1.0 - smoothstep(2.6, 5.4, cr.d)) * endFade;
+        const cS = corePad * corePad * (3.0 - 2.0 * corePad);
+        // Strictly keep the lakeside plateau section (u > 0.46) dry above ALPINE_LAKE_Y + 0.80m!
+        const minDryY = cr.u > 0.46 ? (ALPINE_LAKE_Y + 0.80) : -99.0;
+        const targetCrY = Math.max(minDryY, cr.p.y - 0.12 + (detailN - 0.5) * 0.16 * (1.0 - cS));
+        y = lerp(y, targetCrY, Math.max(bS * 0.94, cS * 0.99));
+      }
     }
   }
 
@@ -1782,6 +1910,7 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     if (z > -525.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.0) continue;
     if (z < -596.0 && Math.abs(x - inflowCenterX(z)) < inflowHalfWidth(z) + 2.0) continue;
     if (isInsideAlpineVillage(x, z, 2.5, 2.5)) continue;
+    if (isOnCarriageRoad(x, z, 3.8)) continue;
     const h = okinawaHeight(x, z);
     if (h < ALPINE_LAKE_Y - 0.95 || h > ALPINE_LAKE_Y + 2.35) continue;
     const sc = 1.15 + rng() * 2.35;
@@ -3670,6 +3799,7 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
     if (wRd && wRd.d < 6.8) continue;
     const sRd = distToSouthTurnRoad(x, z);
     if (sRd && sRd.d < 8.5) continue;
+    if (isOnCarriageRoad(x, z, 4.4)) continue;
     {
       const tx = x - WEST_TUNNEL_PORTAL.x, tz = z - WEST_TUNNEL_PORTAL.z;
       const tIn = -(tx * WEST_TUNNEL_PORTAL.dirX + tz * WEST_TUNNEL_PORTAL.dirZ);
