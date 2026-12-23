@@ -119,6 +119,8 @@ let coastalStrollX = -56.0;
 let coastalActiveVista = 0;
 let piscineDesOrmes = null;
 let piscineCourtyard = null;
+let alpineVillage = null;
+let hoveringVillage = false;
 const _FD_SUN_DIR = new THREE.Vector3(-0.4702, 0.0993, -0.8769).normalize();
 const _CT_SUN_DIR = new THREE.Vector3(-0.6200, 0.1450, 0.7711).normalize();
 const _fdSunWorld = new THREE.Vector3();
@@ -154,6 +156,18 @@ let afterlightLoaded = false;
 let afterlightReady = false;
 let afterlightExitCooldownUntil = 0;
 let oceanAudioWasMutedBeforeAfterlight = false;
+
+const villageFrameEl = document.getElementById('village-frame');
+const villageExitBtn = document.getElementById('village-exit-btn');
+villageExitBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  closeVillage({ returnToLakeside: true });
+});
+let villageOpen = false;
+let villageLoaded = false;
+let villageReady = false;
+let villageExitCooldownUntil = 0;
+let oceanAudioWasMutedBeforeVillage = false;
 const ccdBarEl = document.getElementById('ccd-bar');
 function hideOverlayBarImmediately(el) {
   if (!el) return;
@@ -1201,6 +1215,10 @@ function initViewpoints() {
     piscineDesOrmes
       ? piscineDesOrmes.getHeroViewpoint()
       : { name: 'Afterlight · Piscine des Ormes', pos: [69.7, 4.9, -128.6], yaw: 1.45, pitch: -0.04 },
+    // Indices 14..18 are handled dynamically by setViewpoint; 19 is the Alpine Lakeside Village overlook
+    alpineVillage
+      ? alpineVillage.getLakesideOverlookPose()
+      : { name: 'Saint-Ormes Lakeside Village', pos: [40.0, 35.8, -561.5], yaw: -1.35, pitch: -0.04 },
   ];
 }
 
@@ -1595,6 +1613,7 @@ function syncAfterlightQuality() {
 
 function openAfterlight() {
   if (!afterlightFrameEl) return;
+  if (villageOpen) closeVillage({ returnToLakeside: false });
   if (document.pointerLockElement) document.exitPointerLock?.();
   if (galleryOpen) setGalleryOpen(false);
   if (perfPanelOpen) setPerfPanelOpen(false);
@@ -1668,14 +1687,114 @@ window.addEventListener('message', (ev) => {
     document.body.classList.toggle('afterlight-active', afterlightOpen && !!d.active);
   } else if (d.type === 'afterlight-exit') {
     closeAfterlight({ returnToPromenade: true });
+  } else if (d.type === 'village-ready') {
+    villageReady = true;
+    if (!villageOpen) {
+      villageFrameEl?.contentWindow?.postMessage({ type: 'village-pause' }, '*');
+    }
+  } else if (d.type === 'village-active') {
+    document.body.classList.toggle('village-active', villageOpen && !!d.active);
+  } else if (d.type === 'village-exit') {
+    closeVillage({ returnToLakeside: true });
   }
 });
+
+function openVillage(spot = null) {
+  if (!villageFrameEl) return;
+  if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (forestDriveCar?.state.driving) {
+    forestDriveCar.exitCar();
+    hideOverlayBarImmediately(driveBarEl);
+  }
+  if (vessel && vessel.state.piloting) {
+    disembarkVessel({ moveCamera: false });
+  }
+  coastalStrolling = false;
+  sharedUniforms.uCoastalTrail.value = 0.0;
+  hideOverlayBarImmediately(coastalBarEl);
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  if (galleryOpen) setGalleryOpen(false);
+  if (perfPanelOpen) setPerfPanelOpen(false);
+  keys.clear();
+  isDragging = false;
+  flyBlend = null;
+
+  if (cyberCreek) {
+    cyberCreek.stopFollow();
+    ccdBlend = 0.0;
+    if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
+  }
+
+  if (oceanAudio && !villageOpen) {
+    oceanAudioWasMutedBeforeVillage = oceanAudio.muted;
+    if (!oceanAudio.muted) {
+      oceanAudio.toggleMute();
+      updateAudioBadge();
+    }
+  }
+
+  villageOpen = true;
+  activeVp = 20;
+  vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 20));
+  document.body.classList.add('village-open');
+  villageFrameEl.setAttribute('aria-hidden', 'false');
+
+  if (!villageLoaded) {
+    villageLoaded = true;
+    villageFrameEl.src = `${import.meta.env.BASE_URL}village/index.html`;
+  } else if (villageReady && villageFrameEl.contentWindow) {
+    villageFrameEl.contentWindow.postMessage(
+      { type: 'village-enter', restoreSound: true, spot: typeof spot === 'number' ? spot : undefined },
+      '*'
+    );
+  }
+}
+
+function closeVillage({ returnToLakeside = false } = {}) {
+  if (!villageOpen) return;
+  villageOpen = false;
+  villageExitCooldownUntil = performance.now() + 2800;
+  document.body.classList.remove('village-open', 'village-active');
+  if (villageFrameEl) {
+    villageFrameEl.setAttribute('aria-hidden', 'true');
+    villageFrameEl.contentWindow?.postMessage({ type: 'village-pause' }, '*');
+  }
+  if (oceanAudio && !oceanAudioWasMutedBeforeVillage && oceanAudio.muted) {
+    oceanAudio.toggleMute();
+    updateAudioBadge();
+  }
+  if (returnToLakeside && alpineVillage?.getPromenadeExitPose) {
+    const pose = alpineVillage.getPromenadeExitPose();
+    camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    yaw = pose.yaw;
+    pitch = pose.pitch;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    flyBlend = null;
+    if (oceanCinema) oceanCinema.resetHistory();
+    activeVp = 19;
+    vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 19));
+    updateHudDepthAndZone();
+  }
+  _clock.getDelta();
+}
 
 window.__afterlight = {
   open: openAfterlight,
   close: closeAfterlight,
   isOpen: () => afterlightOpen,
   isReady: () => afterlightReady,
+};
+
+window.__village = {
+  open: openVillage,
+  close: closeVillage,
+  goto: (spot) => {
+    if (!villageOpen) openVillage(spot);
+    else villageFrameEl?.contentWindow?.postMessage({ type: 'village-goto', spot }, '*');
+  },
+  overlook: (instant = true) => setViewpoint(19, instant),
+  isOpen: () => villageOpen,
+  isReady: () => villageReady,
 };
 
 const boatBarEl = document.getElementById('boat-bar');
@@ -1727,13 +1846,18 @@ function syncBoatBarUI() {
       boatPromptEl.textContent = '⚠️ 瘋狗浪逼近 · 船頭迎浪！';
       boatPromptEl.classList.add('visible', 'rogue-alert');
       boatPromptEl.setAttribute('aria-hidden', 'false');
-    } else if (!active && !drivingCar && !coastalStrolling && !afterlightOpen && ccdBlend < 0.35 && hoveringBoat) {
+    } else if (!active && !drivingCar && !coastalStrolling && !afterlightOpen && !villageOpen && ccdBlend < 0.35 && hoveringBoat) {
       boatPromptEl.textContent = '🚢 點擊登船掌舵';
       boatPromptEl.classList.remove('rogue-alert');
       boatPromptEl.classList.add('visible');
       boatPromptEl.setAttribute('aria-hidden', 'false');
-    } else if (!active && !drivingCar && !coastalStrolling && !afterlightOpen && ccdBlend < 0.35 && vessel.getLadderDistance(camera.position) < 9.5) {
+    } else if (!active && !drivingCar && !coastalStrolling && !afterlightOpen && !villageOpen && ccdBlend < 0.35 && vessel.getLadderDistance(camera.position) < 9.5) {
       boatPromptEl.textContent = '🪜 按 E 或點擊船身登船掌舵';
+      boatPromptEl.classList.remove('rogue-alert');
+      boatPromptEl.classList.add('visible');
+      boatPromptEl.setAttribute('aria-hidden', 'false');
+    } else if (!active && !drivingCar && !coastalStrolling && !afterlightOpen && !villageOpen && ccdBlend < 0.35 && alpineVillage && (hoveringVillage || alpineVillage.getPortalDistance(camera.position) < 62.0)) {
+      boatPromptEl.textContent = '⛪ 點擊古鎮或按 E 走入聖奧姆古鎮（完整光追 GI）';
       boatPromptEl.classList.remove('rogue-alert');
       boatPromptEl.classList.add('visible');
       boatPromptEl.setAttribute('aria-hidden', 'false');
@@ -1751,6 +1875,7 @@ function boardVessel() {
     hideOverlayBarImmediately(driveBarEl);
   }
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (villageOpen) closeVillage({ returnToLakeside: false });
   if (cyberCreek) cyberCreek.stopFollow();
   ccdBlend = 0.0;
   if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
@@ -1909,6 +2034,7 @@ driveExitBtn?.addEventListener('click', (e) => {
 function enterForestDriveMode(zOrOpts = -214.0, autoCruise = true) {
   if (!forestDriveCar) return;
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (villageOpen) closeVillage({ returnToLakeside: false });
   if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
   if (cyberCreek) cyberCreek.stopFollow();
   ccdBlend = 0.0;
@@ -1984,6 +2110,7 @@ function enterForestRiverCruise(z = -206.0, heading = null, opts = {}) {
   if (!vessel) return;
   if (forestDriveCar?.state.driving) exitForestDriveMode();
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (villageOpen) closeVillage({ returnToLakeside: false });
   if (cyberCreek) cyberCreek.stopFollow();
   ccdBlend = 0.0;
   if (ccdCanvasEl) ccdCanvasEl.style.opacity = '0';
@@ -2079,6 +2206,7 @@ window.__vessel = {
 function flyToHumpbackWhale(instant = false) {
   if (!humpbackWhale) return;
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (villageOpen) closeVillage({ returnToLakeside: false });
   if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
   if (cyberCreek) cyberCreek.stopFollow();
   const pose = humpbackWhale.getInspectPose();
@@ -2144,6 +2272,7 @@ function syncCoastalBarUI() {
 function enterCoastalTrailVista(vistaIdx = 2, instant = true, stroll = false) {
   if (!coastalTrail) return;
   if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+  if (villageOpen) closeVillage({ returnToLakeside: false });
   if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
   if (forestDriveCar?.state.driving) exitForestDriveMode();
   if (cyberCreek) cyberCreek.stopFollow();
@@ -2234,6 +2363,49 @@ window.__coastalTrail = {
 function setViewpoint(index, instant = false) {
   if (!VIEWPOINTS.length || !terrain) return;
   coastalStrolling = false;
+  if (index === 20) {
+    openVillage();
+    return;
+  }
+  if (villageOpen) {
+    closeVillage({ returnToLakeside: false });
+  }
+  if (index === 19 && alpineVillage) {
+    if (forestDriveCar?.state.driving) exitForestDriveMode();
+    if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
+    if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+    sharedUniforms.uCoastalTrail.value = 0.0;
+    syncCoastalBarUI();
+    const vp19 = alpineVillage.getLakesideOverlookPose();
+    activeVp = 19;
+    vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 19));
+    if (cyberCreek) cyberCreek.stopFollow();
+    const farFromLake = Math.hypot(camera.position.x - vp19.pos[0], camera.position.z - vp19.pos[2]) > 140.0;
+    if (instant || farFromLake) {
+      camera.position.set(vp19.pos[0], vp19.pos[1], vp19.pos[2]);
+      yaw = vp19.yaw;
+      pitch = vp19.pitch;
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      flyBlend = null;
+      if (oceanCinema) oceanCinema.resetHistory();
+    } else {
+      let dyaw = vp19.yaw - yaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      flyBlend = {
+        startPos: camera.position.clone(),
+        endPos: new THREE.Vector3(vp19.pos[0], vp19.pos[1], vp19.pos[2]),
+        startYaw: yaw,
+        endYaw: yaw + dyaw,
+        startPitch: pitch,
+        endPitch: vp19.pitch,
+        t: 0,
+      };
+    }
+    updateHudDepthAndZone();
+    syncBoatBarUI();
+    return;
+  }
   if (index === 18) {
     const farFromTrail = Math.hypot(camera.position.x + 115.0, camera.position.z + 115.0) > 65.0;
     enterCoastalTrailVista(2, instant || farFromTrail, false);
@@ -2299,6 +2471,7 @@ function setViewpoint(index, instant = false) {
       okinawaCreek.resolveCollision(camera.position, 1.1);
     }
     if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
+    if (alpineVillage) alpineVillage.resolveCollision(camera.position);
     yaw = vp.yaw;
     pitch = vp.pitch;
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -2332,7 +2505,7 @@ const _pointerRaycaster = new THREE.Raycaster();
 const _pointerNdc = new THREE.Vector2();
 
 function pickVesselAtEvent(e) {
-  if (!bootReady || !vessel || afterlightOpen || ccdBlend > 0.45) return false;
+  if (!bootReady || !vessel || afterlightOpen || villageOpen || ccdBlend > 0.45) return false;
   const rect = renderer.domElement.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return false;
   _pointerNdc.set(
@@ -2342,6 +2515,20 @@ function pickVesselAtEvent(e) {
   _pointerRaycaster.setFromCamera(_pointerNdc, camera);
   const hits = _pointerRaycaster.intersectObjects(vessel.getPickTargets(), false);
   return hits.length > 0 && hits[0].distance < 135.0;
+}
+
+function pickVillageAtEvent(e) {
+  if (!bootReady || !alpineVillage || afterlightOpen || villageOpen || ccdBlend > 0.45) return false;
+  if (camera.position.z > -460.0) return false;
+  const rect = renderer.domElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  _pointerNdc.set(
+    ((e.clientX - rect.left) / rect.width) * 2.0 - 1.0,
+    -((e.clientY - rect.top) / rect.height) * 2.0 + 1.0
+  );
+  _pointerRaycaster.setFromCamera(_pointerNdc, camera);
+  const hits = _pointerRaycaster.intersectObjects(alpineVillage.getPickTargets(), false);
+  return hits.length > 0 && hits[0].distance < 145.0;
 }
 
 function triggerWaterDropAtEvent(e, strength = 0.095) {
@@ -2420,8 +2607,8 @@ container.addEventListener('mousedown', (e) => {
     isSculptingSand = false;
     return;
   }
-  // Clicking directly on the Expedition Vessel boards smoothly without forcing pointer lock!
-  if (!inCreekView && document.pointerLockElement !== renderer.domElement && pickVesselAtEvent(e)) {
+  // Clicking directly on the Expedition Vessel or Saint-Ormes Lakeside Village enters smoothly without forcing pointer lock!
+  if (!inCreekView && document.pointerLockElement !== renderer.domElement && (pickVesselAtEvent(e) || pickVillageAtEvent(e))) {
     isSculptingSand = false;
     return;
   }
@@ -2450,6 +2637,9 @@ window.addEventListener('mouseup', (e) => {
       } else if (vessel && !vessel.state.piloting && pickVesselAtEvent(e)) {
         unlockAudio();
         boardVessel();
+      } else if (alpineVillage && pickVillageAtEvent(e)) {
+        unlockAudio();
+        openVillage();
       }
     }
   }
@@ -2498,10 +2688,12 @@ window.addEventListener('mousemove', (e) => {
       if (ccdBlend < 0.5) triggerWaterDropAtEvent(e, 0.065);
     }
   } else if (vessel && !vessel.state.piloting && (frameCount & 3) === 0) {
-    const hit = pickVesselAtEvent(e);
-    if (hit !== hoveringBoat) {
-      hoveringBoat = hit;
-      renderer.domElement.style.cursor = hit ? 'pointer' : '';
+    const hitBoat = pickVesselAtEvent(e);
+    const hitVill = !hitBoat && pickVillageAtEvent(e);
+    if (hitBoat !== hoveringBoat || hitVill !== hoveringVillage) {
+      hoveringBoat = hitBoat;
+      hoveringVillage = hitVill;
+      renderer.domElement.style.cursor = hitBoat || hitVill ? 'pointer' : '';
       syncBoatBarUI();
     }
   }
@@ -2864,13 +3056,15 @@ window.addEventListener('keydown', (e) => {
     forestDriveCar.state.autoCruise = !forestDriveCar.state.autoCruise;
     syncDriveBarUI();
   }
-  if (e.code === 'KeyE' && !afterlightOpen && ccdBlend < 0.35) {
+  if (e.code === 'KeyE' && !afterlightOpen && !villageOpen && ccdBlend < 0.35) {
     if (forestDriveCar?.state.driving) {
       exitForestDriveMode();
     } else if (vessel && vessel.state.piloting) {
       disembarkVessel({ moveCamera: true });
     } else if (vessel && vessel.getLadderDistance(camera.position) < 9.5) {
       boardVessel();
+    } else if (alpineVillage && alpineVillage.getPortalDistance(camera.position) < 72.0) {
+      openVillage();
     }
   }
   if (e.code === 'KeyB' && piscineDesOrmes) {
@@ -2948,6 +3142,10 @@ function updateHudDepthAndZone() {
       } else {
         zName = dBay > 160 ? `🚢 探險船 · 無邊外海 ${dBay}m` : '🚢 探險船 · 海面巡航';
       }
+    } else if (Math.hypot(p.x - 100.0, p.z + 576.0) < 76.0 && p.y > 20.0) {
+      zName = '⛪ 高山湖畔 · 聖奧姆古鎮';
+    } else if (p.z < -520.0 && p.y > 20.0) {
+      zName = '🏔️ 高山冰川源頭湖泊';
     } else if (Math.hypot(p.x - 62.0, p.z + 134.0) < 36.0 && p.y > -1.0) {
       zName = `Afterlight · 濱海廢棄泳池${piscineDesOrmes?.getTorch() ? ' 🔦' : ''}`;
     } else if (p.z < -115 && p.z > -500 && Math.abs(p.x - (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(p.z) : 0.0)) < 18.0 && p.y < 0) {
@@ -3000,6 +3198,7 @@ function updateCameraAndUniforms(dt, elapsed) {
       okinawaCreek.resolveCollision(camera.position, 1.05);
     }
     if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
+    if (alpineVillage) alpineVillage.resolveCollision(camera.position);
     yaw = flyBlend.startYaw + (flyBlend.endYaw - flyBlend.startYaw) * s;
     pitch = flyBlend.startPitch + (flyBlend.endPitch - flyBlend.startPitch) * s;
     _velocity.set(0, 0, 0);
@@ -3095,6 +3294,7 @@ function updateCameraAndUniforms(dt, elapsed) {
       okinawaCreek.resolveCollision(camera.position, 1.15);
     }
     if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
+    if (alpineVillage) alpineVillage.resolveCollision(camera.position);
     }
   }
 
@@ -3424,8 +3624,8 @@ function animate(now = performance.now()) {
   requestAnimationFrame(animate);
 
   // Pause outer Ocean/Island Three.js rendering completely while exploring full-screen Afterlight
-  // so Afterlight receives 100% of the GPU with zero double-rendering overhead!
-  if (afterlightOpen) {
+  // or full-screen A Village Forgotten so they receive 100% of the GPU with zero double-rendering overhead!
+  if (afterlightOpen || villageOpen) {
     _clock.getDelta();
     return;
   }
@@ -3460,11 +3660,27 @@ function animate(now = performance.now()) {
     // transitions straight into the full original Afterlight · Piscine des Ormes engine!
     if (
       !afterlightOpen &&
+      !villageOpen &&
       !flyBlend &&
       now > afterlightExitCooldownUntil &&
       piscineDesOrmes.isInsideEntryPortal?.(camera.position)
     ) {
       openAfterlight();
+      return;
+    }
+  }
+  if (alpineVillage) {
+    alpineVillage.update(elapsed);
+    if (frameCount % 10 === 0 && camera.position.z < -490.0) syncBoatBarUI();
+    // Seamless lakeside archway walk/fly-in trigger into full original A Village Forgotten ray-traced GI engine!
+    if (
+      !villageOpen &&
+      !afterlightOpen &&
+      !flyBlend &&
+      now > villageExitCooldownUntil &&
+      alpineVillage.isInsideEntryPortal?.(camera.position)
+    ) {
+      openVillage();
       return;
     }
   }
@@ -3673,6 +3889,7 @@ async function boot() {
       coastalMod,
       piscineMod,
       piscineCourtyardMod,
+      alpineVillageMod,
       ecologyMod,
       wildlifeMod,
       oceanSysMod,
@@ -3690,6 +3907,7 @@ async function boot() {
       import('./env/coastal-trail.js'),
       import('./env/piscine-des-ormes.js'),
       import('./env/piscine-courtyard.js'),
+      import('./env/alpine-village.js'),
       import('./coral-system.js'),
       import('./shark-system.js'),
       import('./ocean/ocean-system.js'),
@@ -3772,6 +3990,9 @@ async function boot() {
 
     piscineCourtyard = piscineCourtyardMod.compilePiscineCourtyard(sharedUniforms);
     scene.add(piscineCourtyard.group);
+
+    alpineVillage = alpineVillageMod.compileAlpineVillage(sharedUniforms);
+    scene.add(alpineVillage.group);
     window.__piscine = {
       setGIBounce: (on) => {
         piscineDesOrmes.setGIBounce(on);

@@ -10,6 +10,7 @@ import {
   inflowCenterX,
   inflowHalfWidth,
   inflowSurfaceY,
+  isInsideAlpineVillage,
   isInsidePiscineFootprint,
   okinawaHeight,
   rapidsCenterX,
@@ -2784,9 +2785,10 @@ export function compileForestRiverValley(sharedUniforms) {
   let cAlpine = 0;
   for (let i = 0; i < 1200 && cAlpine < 220; i++) {
     const z = rng.range(-646.0, -497.5);
-    const x = rng.range(-148.0, 126.0);
+    const x = rng.range(-148.0, 144.0);
     if (z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.4) continue;
     if (z <= -594.0 && Math.abs(x - inflowCenterX(z)) < inflowHalfWidth(z) + 4.0) continue;
+    if (isInsideAlpineVillage(x, z, 3.0, 3.0)) continue;
     const h = okinawaHeight(x, z);
     if (h < ALPINE_LAKE_Y + 1.15 || h > 33.5) continue;
     // Keep western sunset sightline low & airy so golden sun & 39-summit glacier peaks stay 100% open!

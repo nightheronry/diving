@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#161612">
+    <title>聖奧姆古鎮 · A Village Forgotten</title>
+    <link rel="icon" href="data:,">
+    <script type="module" crossorigin src="./assets/index-D-wAvzLn.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Cw6SyO48.css">
+    <style>
+      #hint {
+        bottom: 66px !important;
+      }
+      .village-spots {
+        position: fixed;
+        top: max(14px, env(safe-area-inset-top));
+        right: max(14px, env(safe-area-inset-right));
+        z-index: 20;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 6px;
+        max-width: min(560px, calc(100vw - 170px));
+        transition: opacity 0.24s ease;
+      }
+      body.village-locked .village-spots {
+        opacity: 0.16;
+      }
+      body.village-locked .village-spots:hover {
+        opacity: 0.96;
+      }
+      .vspot-btn {
+        appearance: none;
+        border: 1px solid rgba(255, 228, 178, 0.28);
+        background: rgba(18, 16, 13, 0.68);
+        color: #f3e9d6;
+        font: 600 11.5px/1.2 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+        padding: 6px 10px;
+        border-radius: 999px;
+        cursor: pointer;
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+      }
+      .vspot-btn:hover {
+        background: rgba(42, 34, 24, 0.88);
+        border-color: rgba(255, 214, 138, 0.72);
+        color: #fff6e4;
+      }
+      .vspot-btn.active {
+        background: rgba(212, 148, 62, 0.34);
+        border-color: rgba(255, 214, 138, 0.78);
+        color: #fff7e8;
+      }
+      @media (max-width: 720px) {
+        .village-spots {
+          top: auto;
+          bottom: 64px;
+          right: 10px;
+          left: 10px;
+          max-width: none;
+          justify-content: center;
+        }
+        .vspot-btn {
+          font-size: 10.5px;
+          padding: 5px 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="scene" tabindex="0" aria-label="聖奧姆深山古鎮與哥德式大教堂 3D 光追場景"></canvas>
+    <div id="loading" role="status">
+      <div class="name" lang="en">A Village Forgotten</div>
+      <progress max="1" value="0" aria-label="載入聖奧姆古鎮"></progress>
+      <span>正在建構聖奧姆古鎮與大教堂光追場景...</span>
+    </div>
+    <div id="hint" aria-live="polite" hidden></div>
+    <nav id="village-spots" class="village-spots" aria-label="古鎮地標傳送" hidden>
+      <button class="vspot-btn active" data-spot="0" type="button">🏛️ 市集廣場</button>
+      <button class="vspot-btn" data-spot="2" type="button">⛪ 大教堂中殿</button>
+      <button class="vspot-btn" data-spot="4" type="button">🔔 鐘樓眺望</button>
+      <button class="vspot-btn" data-spot="1" type="button">🌿 北側庭院</button>
+      <button class="vspot-btn" data-spot="8" type="button">🕯️ 唱詩班祭壇</button>
+      <button class="vspot-btn" data-spot="7" type="button">🔥 鐵匠鋪</button>
+      <button class="vspot-btn" data-spot="9" type="button">🍺 古鎮酒館</button>
+      <button class="vspot-btn" data-spot="5" type="button">🧵 織布工坊</button>
+    </nav>
+    <script>
+      (function () {
+        const parentWin = window.parent && window.parent !== window ? window.parent : null;
+        const spotsNav = document.getElementById('village-spots');
+        const spotBtns = Array.from(document.querySelectorAll('.vspot-btn'));
+        const loadingEl = document.getElementById('loading');
+
+        const syncActiveBtn = (idx) => {
+          spotBtns.forEach((b) => b.classList.toggle('active', Number(b.dataset.spot) === idx));
+        };
+
+        const revealSpots = () => {
+          if (loadingEl && loadingEl.hidden && spotsNav) spotsNav.hidden = false;
+        };
+        if (loadingEl) {
+          new MutationObserver(revealSpots).observe(loadingEl, { attributes: true, attributeFilter: ['hidden'] });
+          setTimeout(revealSpots, 400);
+        }
+
+        spotBtns.forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const idx = Number(btn.dataset.spot) || 0;
+            window.__villageBridge?.goto?.(idx);
+            syncActiveBtn(idx);
+          });
+        });
+
+        document.addEventListener('pointerlockchange', () => {
+          const locked = !!document.pointerLockElement;
+          document.body.classList.toggle('village-locked', locked);
+          parentWin?.postMessage({ type: 'village-active', active: locked }, '*');
+        });
+
+        window.addEventListener('message', (ev) => {
+          const d = ev.data;
+          if (!d || typeof d !== 'object') return;
+          if (d.type === 'village-enter') {
+            window.__villageBridge?.setPaused?.(false);
+            if (d.restoreSound) {
+              window.__villageBridge?.enableAudio?.();
+              window.__villageBridge?.mute?.(false);
+            }
+            if (typeof d.spot === 'number') {
+              window.__villageBridge?.goto?.(d.spot);
+              syncActiveBtn(d.spot);
+            }
+          } else if (d.type === 'village-pause') {
+            window.__villageBridge?.setPaused?.(true);
+          } else if (d.type === 'village-goto' && typeof d.spot === 'number') {
+            window.__villageBridge?.goto?.(d.spot);
+            syncActiveBtn(d.spot);
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

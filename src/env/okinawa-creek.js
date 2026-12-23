@@ -413,9 +413,19 @@ export function isInsideCoastalTrailZone(x, z, padZ = 18.0) {
 }
 
 // ============================================================================
-// Elevated Alpine Headwaters Lake (y = 25.45m) & 30m Whitewater Rapids Gorge
+// Elevated Alpine Headwaters Lake (y = 25.45m), Saint-Ormes Lakeside Village & Rapids
 // ============================================================================
 export const ALPINE_LAKE_Y = 25.45;
+export const VILLAGE_ORIGIN = { x: 100.0, y: 26.35, z: -576.0 };
+
+export function isInsideAlpineVillage(x, z, padX = 0.0, padZ = 0.0) {
+  return (
+    x >= 75.0 - padX &&
+    x <= 129.0 + padX &&
+    z >= -606.0 - padZ &&
+    z <= -546.0 + padZ
+  );
+}
 
 export function rapidsCenterX(z) {
   // Natural meandering S-curve draining from the Alpine Lake outlet (z=-528) straight into the Grand Waterfall brink (x=0, z=-496)
@@ -846,6 +856,21 @@ export function okinawaHeight(x, z) {
         const inflowTargetY = lerp(valleyBankY, riverBedY, inChan * inChan * (3.0 - 2.0 * inChan));
         const valMask = valleyZ * (1.0 - smoothstep(inHw + 22.0, inHw + 56.0, inAdx));
         alpineY = lerp(alpineY, inflowTargetY, valMask * valMask * (3.0 - 2.0 * valMask));
+      }
+
+      // Sculpt flat stone lakeside terrace for the deep-mountain Saint-Ormes Village (A Village Forgotten)
+      // on the East shore of the Elevated Alpine Lake (x ∈ [77, 127], z ∈ [-604, -548], y = 26.35m)!
+      if (x > 68.0 && x < 142.0 && z > -616.0 && z < -536.0) {
+        const vx = smoothstep(73.5, 78.5, x) * (1.0 - smoothstep(125.0, 136.0, x));
+        const vz = smoothstep(-612.0, -603.0, z) * (1.0 - smoothstep(-549.0, -540.0, z));
+        const vw = vx * vz;
+        if (vw > 0.001) {
+          const vS = vw * vw * (3.0 - 2.0 * vw);
+          // Slight gentle tier rise (+0.45m) under the Gothic Cathedral on the upper eastern flank
+          const churchRise = smoothstep(95.0, 106.0, x) * 0.45;
+          const vTarget = VILLAGE_ORIGIN.y + churchRise;
+          alpineY = lerp(alpineY, vTarget, vS);
+        }
       }
 
       const pS = platW * platW * (3.0 - 2.0 * platW);
@@ -1303,11 +1328,16 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
         // Riverbank rounded pebble gravel right at the valley shoreline (y = 0..1.8m) AND Elevated Alpine Lake + Glacial Inflow cobble shore!
         float riverGravel = inForestValley * (1.0 - ss(0.4, 2.2, p.y)) * ss(0.45, 0.85, up);
         float alpineGravel = inAlpineBasin * (1.0 - ss(alpineWaterRef - 0.35, alpineWaterRef + 0.90, p.y)) * ss(0.45, 0.88, up);
-        float highSlope = ss(4.5, 13.0, p.y) * ss(0.45, 0.82, up) * (1.0 - alpineSubmerge);
+        float inVillageSq = ss(75.5, 79.0, p.x) * (1.0 - ss(123.5, 129.0, p.x))
+          * ss(-604.5, -599.0, p.z) * (1.0 - ss(-553.0, -547.5, p.z)) * ss(25.7, 26.2, p.y);
+        float highSlope = ss(4.5, 13.0, p.y) * ss(0.45, 0.82, up) * (1.0 - alpineSubmerge) * (1.0 - inVillageSq);
 
         vec3 landAlb = mix(rockAlb, coralSand * 1.15, beachMask);
         landAlb = mix(landAlb, pebbleSand * vec3(0.88, 0.85, 0.78), max(riverGravel * 0.82, alpineGravel * 0.74));
-        landAlb = mix(landAlb, mcol, moss * 0.88);
+        landAlb = mix(landAlb, mcol, moss * 0.88 * (1.0 - inVillageSq * 0.65));
+        // Weathered medieval village cobblestone ground blend inside Saint-Ormes lakeside square!
+        vec3 cobbleAlb = mix(vec3(0.22, 0.21, 0.19), vec3(0.32, 0.30, 0.26), F.b) * (0.82 + 0.32 * fine);
+        landAlb = mix(landAlb, cobbleAlb, inVillageSq * 0.78);
         landAlb = mix(landAlb, forestFloor, highSlope * 0.72);
         landAlb = mix(landAlb, autumnLoam, inForestValley * ss(0.55, 0.86, up) * ss(0.8, 3.2, p.y) * (1.0 - alpineSubmerge) * 0.86);
 
@@ -1751,6 +1781,7 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     const z = -580.0 + Math.sin(ang) * 56.0 * rad;
     if (z > -525.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.0) continue;
     if (z < -596.0 && Math.abs(x - inflowCenterX(z)) < inflowHalfWidth(z) + 2.0) continue;
+    if (isInsideAlpineVillage(x, z, 2.5, 2.5)) continue;
     const h = okinawaHeight(x, z);
     if (h < ALPINE_LAKE_Y - 0.95 || h > ALPINE_LAKE_Y + 2.35) continue;
     const sc = 1.15 + rng() * 2.35;
