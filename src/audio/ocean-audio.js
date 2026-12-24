@@ -342,7 +342,7 @@ export class OceanAudioSystem {
     const storm = vessel ? vessel.state.stormLevel : 0.0;
     this._stormLevel = storm;
     const depth = waveHeight - cameraPos.y; // <= 0 in air, > 0 underwater
-    const wSurface = 1.0 - smoothstep(-0.2, 5.5, depth);
+    const wSurface = 1.0 - smoothstep(-0.15, 2.2, depth);
     const wDeep = smoothstep(17.5, 25.0, depth);
     const wUnderwater = clamp(1.0 - wSurface - wDeep, 0.0, 1.0);
 

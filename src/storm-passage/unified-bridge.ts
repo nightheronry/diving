@@ -18,7 +18,7 @@ import { Chase } from './simulation/camera.ts'
 import { Encounters } from './simulation/encounters.ts'
 import { clamp, damp, smooth } from './simulation/math.ts'
 import { Vessel, type Helm } from './simulation/vessel.ts'
-import { creekCenterX, forestRoadX, riverWaterBounds } from '../env/okinawa-creek.js'
+import { creekCenterX, forestRoadX, getLocalWaterSurfaceY, riverWaterBounds } from '../env/okinawa-creek.js'
 
 export interface HelmInput {
   fwd: boolean
@@ -384,7 +384,8 @@ export async function createStormPassageUnified(
 
     // 4. Sync world lights, lightning, spray, audio & sharedUniforms
     placeLights(world, vessel)
-    const camWaveY = ocean.sea.height(camera.position.x, camera.position.z)
+    const oceanWaveY = ocean.sea.height(camera.position.x, camera.position.z)
+    const camWaveY = getLocalWaterSurfaceY(camera.position.x, camera.position.z, oceanWaveY)
     world.uCamWaveY.value = camWaveY
     const underwater = camera.position.y < camWaveY - 0.12
 

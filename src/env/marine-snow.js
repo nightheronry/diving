@@ -59,8 +59,9 @@ export function createMarineSnowSystem(sharedUniforms, isMobile = false) {
       out float vKind;
 
       void main() {
-        // Cull cleanly when camera is above the ocean surface
-        if (uCamPos.y > uWaveHeight + 0.35) {
+        float surfY = max(uWaveHeight, uCamWaveY);
+        // Cull cleanly when camera is above the local water surface (Ocean OR Elevated Alpine Lake!)
+        if (uCamPos.y > surfY + 0.35) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           gl_PointSize = 0.0;
           vAlpha = 0.0;
@@ -78,8 +79,8 @@ export function createMarineSnowSystem(sharedUniforms, isMobile = false) {
         vec3 rel = fract(position + (drift - uCamPos) / box) - 0.5;
         vec3 wp = uCamPos + rel * box;
 
-        // Strictly stay below ocean wave surface
-        if (wp.y > uWaveHeight - 0.18) {
+        // Strictly stay below local water surface
+        if (wp.y > surfY - 0.18) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           gl_PointSize = 0.0;
           vAlpha = 0.0;
@@ -121,8 +122,8 @@ export function createMarineSnowSystem(sharedUniforms, isMobile = false) {
         float boxEdge = (1.0 - ss(11.0, 16.5, max(abs(rel.x * box.x), abs(rel.z * box.z)))) *
           (1.0 - ss(6.5, 9.8, abs(rel.y * box.y)));
         float nearFade = ss(0.35, 1.05, dist);
-        float surfFade = 1.0 - ss(uWaveHeight - 0.85, uWaveHeight - 0.18, wp.y);
-        float uwCam = 1.0 - ss(uWaveHeight - 0.15, uWaveHeight + 0.20, uCamPos.y);
+        float surfFade = 1.0 - ss(surfY - 0.85, surfY - 0.18, wp.y);
+        float uwCam = 1.0 - ss(surfY - 0.15, surfY + 0.20, uCamPos.y);
 
         vec3 tint = mix(vec3(0.58, 0.86, 0.94), vec3(0.88, 0.90, 0.78), aProp.z);
         vColor = tint * (sunLit * 0.34 + vec3(0.04, 0.12, 0.16)) + torchLit;

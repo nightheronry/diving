@@ -241,11 +241,26 @@ float creekCenterX(float z) {
   return sin((z + 114.0) * 0.085) * 3.8 * mouth * pool;
 }
 
+// Elevated Alpine Headwaters Lake (y=25.45m) & NW Glacial Meltwater Inflow River (y=25.45..28.9m) optical mask
+float alpineBasinMask(vec3 p) {
+  return ss(-498.0, -514.0, p.z) * (1.0 - ss(-742.0, -756.0, p.z)) * (1.0 - ss(180.0, 240.0, abs(p.x + 52.0)));
+}
+
+float localSurfY(vec3 p) {
+  float ab = alpineBasinMask(p);
+  float alpY = 25.45 + ss(-608.0, -748.0, p.z) * 3.45;
+  return mix(uWaveHeight, alpY, ab);
+}
+
+float effWaterSurfY() {
+  return max(uWaveHeight, uCamWaveY);
+}
+
 float creekFactor(vec3 p) {
   float north = ss(-104.0, -130.0, p.z);
   float cx = creekCenterX(p.z);
   float lat = 1.0 - ss(34.0, 76.0, abs(p.x - cx));
-  return north * lat;
+  return max(north * lat, alpineBasinMask(p));
 }
 float ign(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -281,23 +296,25 @@ vec3 fogIn(vec3 ro, vec3 rd, float d, float z, vec3 sun) {
   vec3 I = (1.0 - exp(-a * d)) / a;
   float mu = max(dot(rd, sun), 0.0);
   float m2 = mu * mu;
-  float roY = min(ro.y, 0.0);
+  float roY = min(ro.y - effWaterSurfY(), 0.0);
   vec3 wCol = mix(mix(WCOL, PCOL, z), CCOL, crk);
   return wCol * s * exp(k * roY) * I * (0.76 + 0.22 * m2 * m2);
 }
 
 vec3 sunE(float y, float z) {
-  float stormDim = mix(1.0, 0.34, uStorm) + uLightning * 0.65 * exp(min(y, 0.0) * 0.05);
+  float relY = min(y, 0.0);
+  float stormDim = mix(1.0, 0.34, uStorm) + uLightning * 0.65 * exp(relY * 0.05);
   vec3 stormTint = mix(vec3(1.0), vec3(0.66, 0.84, 1.06), uStorm);
-  return SUNC * stormTint * stormDim * exp(kd(z) * (min(y, 0.0) / max(uSunDir.y, 0.2))) * (0.50 + 0.50 * sat(-y / 30.0));
+  return SUNC * stormTint * stormDim * exp(kd(z) * (relY / max(uSunDir.y, 0.2))) * (0.50 + 0.50 * sat(-relY / 30.0));
 }
 
 vec3 sunE(vec3 p) {
   float crk = creekFactor(p);
+  float relY = min(p.y - localSurfY(p), 0.0);
   vec3 kVal = mix(kd(zone(p)), KD_CRK, crk);
-  float stormDim = mix(1.0, 0.36, uStorm * (1.0 - crk * 0.65)) + uLightning * 0.65 * exp(min(p.y, 0.0) * 0.05);
+  float stormDim = mix(1.0, 0.36, uStorm * (1.0 - crk * 0.65)) + uLightning * 0.65 * exp(relY * 0.05);
   vec3 stormTint = mix(vec3(1.0), vec3(0.66, 0.84, 1.06), uStorm * (1.0 - crk * 0.65));
-  return SUNC * stormTint * stormDim * exp(kVal * (min(p.y, 0.0) / max(uSunDir.y, 0.2))) * mix(0.50 + 0.50 * sat(-p.y / 30.0), 0.56, crk);
+  return SUNC * stormTint * stormDim * exp(kVal * (relY / max(uSunDir.y, 0.2))) * mix(0.50 + 0.50 * sat(-relY / 30.0), 0.58, crk);
 }
 
 // Blue Hole cavern spatial factor centered around Southeast Dome (61.5, y, 64.5)
@@ -312,7 +329,8 @@ float blueHoleFactor(vec3 p) {
 // Sunlit coral sand reflects luminous aqua-sand radiosity UPWARD onto whale bellies,
 // shark undersides, sea turtle plastrons, shipwreck hulls, fighter underwings & cave roofs!
 vec3 seafloorBounceGI(vec3 p, vec3 n, float sky, float z) {
-  if (uOceanGI < 0.05 || p.y > 0.25) return vec3(0.0);
+  float relY = p.y - localSurfY(p);
+  if (uOceanGI < 0.05 || relY > 0.25) return vec3(0.0);
   float downFace = pow(sat(-n.y * 0.85 + 0.15), 1.15);
   if (downFace < 0.005) return vec3(0.0);
   vec4 zn = zone(p.xz);
@@ -322,15 +340,15 @@ vec3 seafloorBounceGI(vec3 p, vec3 n, float sky, float z) {
   float crk = creekFactor(p);
 
   // Soft animated seafloor caustic shimmer reflected upward from the bright coral sand below
-  vec2 bq = (p.xz - uSunDir.xz * (min(p.y, 0.0) / max(uSunDir.y, 0.2))) / 5.4;
+  vec2 bq = (p.xz - uSunDir.xz * (min(relY, 0.0) / max(uSunDir.y, 0.2))) / 5.4;
   float bCaus = textureLod(uWaterTex, bq, 2.0).r * 0.65 + textureLod(uWaterTex, bq.yx * 0.6 + 0.23, 2.4).r * 0.35;
   float bounceMod = 0.58 + 0.92 * bCaus;
 
   // Height attenuation: brightest within ~12m of the bright seafloor, soft fill higher up
-  float nearBed = 1.0 - ss(4.0, 22.0, max(0.0, p.y + 28.0));
+  float nearBed = 1.0 - ss(4.0, 22.0, max(0.0, relY + 28.0));
   float sunVis = mix(0.28 + 0.72 * sky, 0.88, crk) * (1.0 - 0.78 * bh);
   vec3 kVal = mix(mix(kd(z), KD_CRK, crk), KDZ, z);
-  vec3 depthAtt = exp(kVal * min(p.y, 0.0) * 1.05);
+  vec3 depthAtt = exp(kVal * min(relY, 0.0) * 1.05);
 
   // Blend warm luminous white-sand bounce, reef coral magenta bleed & emerald creek bed bounce
   vec3 sandBounceCol = mix(vec3(0.26, 0.52, 0.56), vec3(0.62, 0.66, 0.58), sandMask);
@@ -344,17 +362,18 @@ vec3 amb(vec3 p, vec3 n, float sky, float z) {
   float up = n.y * 0.5 + 0.5;
   float bh = blueHoleFactor(p);
   float crk = creekFactor(p);
+  float relY = min(p.y - localSurfY(p), 0.0);
   float caveFloor = mix(0.24, 0.014, bh);
   float skyWeight = mix(mix(caveFloor, 1.0, sky), 0.92, crk);
   vec3 baseAmb = mix(mix(vec3(0.20, 0.58, 0.80), vec3(0.34, 0.54, 0.84), z), vec3(0.16, 0.68, 0.58), crk);
   vec3 kVal = mix(kd(z), KD_CRK, crk);
   vec3 skyFill = baseAmb
-    * exp(kVal * min(p.y, 0.0) * 1.2)
+    * exp(kVal * relY * 1.2)
     * skyWeight
     * (0.20 + 0.80 * up * up)
     * 1.24
     * mix(1.0, 0.52, uStorm * (1.0 - crk * 0.6))
-    * mix(0.55 + 0.45 * sat(-p.y / 30.0), 1.05, crk)
+    * mix(0.55 + 0.45 * sat(-relY / 30.0), 1.05, crk)
     + vec3(0.003, 0.010, 0.016) * (1.0 - 0.92 * bh);
   return skyFill + seafloorBounceGI(p, n, sky, z) * mix(1.0, 0.35, uStorm);
 }
@@ -367,13 +386,14 @@ vec3 amb(vec3 p, vec3 n) {
 vec3 sideLight(vec3 p, vec3 n, float open, float z) {
   float bh = blueHoleFactor(p);
   float crk = creekFactor(p);
+  float relY = min(p.y - localSurfY(p), 0.0);
   vec4 zn = zone(p.xz);
   vec3 wCol = mix(mix(WCOL, PCOL, z), CCOL, crk);
   // Subtle lateral coral-reef / warm-sand color bounce GI along canyon walls & arches
   vec3 reefTint = mix(wCol, vec3(0.36, 0.56, 0.62), zn.a * 0.25 * uOceanGI);
   reefTint = mix(reefTint, vec3(0.54, 0.36, 0.58), zn.r * 0.22 * uOceanGI);
   vec3 kVal = mix(kd(z), KD_CRK, crk);
-  return reefTint * exp(kVal * min(p.y, 0.0)) * mix(open, 0.92, crk) * (1.0 - abs(n.y)) * 0.66 * (1.0 - 0.82 * bh);
+  return reefTint * exp(kVal * relY) * mix(open, 0.92, crk) * (1.0 - abs(n.y)) * 0.66 * (1.0 - 0.82 * bh);
 }
 
 vec3 sideLight(vec3 p, vec3 n) {
@@ -398,8 +418,10 @@ vec3 fog(vec3 c, vec3 wp, float z) {
   // True Spectral Underwater Dive-Torch (Key F):
   // In deep ocean water, sunlight loses red/orange wavelengths with depth; shining a close-range
   // warm-halogen underwater dive torch restores vivid natural reds, coral oranges & rusted iron!
+  float surfCamY = effWaterSurfY();
+  float surfWpY = localSurfY(wp);
   vec3 litC = c;
-  if (uDiveTorchOn > 0.5 && uCamPos.y < uWaveHeight + 0.3 && d < 32.0) {
+  if (uDiveTorchOn > 0.5 && uCamPos.y < surfCamY + 0.3 && d < 32.0) {
     float cosA = dot(rd, normalize(uCamFwd));
     float spotCore = ss(0.925, 0.990, cosA);
     float spotSpill = ss(0.78, 0.95, cosA) * 0.30;
@@ -407,7 +429,7 @@ vec3 fog(vec3 c, vec3 wp, float z) {
     if (beam > 0.002) {
       float invSq = 1.0 / (1.0 + 0.022 * d * d);
       // Reconstruct depth-absorbed warm red/amber/rust spectrum cleanly (zero flat white washout!)
-      vec3 specRecover = min(exp(-kd(z) * min(wp.y, 0.0) * 0.88), vec3(5.4, 2.0, 1.08));
+      vec3 specRecover = min(exp(-kd(z) * min(wp.y - surfWpY, 0.0) * 0.88), vec3(5.4, 2.0, 1.08));
       vec3 torchWaterAtt = exp(-sCol * (d * 0.92));
       vec3 warmRestore = max(c * specRecover, c * 0.65 + vec3(0.012, 0.008, 0.004));
       litC += warmRestore * vec3(3.4, 2.05, 1.08) * beam * invSq * torchWaterAtt;
@@ -416,11 +438,11 @@ vec3 fog(vec3 c, vec3 wp, float z) {
 
   vec3 uwCol = litC * T + fogIn(uCamPos, rd, min(d, 240.0), z * 0.25, uSunDir) * rayOpen;
 
-  if (uCamPos.y > uWaveHeight - 0.15) {
-    float camAirBlend = ss(uWaveHeight - 0.15, uWaveHeight + 0.15, uCamPos.y);
+  if (uCamPos.y > surfCamY - 0.15) {
+    float camAirBlend = ss(surfCamY - 0.15, surfCamY + 0.15, uCamPos.y);
     // Downwelling leg attenuation for submerged surfaces captured into uRefractTex (submerged-snell-ocean line 736)
-    float subDepth = max(0.0, uWaveHeight - wp.y);
-    float subMask = ss(-0.08, 0.35, uWaveHeight - wp.y);
+    float subDepth = max(0.0, surfWpY - wp.y);
+    float subMask = ss(-0.08, 0.35, surfWpY - wp.y);
     vec3 subTrans = exp(-sCol * (subDepth * 0.85));
     vec3 subScatter = mix(
       mix(vec3(0.024, 0.26, 0.38), vec3(0.006, 0.08, 0.18), ss(0.0, 22.0, subDepth)),
@@ -447,13 +469,15 @@ vec3 fin(vec3 rd) {
 }
 
 vec2 cuv(vec3 p) {
-  return p.xz - uSunDir.xz * (p.y / max(uSunDir.y, 0.15));
+  float relY = p.y - localSurfY(p);
+  return p.xz - uSunDir.xz * (relY / max(uSunDir.y, 0.15));
 }
 
 // 3-channel Chromatic Differential-Area Caustics + Interactive Ripple Laplacian Lensing
 // (Combines submerged-snell-ocean caustics.ts, photoreal-water.js, and interactive-pool-volume)
 vec3 causRGB(vec3 p, float d) {
-  if (p.y > 0.2) return vec3(0.33);
+  float relY = p.y - localSurfY(p);
+  if (relY > 0.2) return vec3(0.33);
   vec2 q = cuv(p);
   vec2 o = vec2(0.0042, 0.0026);
   vec3 a = vec3(

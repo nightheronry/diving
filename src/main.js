@@ -399,7 +399,8 @@ const raysMat = new THREE.ShaderMaterial({
 
     void main() {
       // Fade cleanly to zero when camera emerges above wave surface
-      float underwater = 1.0 - smoothstep(uWaveHeight - 0.15, uWaveHeight + 0.2, uCamPos.y);
+      float effSurfY = max(uWaveHeight, uCamWaveY);
+      float underwater = 1.0 - smoothstep(effSurfY - 0.15, effSurfY + 0.2, uCamPos.y);
       if (underwater < 0.005) {
         fragColor = vec4(0.0);
         return;
@@ -437,19 +438,20 @@ const raysMat = new THREE.ShaderMaterial({
       for (int i = 0; i < STEPS; i++) {
         float t = 0.6 + (float(i) + jitter) * stepL;
         vec3 wp = uCamPos + rd * t;
-        if (wp.y > uWaveHeight) continue;
+        if (wp.y > effSurfY) continue;
 
         float sh = shadow1(wp);
         if (sh > 0.01) {
           float bhHere = blueHoleFactor(wp);
-          vec2 q = wp.xz - uSunDir.xz * (wp.y / max(uSunDir.y, 0.15));
+          float alpHere = alpineBasinMask(wp);
+          vec2 q = wp.xz - uSunDir.xz * ((wp.y - effSurfY) / max(uSunDir.y, 0.15));
           float ca1 = textureLod(uWaterTex, q / 24.0, 1.8).r;
           float ca2 = textureLod(uWaterTex, q.yx / 9.5 + 0.3, 1.2).r;
           float caFine = textureLod(uWaterTex, q / 4.8 - vec2(uTime * 0.015, 0.0), 0.8).r;
           float pat = smoothstep(0.30, 0.70, ca1) * smoothstep(0.15, 0.60, ca2);
           float bhStreaks = smoothstep(0.20, 0.84, caFine) * smoothstep(0.14, 0.72, ca1);
           vec4 vSample = vol(wp);
-          float skyOpen = vSample.g * (0.40 + 0.60 * vSample.x);
+          float skyOpen = mix(vSample.g * (0.40 + 0.60 * vSample.x), 0.92, alpHere);
           // Inside Blue Hole cavern, diagonal SUN_DIR shafts track true 3D skylight hole via shadow1(wp) + vSample.x
           float effOpen = mix(skyOpen, max(skyOpen, vSample.x * 0.88 + 0.12), bhHere);
           float nearFade = smoothstep(1.2, 5.0, t);
@@ -1044,7 +1046,7 @@ const postMat = new THREE.ShaderMaterial({
       hdr *= 1.0 - vigStrength * r2;
 
       // Depth-adaptive exposure in Calm/Underwater -> ACES -> Storm Passage -> exact display-sRGB forestDriveTone()!
-      float ek = smoothstep(1.5, 26.0, max(0.0, uWaveHeight - uCamPos.y));
+      float ek = smoothstep(1.5, 26.0, max(0.0, max(uWaveHeight, uCamWaveY) - uCamPos.y));
       float baseExpo = mix(mix(1.04, 1.12, uPiscineInside), 1.10 * (0.88 + 0.12 * ek), uwCam);
       baseExpo = mix(baseExpo, 0.96, ctAir);
       vec3 calmHdr = hdr * baseExpo * autoExpMult;
@@ -1658,6 +1660,10 @@ function closeAfterlight({ returnToPromenade = false } = {}) {
   if (afterlightFrameEl) {
     afterlightFrameEl.setAttribute('aria-hidden', 'true');
     afterlightFrameEl.contentWindow?.postMessage({ type: 'afterlight-pause' }, '*');
+    // Fully unload heavy GI iframe on exit so its WebGL2 context, textures & workers release ~700MB+ RAM/VRAM immediately!
+    afterlightFrameEl.src = 'about:blank';
+    afterlightLoaded = false;
+    afterlightReady = false;
   }
   if (oceanAudio && !oceanAudioWasMutedBeforeAfterlight && oceanAudio.muted) {
     oceanAudio.toggleMute();
@@ -1758,6 +1764,11 @@ function closeVillage({ returnToLakeside = false } = {}) {
   if (villageFrameEl) {
     villageFrameEl.setAttribute('aria-hidden', 'true');
     villageFrameEl.contentWindow?.postMessage({ type: 'village-pause' }, '*');
+    // Fully unload heavy ray-traced GI village iframe on exit so its 2 Web Workers, 13 .dat packs & 60 4K textures
+    // release ~900MB JS Heap + ~1.5GB GPU VRAM immediately instead of causing OOM tab crashes!
+    villageFrameEl.src = 'about:blank';
+    villageLoaded = false;
+    villageReady = false;
   }
   if (oceanAudio && !oceanAudioWasMutedBeforeVillage && oceanAudio.muted) {
     oceanAudio.toggleMute();
@@ -1856,7 +1867,7 @@ function syncBoatBarUI() {
       boatPromptEl.classList.remove('rogue-alert');
       boatPromptEl.classList.add('visible');
       boatPromptEl.setAttribute('aria-hidden', 'false');
-    } else if (!active && !drivingCar && !coastalStrolling && !afterlightOpen && !villageOpen && ccdBlend < 0.35 && alpineVillage && (hoveringVillage || alpineVillage.getPortalDistance(camera.position) < 62.0)) {
+    } else if (!active && !drivingCar && !coastalStrolling && !afterlightOpen && !villageOpen && ccdBlend < 0.35 && camera.position.y >= sharedUniforms.uCamWaveY.value - 0.1 && alpineVillage && (hoveringVillage || alpineVillage.getPortalDistance(camera.position) < 62.0)) {
       boatPromptEl.textContent = '⛪ 點擊古鎮或按 E 走入聖奧姆古鎮（完整光追 GI）';
       boatPromptEl.classList.remove('rogue-alert');
       boatPromptEl.classList.add('visible');
@@ -3142,6 +3153,8 @@ function updateHudDepthAndZone() {
       } else {
         zName = dBay > 160 ? `🚢 探險船 · 無邊外海 ${dBay}m` : '🚢 探險船 · 海面巡航';
       }
+    } else if (p.z < -516.0 && p.y < sharedUniforms.uCamWaveY.value - 0.05 && sharedUniforms.uCamWaveY.value > 5.0) {
+      zName = '🏔️ 高山冰川湖底 · 水下潛泳';
     } else if (Math.hypot(p.x - 100.0, p.z + 576.0) < 76.0 && p.y > 20.0) {
       zName = '⛪ 高山湖畔 · 聖奧姆古鎮';
     } else if (p.z < -520.0 && p.y > 20.0) {
@@ -3283,7 +3296,7 @@ function updateCameraAndUniforms(dt, elapsed) {
       _moveDir.multiplyScalar(mobileBoost || touchCount > 1 ? 2.2 : joyMag);
     }
     const baseUwSpeed = THREE.MathUtils.lerp(11.5, 5.8, ccdBlend);
-    const swimSpeed = camera.position.y > 0.0 ? 15.0 : baseUwSpeed;
+    const swimSpeed = camera.position.y > sharedUniforms.uCamWaveY.value ? 15.0 : baseUwSpeed;
     const damp = 1.0 - Math.exp(-6.5 * dt);
     _velocity.lerp(_moveDir.multiplyScalar(swimSpeed), damp);
     camera.position.addScaledVector(_velocity, dt);
@@ -3304,7 +3317,13 @@ function updateCameraAndUniforms(dt, elapsed) {
   camera.updateMatrixWorld();
 
   // Smoothly blend Forest Drive sunset & Volcanic Coastal Trail golden sunset based on player location (including full 360° car circuit!)
-  const aboveWaterMask = THREE.MathUtils.smoothstep(camera.position.y, -0.35, 0.55);
+  const baseWaveHPre = sharedUniforms.uWaveHeight.value;
+  const oceanCamYPre = baseWaveHPre + (vessel && typeof vessel.getWaveHeight === 'function' ? vessel.getWaveHeight(camera.position.x, camera.position.z) : 0.0);
+  const localWaterPre = okinawaCreek?.getLocalWaterSurfaceY
+    ? okinawaCreek.getLocalWaterSurfaceY(camera.position.x, camera.position.z, oceanCamYPre)
+    : oceanCamYPre;
+  sharedUniforms.uCamWaveY.value = localWaterPre;
+  const aboveWaterMask = THREE.MathUtils.smoothstep(camera.position.y - localWaterPre, -0.35, 0.55);
   const inCoastTrailX = THREE.MathUtils.smoothstep(-camera.position.x, 38.0, 52.0) * (1.0 - THREE.MathUtils.smoothstep(-camera.position.x, 182.0, 206.0));
   const inCoastTrailZ = THREE.MathUtils.smoothstep(-camera.position.z, 92.0, 104.0) * (1.0 - THREE.MathUtils.smoothstep(-camera.position.z, 138.0, 152.0));
   const inCoastTrailY = THREE.MathUtils.smoothstep(camera.position.y, 4.5, 9.0);
@@ -3357,13 +3376,12 @@ function updateCameraAndUniforms(dt, elapsed) {
     postMat.uniforms.uCoastalSunVis.value = 0.0;
   }
 
-  // Compute exact synchronized 3-band JONSWAP IFFT sea-surface Y directly at camera XZ!
+  // Compute exact synchronized sea-surface / elevated Alpine Lake surface Y directly at camera XZ!
   const baseWaveH = sharedUniforms.uWaveHeight.value;
-  if (vessel && typeof vessel.getWaveHeight === 'function') {
-    sharedUniforms.uCamWaveY.value = baseWaveH + vessel.getWaveHeight(camera.position.x, camera.position.z);
-  } else {
-    sharedUniforms.uCamWaveY.value = baseWaveH;
-  }
+  const oceanCamY = baseWaveH + (vessel && typeof vessel.getWaveHeight === 'function' ? vessel.getWaveHeight(camera.position.x, camera.position.z) : 0.0);
+  sharedUniforms.uCamWaveY.value = okinawaCreek?.getLocalWaterSurfaceY
+    ? okinawaCreek.getLocalWaterSurfaceY(camera.position.x, camera.position.z, oceanCamY)
+    : oceanCamY;
 
   _camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
   _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
@@ -3670,19 +3688,8 @@ function animate(now = performance.now()) {
     }
   }
   if (alpineVillage) {
-    alpineVillage.update(elapsed);
+    alpineVillage.update(elapsed, camera.position);
     if (frameCount % 10 === 0 && camera.position.z < -490.0) syncBoatBarUI();
-    // Seamless lakeside archway walk/fly-in trigger into full original A Village Forgotten ray-traced GI engine!
-    if (
-      !villageOpen &&
-      !afterlightOpen &&
-      !flyBlend &&
-      now > villageExitCooldownUntil &&
-      alpineVillage.isInsideEntryPortal?.(camera.position)
-    ) {
-      openVillage();
-      return;
-    }
   }
   if (aquariumManager) aquariumManager.update(dt, camera.position);
   if (marineSnow) marineSnow.update();

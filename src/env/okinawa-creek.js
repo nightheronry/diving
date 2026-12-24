@@ -576,6 +576,34 @@ export function alpineLakeMetric(x, z) {
   return Math.max(0.0, rRaw + coveMod - throatPull);
 }
 
+/**
+ * Unified local water surface elevation at (x, z):
+ *  - Returns ALPINE_LAKE_Y (25.45m) over the Elevated Alpine Headwaters Lake basin
+ *  - Returns inflowSurfaceY(z) (25.45..28.9m) over the NW Glacial Meltwater Inflow River
+ *  - Returns rapidsSurfaceY(z) (24.5..25.45m) over the Whitewater Rapids Spillway
+ *  - Returns oceanWaveY (~0.0m) everywhere else (Ocean, Reef Bay & Lower Creek)
+ */
+export function getLocalWaterSurfaceY(x, z, oceanWaveY = 0.0) {
+  if (z <= -495.0 && z >= -748.0) {
+    if (z <= -518.0 && z >= -654.0 && x >= -150.0 && x <= 100.0 && alpineLakeMetric(x, z) < 1.06) {
+      return ALPINE_LAKE_Y;
+    }
+    if (z <= -594.0 && z >= -748.0) {
+      const iHw = inflowHalfWidth(z);
+      if (Math.abs(x - inflowCenterX(z)) < iHw + 2.5) {
+        return inflowSurfaceY(z);
+      }
+    }
+    if (z <= -495.5 && z >= -527.0) {
+      const rHw = rapidsHalfWidth(z);
+      if (Math.abs(x - rapidsCenterX(z)) < rHw + 1.4) {
+        return rapidsSurfaceY(z);
+      }
+    }
+  }
+  return oceanWaveY;
+}
+
 // 12 natural varied-size wet granite rapids boulders & submerged cascade clusters (irregular organic placement — NEVER a uniform ladder!):
 // Placed BOTH as real fractured 3D boulders AND passed into uRapidsRocks[12] for physical bow-wave foam & V-wakes!
 export const RAPIDS_BOULDERS = [
@@ -1412,9 +1440,12 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
           0.42
         );
 
-        // 3. Underwater vs Above-water composition (STRICTLY using safe ss() for all descending edges!)
-        float aboveWater = ss(-0.18, 0.24, p.y);
-        float deepAtten = ss(-16.0, -34.0, p.y);
+        // 3. Underwater vs Above-water composition (supports BOTH sea-level ocean AND Elevated Alpine Lakebed!)
+        float inAlpineBasin = ss(-498.0, -514.0, p.z) * (1.0 - ss(-735.0, -750.0, p.z)) * (1.0 - ss(205.0, 275.0, abs(p.x + 58.0)));
+        float alpineWaterRef = 25.45 + ss(-608.0, -748.0, p.z) * 3.45;
+        float localWaterY = mix(0.0, alpineWaterRef, ss(0.15, 0.55, inAlpineBasin));
+        float aboveWater = ss(-0.18, 0.24, p.y - localWaterY);
+        float deepAtten = ss(-16.0, -34.0, p.y - localWaterY);
         float sandMaskSub = ss(0.55, 0.86, up) * (1.0 - deepAtten * 0.45);
         vec3 subAlb = mix(rockAlb * 1.15, coralSand, sandMaskSub);
 
@@ -1423,9 +1454,6 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
         float wfDist2 = length(vec3((p.x - 0.0) * 0.38, (p.y - 12.0) * 0.28, (p.z + 494.0) * 0.45));
         float wfWet = max(ss(10.5, 2.5, wfDist1), ss(15.0, 3.5, wfDist2)) * ss(-0.5, 25.0, p.y);
         float tideWet = ss(1.35, 0.0, abs(p.y - 0.25));
-        // Elevated Alpine Lake (y=25.45m, z < -502) & NW Glacial Meltwater Inflow River Valley (z ∈ [-748, -595])
-        float inAlpineBasin = ss(-498.0, -514.0, p.z) * (1.0 - ss(-735.0, -750.0, p.z)) * (1.0 - ss(205.0, 275.0, abs(p.x + 58.0)));
-        float alpineWaterRef = 25.45 + ss(-608.0, -748.0, p.z) * 3.45;
         float alpineLakeWet = inAlpineBasin * (1.0 - ss(alpineWaterRef - 0.1, alpineWaterRef + 1.2, p.y));
         // Whitewater Rapids Gorge (z ∈ [-532, -493.5], |x| < 14.5) drenched wet dark basalt bed & spray-soaked walls
         float inRapidsGorge = ss(-493.2, -496.2, p.z) * (1.0 - ss(-527.0, -535.0, p.z)) * (1.0 - ss(7.0, 14.5, abs(p.x)));
@@ -1520,7 +1548,7 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
           float lowMist = exp(-max(0.0, p.y) * 0.025) * uForestDrive;
           float calmHaze = clamp((1.0 - exp(-max(0.0, dist - 12.0) * (0.0012 + 0.0016 * lowMist))) * mix(0.70, 0.88, max(uForestDrive, uCoastalTrail)) + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
           col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
-          if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
+          if (uCamPos.y < effWaterSurfY() - 0.05) col = fog(col, p);
         } else {
           vec3 caus = causRGB(p, dist);
           float ndl = max(dot(bn, uSunDir), 0.0);
@@ -1755,8 +1783,8 @@ function createCcdRockMaterial(sharedUniforms, ccdNoiseTex) {
         vec3 bn = normalize(n - (gm * 1.40 + gf * (1.00 + mm * 1.45)));
         float ao = vMeta.x;
 
-        float aboveWater = ss(-0.15, 0.22, p.y);
-        float wet = clamp(max(vMeta.w, ss(1.4, 0.0, abs(p.y - 0.25)) * 0.85), 0.0, 1.0);
+        float aboveWater = ss(-0.15, 0.22, p.y - localSurfY(p));
+        float wet = clamp(max(vMeta.w, ss(1.4, 0.0, abs(p.y - localSurfY(p) - 0.25)) * 0.85), 0.0, 1.0);
         // Glossy dark wet basalt look (Houdini waterfall wet volcanic rock contrast!)
         alb *= mix(1.0, 0.34, wet * aboveWater);
 
@@ -1793,7 +1821,7 @@ function createCcdRockMaterial(sharedUniforms, ccdNoiseTex) {
           float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0046 + 0.0022 * uStorm));
           float calmHaze = clamp((1.0 - exp(-max(0.0, dist - 14.0) * 0.0014)) * 0.76 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
           col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
-          if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, p);
+          if (uCamPos.y < effWaterSurfY() - 0.05) col = fog(col, p);
         } else {
           vec3 caus = causRGB(p, dist);
           float ndl = max(dot(bn, uSunDir), 0.0);
@@ -2831,6 +2859,25 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
             (n1.g - 0.5) * 0.26 + (n2.g - 0.5) * 0.18
           ));
           vec3 V = normalize(uCamPos - vWPos);
+
+          // PHYSICAL UNDERWATER SNELL'S WINDOW + TOTAL INTERNAL REFLECTION when diving below Alpine Lake surface!
+          if (uCamPos.y < ${ALPINE_LAKE_Y.toFixed(2)} - 0.03) {
+            vec3 Nu = normalize(vec3(-N.x * 1.45, -1.0, -N.z * 1.45));
+            float cosU = max(dot(Nu, V), 0.0);
+            // Critical angle ~48.6 deg -> cos(48.6°) ≈ 0.66
+            float snell = ss(0.54, 0.78, cosU);
+            vec3 skyRefr = mix(vec3(0.42, 0.86, 0.96), vec3(0.95, 0.84, 0.64), uForestDrive * 0.45);
+            vec3 sunGlintDir = normalize(vec3(-0.32, 0.91, -0.26));
+            float sunDisc = pow(max(dot(-V, sunGlintDir), 0.0), 42.0) * 2.2 * snell;
+            float rippleSparkle = pow(max(dot(Nu, normalize(V - sunGlintDir)), 0.0), 32.0) * 1.35 * snell;
+            vec3 tirCol = mix(vec3(0.018, 0.26, 0.28), vec3(0.055, 0.46, 0.44), clamp(n1.b * 0.6 + n2.a * 0.5, 0.0, 1.0));
+            vec3 underCol = mix(tirCol, skyRefr, snell) + vec3(1.0, 0.96, 0.84) * (sunDisc + rippleSparkle);
+            underCol = fog(underCol, vWPos);
+            float uAlpha = clamp(mix(0.88, 0.56, snell) * ss(-0.02, 0.22, depth) * joinMask, 0.0, 0.95);
+            fragColor = vec4(underCol, uAlpha);
+            return;
+          }
+
           float ndv = max(dot(N, V), 0.0);
           float fres = 0.035 + 0.965 * pow(1.0 - ndv, 4.4);
 
@@ -3030,6 +3077,20 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
             (nA.g - 0.5) * 0.34 + (nB.g - 0.5) * 0.24
           ));
           vec3 V = normalize(uCamPos - vWPos);
+
+          // Underwater Snell's Window + TIR when diving inside the NW Glacial Meltwater Inflow River!
+          if (uCamPos.y < vWPos.y - 0.03) {
+            vec3 Nu = normalize(vec3(-N.x * 1.4, -1.0, -N.z * 1.4));
+            float snell = ss(0.54, 0.78, max(dot(Nu, V), 0.0));
+            vec3 tirCol = vec3(0.032, 0.34, 0.36) * (0.7 + 0.5 * nB.b);
+            vec3 skyRefr = vec3(0.55, 0.90, 0.98);
+            vec3 uCol = fog(mix(tirCol, skyRefr, snell) + vec3(0.95) * foam * 0.35, vWPos);
+            float uA = clamp(mix(0.88, 0.58, snell) * ss(-0.04, 0.26, vDepth) * (1.0 - ss(0.86, 1.0, vf)), 0.0, 0.94);
+            if (uA < 0.015) discard;
+            fragColor = vec4(uCol, uA);
+            return;
+          }
+
           float ndv = max(dot(N, V), 0.0);
           float fres = 0.04 + 0.96 * pow(1.0 - ndv, 4.2);
 
@@ -3953,7 +4014,7 @@ function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
         float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0046 + 0.0022 * uStorm));
         float calmHaze = clamp((1.0 - exp(-max(0.0, dist - 14.0) * 0.0014)) * 0.74 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
         col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
-        if (uCamPos.y < uWaveHeight - 0.05) col = fog(col, vWPos);
+        if (uCamPos.y < effWaterSurfY() - 0.05) col = fog(col, vWPos);
 
         fragColor = vec4(col, 1.0);
       }
@@ -4064,6 +4125,11 @@ export function compileOkinawaCreek(sharedUniforms) {
   return {
     group,
     getHeight: okinawaHeight,
+    getLocalWaterSurfaceY,
+    creekCenterX,
+    riverWaterBounds,
+    coastalTrailZ,
+    coastalTrailY,
     resolveCollision,
     setQuality,
     update,
