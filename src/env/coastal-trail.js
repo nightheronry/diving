@@ -265,25 +265,40 @@ function buildBasaltCobbleGeo(seed = 19) {
 }
 
 function buildBasaltColumnGeo() {
-  // Rugged, planar-cleaved volcanic basalt coastal rock outcrop & craggy sea-stack boulder (ZERO vertical gray spikes!)
-  const geo = new THREE.IcosahedronGeometry(1.0, 2);
+  // High-detail planar-cleaved volcanic basalt coastal cliff boulder (ZERO low-poly faceted spheres!)
+  const geo = new THREE.IcosahedronGeometry(1.0, 3);
   const pos = geo.attributes.position;
+  // 5 sharp natural volcanic basalt fracture cleavage planes
+  const planes = [
+    [0.72, 0.58, 0.38, 0.78],
+    [-0.68, 0.52, 0.51, 0.76],
+    [0.24, 0.76, -0.60, 0.72],
+    [-0.55, 0.42, -0.72, 0.79],
+    [0.12, 0.96, 0.22, 0.68],
+  ];
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
     let y = pos.getY(i);
     let z = pos.getZ(i);
     const ang = Math.atan2(z, x);
-    // Natural angular basalt cleavage facets + stepped strata ledges (chunky, grounded volcanic rock!)
-    const f1 = Math.sin(x * 3.8 + z * 2.9 + 1.4) * 0.18;
-    const f2 = Math.cos(y * 5.6 - x * 3.1) * 0.12;
-    const colRib = Math.sin(ang * 5.0 + 0.6) * 0.10;
-    const widenBase = y < 0 ? 1.0 + Math.abs(y) * 0.24 : 1.0 - y * 0.12;
-    const sx = (1.0 + f1 + colRib) * widenBase;
-    const sz = (1.0 - f1 * 0.65 + colRib * 0.8) * widenBase;
-    // Slightly flatten crown into natural coastal volcanic shelf
-    let ny = y * (0.86 + f2);
-    if (ny > 0.42) ny = 0.42 + (ny - 0.42) * 0.48;
-    pos.setXYZ(i, x * sx, ny, z * sz);
+    const f1 = Math.sin(x * 3.8 + z * 2.9 + 1.4) * 0.16 + Math.cos(x * 7.4 - z * 6.2) * 0.05;
+    const f2 = Math.cos(y * 5.6 - x * 3.1) * 0.11 + Math.sin(y * 11.2 + z * 5.4) * 0.04;
+    const colRib = Math.sin(ang * 5.0 + 0.6) * 0.09;
+    // Widen firmly toward the base so rocks anchor solidly into cliffs & terrain (never pinched undersides!)
+    const widenBase = y < 0 ? 1.0 + Math.abs(y) * 0.38 : 1.0 - y * 0.16;
+    x = x * (1.0 + f1 + colRib) * widenBase;
+    z = z * (1.0 - f1 * 0.65 + colRib * 0.8) * widenBase;
+    y = y * (0.90 + f2);
+    for (let p = 0; p < planes.length; p++) {
+      const pl = planes[p];
+      const over = x * pl[0] + y * pl[1] + z * pl[2] - pl[3];
+      if (over > 0) {
+        x -= pl[0] * over * 0.75;
+        y -= pl[1] * over * 0.75;
+        z -= pl[2] * over * 0.75;
+      }
+    }
+    pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
   return geo;
@@ -316,22 +331,30 @@ function createBasaltMaterial(sharedUniforms, { isCliff = false } = {}) {
         layout(location = 0) out vec4 fragColor;
 
         void main() {
-          vec3 n = normalize(vNorm);
+          vec3 gn = normalize(vNorm);
           vec3 V = normalize(uCamPos - vWPos);
           float pores = ctFbm(vWPos.xz * 7.2 + vWPos.y * 5.6 + vTint.w * 11.0);
           float macro = ctFbm(vWPos.xz * 1.1 + vWPos.y * 1.4);
+          // Analytical 3D crag normal perturbation so coastal basalt rocks show razor-sharp porous volcanic detail!
+          float bEps = 0.16;
+          float bh0 = pores * 0.45 + macro * 0.55;
+          float bhx = ctFbm((vWPos.xz + vec2(bEps, 0.0)) * 7.2 + vWPos.y * 5.6 + vTint.w * 11.0) * 0.45 + ctFbm((vWPos.xz + vec2(bEps, 0.0)) * 1.1 + vWPos.y * 1.4) * 0.55;
+          float bhy = ctFbm(vWPos.xz * 7.2 + (vWPos.y + bEps) * 5.6 + vTint.w * 11.0) * 0.45 + ctFbm(vWPos.xz * 1.1 + (vWPos.y + bEps) * 1.4) * 0.55;
+          float bhz = ctFbm((vWPos.xz + vec2(0.0, bEps)) * 7.2 + vWPos.y * 5.6 + vTint.w * 11.0) * 0.45 + ctFbm((vWPos.xz + vec2(0.0, bEps)) * 1.1 + vWPos.y * 1.4) * 0.55;
+          vec3 n = normalize(gn + vec3(bh0 - bhx, bh0 - bhy, bh0 - bhz) * 1.65);
+
           float lichen = smoothstep(0.68, 0.89, ctFbm(vWPos.xz * 3.4 + vTint.w * 7.0) + max(n.y, 0.0) * 0.32);
           float moss = smoothstep(0.60, 0.88, max(n.y, 0.0) * 0.72 + macro * 0.45);
 
-          // Authentic deep charcoal-black Jeju porous basalt cobbles & mossy volcanic sea-cliff crags!
-          vec3 base = vec3(0.028, 0.030, 0.034) * vTint.rgb * (0.64 + 0.68 * pores);
-          base = mix(base, vec3(0.135, 0.145, 0.128), lichen * ${isCliff ? '0.24' : '0.34'});
-          base = mix(base, vec3(0.032, 0.082, 0.022), moss * ${isCliff ? '0.68 * smoothstep(2.2, 6.5, vWPos.y)' : '0.42'});
+          // Authentic volcanic basalt: dark charcoal dry-stone walls, weathered slate-basalt cliff outcrops seamlessly blending with coastal cliffs!
+          vec3 base = ${isCliff ? 'vec3(0.068, 0.072, 0.076)' : 'vec3(0.028, 0.030, 0.034)'} * vTint.rgb * (0.64 + 0.68 * pores);
+          base = mix(base, vec3(0.145, 0.152, 0.136), lichen * ${isCliff ? '0.28' : '0.34'});
+          base = mix(base, vec3(0.036, 0.088, 0.024), moss * ${isCliff ? '0.78 * smoothstep(1.2, 5.5, vWPos.y)' : '0.42'});
           ${isCliff ? `
-            float band = smoothstep(0.38, 0.78, sin(vWPos.y * 1.1 + macro * 4.8) * 0.5 + 0.5);
-            base = mix(base, vec3(0.082, 0.068, 0.052), band * 0.44);
-            float wet = 1.0 - smoothstep(-0.5, 3.4, vWPos.y);
-            base *= mix(1.0, 0.44, wet);
+            float band = smoothstep(0.35, 0.76, sin(vWPos.y * 1.35 + macro * 5.2) * 0.5 + 0.5);
+            base = mix(base, vec3(0.125, 0.115, 0.098), band * 0.42);
+            float wet = 1.0 - smoothstep(-0.5, 2.6, vWPos.y);
+            base *= mix(1.0, 0.48, wet);
           ` : `
             float wet = 0.0;
           `}
@@ -833,44 +856,57 @@ function buildCoastalLandmarks(sharedUniforms) {
           vec3 w = pow(abs(gn), vec3(5.0));
           w /= max(w.x + w.y + w.z, 1e-4);
 
+          // High-resolution close-up volcanic basalt detail when vKind < -0.5 (nearshore grounded sea-stacks!)
+          bool isNearStack = vKind < -0.5;
+          float scMul = isNearStack ? 3.8 : 1.0;
+
           // Multi-scale triplanar volcanic rock strata, vertical columnar fractures & craggy micro-relief!
-          float macro = triRock(vWPos * vec3(1.0, 1.55, 1.0), w, 0.042);
-          float mid = triRock(vWPos * vec3(1.0, 1.85, 1.0), w, 0.145);
-          float fine = triRock(vWPos, w, 0.42);
-          float strata = ctFbm(vec2((vWPos.x + vWPos.z) * 0.032, vWPos.y * 0.24 + macro * 1.6));
-          float colFlute = 0.5 + 0.5 * sin((vWPos.x * 0.38 - vWPos.z * 0.34) + macro * 5.2);
+          float macro = triRock(vWPos * vec3(1.0, 1.55, 1.0), w, 0.042 * scMul);
+          float mid = triRock(vWPos * vec3(1.0, 1.85, 1.0), w, 0.145 * scMul);
+          float fine = triRock(vWPos, w, 0.42 * scMul);
+          float micro = isNearStack ? triRock(vWPos, w, 3.8) : fine;
+          float strata = ctFbm(vec2((vWPos.x + vWPos.z) * (0.032 * scMul), vWPos.y * (0.24 * (isNearStack ? 2.6 : 1.0)) + macro * 1.8));
+          float colFlute = 0.5 + 0.5 * sin((vWPos.x * (0.38 * scMul) - vWPos.z * (0.34 * scMul)) + macro * 5.2);
 
-          // Analytical triplanar normal perturbation (matches island CyberCreekDive PBR crag relief!)
-          float eps = 0.35;
-          float h0 = mid * 0.65 + fine * 0.35 + strata * 0.45;
-          float hx = triRock(vWPos + vec3(eps, 0.0, 0.0), w, 0.145) * 0.65 + triRock(vWPos + vec3(eps, 0.0, 0.0), w, 0.42) * 0.35;
-          float hy = triRock(vWPos + vec3(0.0, eps, 0.0), w, 0.145) * 0.65 + ctFbm(vec2((vWPos.x + vWPos.z) * 0.032, (vWPos.y + eps) * 0.24 + macro * 1.6)) * 0.45;
-          float hz = triRock(vWPos + vec3(0.0, 0.0, eps), w, 0.145) * 0.65 + triRock(vWPos + vec3(0.0, 0.0, eps), w, 0.42) * 0.35;
-          vec3 n = normalize(gn + vec3(h0 - hx, (h0 - hy) * 1.15, h0 - hz) * 1.85);
+          // Analytical triplanar normal perturbation (razor-sharp close-up volcanic basalt facets!)
+          float eps = isNearStack ? 0.09 : 0.35;
+          float h0 = mid * 0.55 + fine * 0.35 + micro * 0.25 + strata * 0.45;
+          float hx = triRock(vWPos + vec3(eps, 0.0, 0.0), w, 0.145 * scMul) * 0.55 + triRock(vWPos + vec3(eps, 0.0, 0.0), w, 0.42 * scMul) * 0.35 + (isNearStack ? triRock(vWPos + vec3(eps, 0.0, 0.0), w, 3.8) * 0.25 : 0.0);
+          float hy = triRock(vWPos + vec3(0.0, eps, 0.0), w, 0.145 * scMul) * 0.55 + ctFbm(vec2((vWPos.x + vWPos.z) * (0.032 * scMul), (vWPos.y + eps) * (0.24 * (isNearStack ? 2.6 : 1.0)) + macro * 1.8)) * 0.45;
+          float hz = triRock(vWPos + vec3(0.0, 0.0, eps), w, 0.145 * scMul) * 0.55 + triRock(vWPos + vec3(0.0, 0.0, eps), w, 0.42 * scMul) * 0.35 + (isNearStack ? triRock(vWPos + vec3(0.0, 0.0, eps), w, 3.8) * 0.25 : 0.0);
+          vec3 n = normalize(gn + vec3(h0 - hx, (h0 - hy) * 1.15, h0 - hz) * (isNearStack ? 2.65 : 1.85));
 
-          // Rich dark volcanic basalt + warm brown tuff strata + crevice darkening
-          vec3 basalt = vec3(0.052, 0.056, 0.062);
-          vec3 tuff = vec3(0.185, 0.138, 0.098);
-          vec3 paleGranite = vec3(0.24, 0.225, 0.198);
+          // Rich dark volcanic basalt + warm brown tuff strata + pale mineral veins + crevice darkening
+          vec3 basalt = vec3(0.056, 0.062, 0.068);
+          vec3 tuff = vec3(0.185, 0.145, 0.108);
+          vec3 paleGranite = vec3(0.26, 0.245, 0.218);
           vec3 rock = mix(basalt, tuff, smoothstep(0.28, 0.78, strata * 0.72 + mid * 0.38));
-          rock = mix(rock, paleGranite, smoothstep(0.62, 0.88, fine * 0.6 + macro * 0.5) * 0.42);
-          rock *= (0.56 + 0.68 * mid) * (0.82 + 0.34 * colFlute);
+          rock = mix(rock, paleGranite, smoothstep(0.58, 0.86, fine * 0.6 + macro * 0.5) * 0.48);
+          rock *= (0.52 + 0.74 * mid) * (0.78 + 0.38 * colFlute) * (0.82 + 0.34 * micro);
 
-          // Lush emerald subtropical vegetation clinging to cliff ledges, ridges & upper terraces!
+          // Lush emerald subtropical vegetation on high island cliffs + coastal lichen/salt crust on near sea-stack crowns!
           vec3 deepMoss = vec3(0.022, 0.064, 0.016);
           vec3 sunTurf = vec3(0.088, 0.168, 0.030);
           vec3 foliage = mix(deepMoss, sunTurf, clamp(fine * 0.75 + macro * 0.55 - 0.18, 0.0, 1.0));
-          float ledgeMoss = smoothstep(0.22, 0.66, n.y + (macro - 0.5) * 0.55 + (mid - 0.5) * 0.30) * smoothstep(2.4, 12.0, vWPos.y);
-          float cliffVines = smoothstep(0.56, 0.86, macro * 0.65 + fine * 0.45) * smoothstep(4.0, 16.0, vWPos.y) * 0.52;
-          float vegMask = clamp(max(ledgeMoss, cliffVines) * (vKind > 1.5 ? 0.94 : vKind > 0.5 ? 0.88 : 0.78), 0.0, 0.94);
+          float ledgeMoss = smoothstep(0.22, 0.66, n.y + (macro - 0.5) * 0.55 + (mid - 0.5) * 0.30) * smoothstep(isNearStack ? 1.8 : 2.4, isNearStack ? 4.5 : 12.0, vWPos.y);
+          float cliffVines = isNearStack ? 0.0 : smoothstep(0.56, 0.86, macro * 0.65 + fine * 0.45) * smoothstep(4.0, 16.0, vWPos.y) * 0.52;
+          float vegMask = clamp(max(ledgeMoss, cliffVines) * (isNearStack ? 0.58 : vKind > 1.5 ? 0.94 : vKind > 0.5 ? 0.88 : 0.78), 0.0, 0.94);
           vec3 alb = mix(rock, foliage, vegMask) * vColor;
 
-          // Dark wet basalt surf-splash band + animated white foaming ocean shoreline collar!
-          float wetBand = 1.0 - smoothstep(-0.6, 3.6, vWPos.y);
-          alb *= mix(1.0, 0.44, wetBand);
-          float surfWave = 0.5 + 0.5 * sin(uTime * 1.9 + vWPos.x * 0.11 - vWPos.z * 0.09 + mid * 6.0);
-          float surfLine = (1.0 - smoothstep(0.0, 1.85, abs(vWPos.y - 0.35))) * smoothstep(0.28, 0.74, fine * 0.70 + surfWave * 0.52);
-          alb = mix(alb, vec3(0.86, 0.92, 0.94), surfLine * 0.80 * step(vKind, 1.5));
+          // Subtle pale intertidal barnacle / sea-salt mineral band just above mean tide on near sea-stacks!
+          if (isNearStack) {
+            float barnacle = smoothstep(0.52, 0.86, micro * 0.7 + fine * 0.5) * (1.0 - smoothstep(0.0, 1.35, abs(vWPos.y - 0.55))) * smoothstep(0.15, 0.75, n.y + 0.35);
+            alb = mix(alb, vec3(0.46, 0.48, 0.45), barnacle * 0.45);
+          }
+
+          // Dark wet glossy basalt splash zone (NO fake painted white fog stripe on near sea-stacks!)
+          float wetBand = 1.0 - smoothstep(-0.4, isNearStack ? 1.9 : 3.4, vWPos.y);
+          alb *= mix(1.0, 0.46, wetBand);
+          if (!isNearStack) {
+            float surfWave = 0.5 + 0.5 * sin(uTime * 1.9 + vWPos.x * 0.11 - vWPos.z * 0.09 + mid * 6.0);
+            float surfLine = (1.0 - smoothstep(0.0, 1.45, abs(vWPos.y - 0.28))) * smoothstep(0.28, 0.74, fine * 0.70 + surfWave * 0.52);
+            alb = mix(alb, vec3(0.86, 0.92, 0.94), surfLine * 0.80 * step(vKind, 1.5));
+          }
 
           vec3 sunDir = ctActiveSunDir();
           vec3 sunCol = ctActiveSunCol();
@@ -880,11 +916,25 @@ function buildCoastalLandmarks(sharedUniforms) {
           ndl = mix(ndl, max(dot(n, sunDir) * 0.62 + 0.38, 0.0), vegMask * 0.55);
           vec3 V = normalize(uCamPos - vWPos);
           vec3 H = normalize(V + sunDir);
-          float spec = pow(max(dot(n, H), 0.0), mix(28.0, 110.0, wetBand)) * mix(0.04, 0.36, wetBand) * (1.0 - vegMask * 0.75);
-          vec3 lit = alb * (mix(CT_GND_COL, skyCol * 0.88, n.y * 0.5 + 0.5) * ao + sunCol * ndl * (0.72 + 0.28 * ao)) + sunCol * spec * 0.38;
+          float spec = pow(max(dot(n, H), 0.0), mix(32.0, 140.0, wetBand)) * mix(0.05, 0.48, wetBand) * (1.0 - vegMask * 0.75);
+          vec3 lit = alb * (mix(CT_GND_COL, skyCol * 0.92, n.y * 0.5 + 0.5) * ao + sunCol * ndl * (0.76 + 0.28 * ao)) + sunCol * spec * 0.45;
 
-          float mistSc = vKind < 1.5 ? mix(0.62, 1.24, uCoastalTrail) : mix(0.58, 0.84, uCoastalTrail);
-          fragColor = vec4(applyCoastalAtmosphere(lit, vWPos, mistSc), 1.0);
+          // Natural turquoise underwater depth absorption + sunlit dappled caustics on submerged volcanic reef slopes (y < 0)!
+          if (vWPos.y < 0.02) {
+            float subDepth = max(0.0, -vWPos.y);
+            float caus = pow(0.5 + 0.5 * sin(vWPos.x * 1.45 + uTime * 1.8 + sin(vWPos.z * 1.25 - uTime * 1.4) * 1.6), 3.0) * exp(-subDepth * 0.10);
+            vec3 reefBedCol = lit * vec3(0.62, 0.94, 0.96) + vec3(0.28, 0.68, 0.72) * caus * 0.55;
+            vec3 deepWater = vec3(0.016, 0.17, 0.25);
+            lit = mix(reefBedCol, deepWater, 1.0 - exp(-subDepth * 0.048));
+          }
+
+          float mistSc = isNearStack ? 0.55 : (vKind < 1.5 ? mix(0.62, 1.24, uCoastalTrail) : mix(0.58, 0.84, uCoastalTrail));
+          vec3 outCol = applyCoastalAtmosphere(lit, vWPos, mistSc);
+          if (uCamPos.y < -0.05) {
+            float uwDist = length(uCamPos - vWPos);
+            outCol = mix(lit, vec3(0.018, 0.21, 0.29), clamp(1.0 - exp(-uwDist * 0.022), 0.0, 0.95));
+          }
+          fragColor = vec4(outCol, 1.0);
         }
       `,
     }),
@@ -953,13 +1003,41 @@ function buildCoastalLandmarks(sharedUniforms) {
             const dome = Math.cos(fr * Math.PI * 0.5);
             const ridge = dome * dome * (1.0 + 0.18 * Math.sin(a * 3.0 + seed) + nMacro * 0.28 + nCrag * 0.12);
             hNorm = clamp(ridge * skirtDrop, 0, 1.1);
+          } else if (profile === 'seastack') {
+            // Natural craggy volcanic reef outcrop: stepped basalt table crown + irregular cliff shoulders +
+            // continuous 50° sloped submerged volcanic reef skirt descending smoothly to y = -28m (ZERO floating rocks,
+            // ZERO pointy Hershey-kiss cones, ZERO flat cupcake cylinder walls!)
+            const nFine = bluffFbm(rawX * 0.22 + seed * 1.3, rawZ * 0.22 - seed * 0.7) - 0.5;
+            const cragRib = 1.0 - Math.abs(bluffFbm(rawX * 0.14 - seed, rawZ * 0.14 + seed) * 2.0 - 1.0);
+            // Asymmetric multi-shoulder volcanic silhouette (flat wave-cut basalt bench + stepped side crag!)
+            const asym = 0.74 + 0.30 * Math.cos(a * 2.0 + seed) + 0.20 * Math.sin(a * 3.0 - seed * 1.7);
+            // Continuous natural reef slope: fr=0..0.42 is broad jagged rock islet above water, fr=0.42..1.0 slopes
+            // steadily downward from 0m -> -28m into the ocean floor (never a shallow flat pancake or sheer vertical drop!)
+            const rEff = clamp(fr / Math.max(0.55, asym) + nMacro * 0.16 + nCrag * 0.10, 0.0, 1.25);
+            let rockY;
+            if (rEff < 0.44) {
+              // Stepped, flat-topped / multi-crested craggy basalt islet crown (NOT a pointy smooth cone!)
+              const uCrown = rEff / 0.44;
+              const plateau = Math.pow(1.0 - uCrown * uCrown, 0.62);
+              const ledgeStep = Math.sin(uCrown * Math.PI * 3.0 + nFine * 4.0) * 0.14 * (1.0 - uCrown * 0.3);
+              const splitCrest = Math.cos(a * 2.0 + seed * 2.3) * 0.22 * smoothstep(0.05, 0.32, uCrown) * (1.0 - uCrown);
+              rockY = -0.35 + (plateau + ledgeStep + splitCrest + cragRib * 0.28 + nFine * 0.32) * (height + 0.35);
+            } else {
+              // Smooth, rugged 45..60° underwater reef slope plunging naturally from waterline down to -28m seabed!
+              const uSub = clamp((rEff - 0.44) / 0.58, 0.0, 1.0);
+              const subCurve = Math.pow(uSub, 1.18);
+              const subLedge = Math.sin(uSub * Math.PI * 4.0 + nCrag * 5.0) * 0.85 * (1.0 - uSub);
+              rockY = lerp(-0.35, -28.0, subCurve) + subLedge + cragRib * 1.4 * (1.0 - uSub);
+            }
+            wy = rockY;
+            hNorm = -1;
           } else {
             const smoothTop = Math.cos(fr * Math.PI * 0.5);
             const broadRidge = Math.pow(smoothTop, 0.74) * (0.80 + 0.20 * Math.cos(a * 2.0 - 0.4) + nRidge * 0.16);
             const terraces = Math.sin(fr * 14.0 + nMacro * 3.5 + seed) * 0.036 * smoothTop;
             hNorm = clamp((broadRidge + terraces + nCrag * 0.09 * smoothTop) * skirtDrop, 0, 1.05);
           }
-          wy = lerp(-26.0, height, hNorm);
+          if (hNorm >= 0) wy = lerp(-26.0, height, hNorm);
         }
         pos.push(wx, wy, wz);
         col.push(colRGB[0], colRGB[1], colRGB[2]);
@@ -995,6 +1073,15 @@ function buildCoastalLandmarks(sharedUniforms) {
   addSculptedBluff(-375.0, 235.0, 118.0, 52.0, 24.0, 'island', 1, [0.94, 0.90, 0.88], 4.3);
   // C. Broad Rolling Terraced Volcanic Coastal Mountain Ridge cleanly WEST of the Alpine Mirror Lake (x ∈ [-410, -206] — ZERO lake overlap!)
   addSculptedBluff(-308.0, -140.0, 102.0, 74.0, 50.0, 'massif', 2, [1.0, 0.98, 0.95], 2.9);
+
+  // D. Grounded Craggy Offshore Volcanic Sea-Stacks & Reef Outcrops off the West Coastal Trail!
+  //    Each outcrop slopes continuously from stepped craggy basalt ledges above water down to y = -28m solidly into the seabed
+  //    (vKind = -1 activates close-up high-frequency volcanic basalt PBR + intertidal barnacles + submerged turquoise caustics!)
+  addSculptedBluff(-131.0, -83.5, 11.0, 8.0, 2.8, 'seastack', -1, [0.92, 0.93, 0.94], 2.1);
+  addSculptedBluff(-150.5, -75.0, 14.5, 10.2, 4.6, 'seastack', -1, [0.90, 0.91, 0.92], 5.4);
+  addSculptedBluff(-157.5, -77.5, 8.2, 6.6, 1.9, 'seastack', -1, [0.88, 0.90, 0.92], 8.9);
+  addSculptedBluff(-174.5, -62.5, 16.0, 11.4, 5.2, 'seastack', -1, [0.90, 0.91, 0.92], 3.7);
+  addSculptedBluff(-198.0, -40.5, 18.5, 13.0, 5.8, 'seastack', -1, [0.92, 0.93, 0.94], 7.2);
 
   return { group, disposables };
 }
@@ -1122,36 +1209,18 @@ export function compileCoastalTrail(sharedUniforms) {
     const seaDist = 3.8 + Math.pow(rng(), 0.95) * 14.5;
     const z = tz + seaDist;
     const terrainY = okinawaHeight(x, z);
-    if (terrainY < -2.4 || terrainY > ty - 1.2) continue;
+    if (terrainY < 1.2 || terrainY > ty - 1.2) continue;
     const rad = rng.range(1.35, 2.75);
     const rockH = rad * rng.range(0.68, 1.05);
     const sh = rng.range(0.62, 1.02);
     cliffCols.push({
-      x, y: terrainY - rockH * 0.22, z,
+      x, y: terrainY - rockH * 0.46, z,
       rx: rng.range(-0.28, 0.28), ry: rng() * Math.PI * 2, rz: rng.range(-0.28, 0.28),
       sx: rad * rng.range(0.95, 1.38), sy: rockH, sz: rad * rng.range(0.88, 1.32),
       tr: sh, tg: sh * 0.98, tb: sh * 1.02, seed: rng(),
     });
   }
-  // Jagged dark volcanic sea-stacks offshore in the foaming white surf (matched to surf rings in surface.frag.glsl!)
-  const seaStacks = [
-    [-148, -76, 4.4, 3.8], [-172, -64, 5.2, 4.6],
-    [-128, -82, 3.8, 2.8], [-196, -42, 5.8, 5.2],
-  ];
-  for (const [sx0, sz0, r0, h0] of seaStacks) {
-    for (let k = 0; k < 5; k++) {
-      const a = (k / 5) * Math.PI * 2 + rng() * 0.5;
-      const dist = k === 0 ? 0 : rng.range(1.4, r0 * 0.78);
-      const h = k === 0 ? h0 : h0 * rng.range(0.45, 0.78);
-      const r = k === 0 ? r0 * 0.95 : r0 * rng.range(0.55, 0.80);
-      cliffCols.push({
-        x: sx0 + Math.cos(a) * dist, y: h * 0.22 - 1.2, z: sz0 + Math.sin(a) * dist,
-        rx: rng.range(-0.24, 0.24), ry: rng() * Math.PI * 2, rz: rng.range(-0.24, 0.24),
-        sx: r * rng.range(0.95, 1.25), sy: h + 1.8, sz: r * rng.range(0.88, 1.20),
-        tr: 0.68, tg: 0.70, tb: 0.72, seed: rng(),
-      });
-    }
-  }
+  // (Offshore volcanic sea-stacks are now sculpted solidly down to y = -26m seabed in buildCoastalLandmarks — ZERO floating blobs!)
   addInstanced(buildBasaltColumnGeo(), cliffMat, cliffCols);
 
   // 4. Lush Glossy Tangerine / Citrus Orchard Trees & Crimson Camellia Shrubs!
