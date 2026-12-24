@@ -2702,20 +2702,323 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
 }
 
 // ============================================================================
-// 5. Soaring Sunset Bird Flock Flying Across the Low Sun (cover.jpg Detail!)
+// 5. GTA 6 / RDR2 Photorealistic Soaring Alpine Raptors (Bald Eagles, Ospreys & Golden Eagles)
+//    - Watertight 3D anatomical cranium, supraorbital brow, hooked decurved raptor beak & glossy eyes
+//    - 9 individual overlapping fanned tail feathers (rectrices) with central quill camber
+//    - Multi-section NACA-cambered airfoil wings + 6 splayed upturned emarginated primary "finger" feathers per wing
+//    - Multi-joint articulated wingbeat + thermal soaring glide + realistic banking & body-lift bobbing
+//    - Layered procedural covert/barbule plumage PBR + backlit golden sunset feather SSS!
 // ============================================================================
-function buildValleyBirds(sharedUniforms, count = 22) {
+function buildRaptorGeometry() {
+  const pos = [];
+  const uv = [];
+  // aBirdMeta = vec4(wingSpanNorm [0..1], partZone, chordV, featherSlot)
+  //   partZone is ONLY set on separate disconnected parts OR continuous ranges so ZERO color-band interpolation artifacts ever occur!
+  //   - Body & Wings: partZone = 0.0 (head/tail white masking computed cleanly via local z/u in fragment shader!)
+  //   - Splayed Primaries & Tail Rectrices: partZone = 1.0 (individual feather vane shading with quill shaft!)
+  //   - Hooked Raptor Beak & Talons: partZone = 2.0 (separate mesh, never bridges to 0 or 1!)
+  //   - Glossy Amber-Black Raptor Eyes: partZone = 3.0 (separate sphere mesh!)
+  const meta = [];
+  const localCoord = []; // vec3(localX, localY, localZ) for razor-crisp anatomical plumage masks in fragment shader!
+  const idx = [];
+
+  const pushV = (x, y, z, u, v, wingW, partZone, chordV = v, slot = 0.0) => {
+    const id = pos.length / 3;
+    pos.push(x, y, z);
+    uv.push(u, v);
+    meta.push(wingW, partZone, chordV, slot);
+    localCoord.push(x, y, z);
+    return id;
+  };
+
+  const pushQuad = (a, b, c, d, flip = false) => {
+    if (!flip) idx.push(a, b, c, a, c, d);
+    else idx.push(a, c, b, a, d, c);
+  };
+
+  // ---- 1. Anatomical Raptor Torso, Muscular Chest Keel, Neck & Fierce Eagle Cranium (+0.52 head -> -0.42 rump) ----
+  const bSegs = 22;
+  const bRad = 16;
+  const rings = [];
+  for (let i = 0; i <= bSegs; i++) {
+    const t = i / bSegs;
+    const z = 0.50 - t * 0.92; // +Z forward!
+    let rx, ry, cy;
+    if (t < 0.16) {
+      // Sculpted fierce eagle cranium with strong flattened brow crown
+      const u = t / 0.16;
+      const dome = Math.pow(Math.max(0.05, Math.sin(u * Math.PI * 0.62)), 0.58);
+      rx = 0.060 * dome + 0.014;
+      ry = 0.056 * dome + 0.012;
+      cy = 0.054 + Math.sin(u * Math.PI) * 0.014;
+    } else if (t < 0.31) {
+      // Thick feathered raptor neck transitioning into broad chest
+      const u = (t - 0.16) / 0.15;
+      rx = lerp(0.066, 0.104, smoothstep(0, 1, u));
+      ry = lerp(0.062, 0.106, smoothstep(0, 1, u));
+      cy = lerp(0.055, 0.022, u);
+    } else if (t < 0.76) {
+      // Muscular aerodynamic keel chest & broad feathered back
+      const u = (t - 0.31) / 0.45;
+      const chest = Math.sin(u * Math.PI * 0.88 + 0.25);
+      rx = 0.072 + chest * 0.056;
+      ry = 0.066 + chest * 0.060;
+      cy = 0.022 - chest * 0.024;
+    } else {
+      // Tapered feathered rump & tail coverts
+      const u = (t - 0.76) / 0.24;
+      rx = lerp(0.076, 0.048, u);
+      ry = lerp(0.058, 0.022, u);
+      cy = lerp(0.004, 0.010, u);
+    }
+    const ring = [];
+    for (let s = 0; s < bRad; s++) {
+      const a = (s / bRad) * Math.PI * 2;
+      const sa = Math.sin(a);
+      const ca = Math.cos(a);
+      const keel = ca < 0 ? 1.0 + Math.abs(ca) * 0.15 : 1.0;
+      // Prominent fierce eagle supraorbital brow ridge over the eyes!
+      const brow = (t > 0.04 && t < 0.15 && ca > 0.20 && ca < 0.80) ? 0.012 : 0.0;
+      ring.push(pushV(sa * (rx + brow), cy + ca * ry * keel, z, t, s / bRad, 0.0, 0.0, s / bRad, 0.0));
+    }
+    rings.push(ring);
+  }
+  for (let i = 0; i < bSegs; i++) {
+    for (let s = 0; s < bRad; s++) {
+      const ns = (s + 1) % bRad;
+      pushQuad(rings[i][s], rings[i][ns], rings[i + 1][ns], rings[i + 1][s], false);
+    }
+  }
+  const frontCap = pushV(0, 0.056, 0.518, 0, 0.5, 0, 0.0, 0.5, 0);
+  const backCap = pushV(0, 0.010, -0.435, 1, 0.5, 0, 0.0, 0.5, 0);
+  for (let s = 0; s < bRad; s++) {
+    const ns = (s + 1) % bRad;
+    idx.push(frontCap, rings[0][ns], rings[0][s]);
+    idx.push(backCap, rings[bSegs][s], rings[bSegs][ns]);
+  }
+
+  // ---- 2. Heavy Sculpted Deep-Arched Hooked Golden Eagle Beak (+0.49 -> +0.645) ----
+  const beakRings = [];
+  const beakSegs = 8;
+  const beakRad = 10;
+  for (let i = 0; i <= beakSegs; i++) {
+    const t = i / beakSegs;
+    const z = 0.492 + t * 0.150;
+    // Bold, heavy raptor bill arch staying thick past mid-bill before hooking sharply downward!
+    const yCenter = 0.056 + Math.sin(t * Math.PI * 0.72) * 0.012 - Math.pow(t, 2.8) * 0.068;
+    const rx = lerp(0.032, 0.002, Math.pow(t, 1.05));
+    const ry = lerp(0.040, 0.003, Math.pow(t, 1.20));
+    const ring = [];
+    for (let s = 0; s < beakRad; s++) {
+      const a = (s / beakRad) * Math.PI * 2;
+      // Slightly compressed blade-like raptor upper culmen
+      const pinch = Math.cos(a) > 0 ? 0.86 : 1.0;
+      ring.push(pushV(Math.sin(a) * rx * pinch, yCenter + Math.cos(a) * ry, z, t, s / beakRad, 0.0, 2.0, t, 0));
+    }
+    beakRings.push(ring);
+  }
+  for (let i = 0; i < beakSegs; i++) {
+    for (let s = 0; s < beakRad; s++) {
+      const ns = (s + 1) % beakRad;
+      pushQuad(beakRings[i][s], beakRings[i + 1][s], beakRings[i + 1][ns], beakRings[i][ns], false);
+    }
+  }
+  const beakTip = pushV(0, -0.014, 0.646, 1, 0.5, 0, 2.0, 1, 0);
+  for (let s = 0; s < beakRad; s++) {
+    const ns = (s + 1) % beakRad;
+    idx.push(beakTip, beakRings[beakSegs][s], beakRings[beakSegs][ns]);
+  }
+
+  // ---- 3. Fierce Golden-Amber Iris & Glossy Obsidian Pupil Raptor Eyes proudly beneath brow ----
+  for (const side of [-1, 1]) {
+    const ex = side * 0.050;
+    const ey = 0.066;
+    const ez = 0.452;
+    const er = 0.016;
+    const eLat = 6, eLon = 10;
+    const eRings = [];
+    for (let il = 0; il <= eLat; il++) {
+      const phi = (il / eLat) * Math.PI;
+      const rRing = [];
+      for (let io = 0; io < eLon; io++) {
+        const th = (io / eLon) * Math.PI * 2;
+        const lx = Math.sin(phi) * Math.cos(th);
+        const ly = Math.cos(phi);
+        const lz = Math.sin(phi) * Math.sin(th);
+        // Pass outward eye radial distance in uv.x so fragment shader renders golden iris + jet-black pupil!
+        const pupilFrac = Math.hypot(ly, lz - 0.18);
+        rRing.push(pushV(
+          ex + lx * er * 0.78,
+          ey + ly * er,
+          ez + lz * er,
+          pupilFrac, 0.5, 0.0, 3.0, 0.5, side
+        ));
+      }
+      eRings.push(rRing);
+    }
+    for (let il = 0; il < eLat; il++) {
+      for (let io = 0; io < eLon; io++) {
+        const nio = (io + 1) % eLon;
+        pushQuad(eRings[il][io], eRings[il + 1][io], eRings[il + 1][nio], eRings[il][nio], false);
+      }
+    }
+  }
+
+  // ---- 4. Tucked Aerodynamic Golden Talons neatly folded beneath undertail ----
+  for (const side of [-1, 1]) {
+    const tx = side * 0.028;
+    const ty = -0.024;
+    const tz0 = -0.18;
+    const tz1 = -0.34;
+    const r0 = [], r1 = [];
+    for (let s = 0; s < 5; s++) {
+      const a = (s / 5) * Math.PI * 2;
+      r0.push(pushV(tx + Math.cos(a) * 0.014, ty + Math.sin(a) * 0.013, tz0, 0, s / 5, 0, 2.0, 0, 0));
+      r1.push(pushV(tx + Math.cos(a) * 0.008, ty - 0.006 + Math.sin(a) * 0.008, tz1, 1, s / 5, 0, 2.0, 1, 0));
+    }
+    for (let s = 0; s < 5; s++) {
+      const ns = (s + 1) % 5;
+      pushQuad(r0[s], r0[ns], r1[ns], r1[s], false);
+    }
+  }
+
+  // ---- 5. 11 Broad Overlapping Fanned Tail Feathers (Classic Rounded White Eagle Tail Fan!) ----
+  const nTail = 11;
+  for (let k = 0; k < nTail; k++) {
+    const frac = (k / (nTail - 1)) * 2.0 - 1.0; // -1..+1
+    const fanAng = frac * 0.58; // Broad 66° classic soaring eagle fan
+    const fLen = 0.44 - frac * frac * 0.075; // Smooth rounded wedge arc!
+    const fHalfW = 0.048; // Broad overlapping feather vanes (zero gaps!)
+    const yLayer = 0.012 - Math.abs(frac) * 0.008;
+    const rootX = frac * 0.036;
+    const rootZ = -0.33;
+    const sinA = Math.sin(fanAng);
+    const cosA = Math.cos(fanAng);
+    const segsL = 6;
+    const rowIds = [];
+    for (let j = 0; j <= segsL; j++) {
+      const u = j / segsL;
+      const dist = u * fLen;
+      const wEnv = Math.sin(Math.pow(u, 0.65) * Math.PI * 0.96) * 0.94 + 0.16 * (1.0 - u);
+      const hw = fHalfW * (u > 0.96 ? 0.25 : wEnv);
+      const arch = Math.sin(u * Math.PI) * 0.012;
+      const cx = rootX - sinA * dist;
+      const cz = rootZ - cosA * dist;
+      const px = cosA * hw;
+      const pz = -sinA * hw;
+      const slot = (k + 0.5) / nTail;
+      const vL = pushV(cx - px, yLayer + arch, cz - pz, u, 0.0, 0.0, 1.0, u, slot);
+      const vM = pushV(cx, yLayer + arch + 0.006, cz, u, 0.5, 0.0, 1.0, u, slot);
+      const vR = pushV(cx + px, yLayer + arch, cz + pz, u, 1.0, 0.0, 1.0, u, slot);
+      rowIds.push([vL, vM, vR]);
+    }
+    for (let j = 0; j < segsL; j++) {
+      pushQuad(rowIds[j][0], rowIds[j][1], rowIds[j + 1][1], rowIds[j + 1][0], false);
+      pushQuad(rowIds[j][1], rowIds[j][2], rowIds[j + 1][2], rowIds[j + 1][1], false);
+    }
+  }
+
+  // ---- 6. Broad Cambered NACA-Airfoil Main Wings (spanning x = ±0.06 -> ±0.88m) ----
+  //         PLUS 6 Broad Overlapping Emarginated Primary "Finger" Feathers tapering gracefully out to ±1.06m!
+  for (const side of [-1, 1]) {
+    const rows = 18;
+    const cols = 8;
+    const tGrid = [];
+    const bGrid = [];
+    for (let ir = 0; ir <= rows; ir++) {
+      const u = ir / rows; // 0 = shoulder root -> 1 = smooth tapered outer hand (0.87m)
+      const x = side * (0.06 + u * 0.81);
+      // Graceful soaring eagle planform: gentle forward wrist curve, broad parallel secondaries, smoothly rounded outer hand!
+      const zLead = 0.24 + Math.sin(u * Math.PI * 0.90) * 0.072 - Math.pow(u, 2.3) * 0.16;
+      const handRound = 1.0 - smoothstep(0.76, 1.0, u) * 0.42;
+      const chord = (0.45 * (1.0 - Math.pow(u, 1.95) * 0.34) + Math.sin(u * Math.PI) * 0.042) * handRound;
+      const zTrail = zLead - chord;
+      const wingLift = Math.sin(u * Math.PI * 0.78) * 0.055 + Math.pow(u, 2.0) * 0.042;
+      const thick = 0.036 * Math.pow(1.0 - u * 0.85, 1.18) + 0.003;
+      const rTop = [];
+      const rBot = [];
+      for (let ic = 0; ic <= cols; ic++) {
+        const v = ic / cols; // 0 = leading edge -> 1 = trailing secondary feather margin
+        const scallop = v > 0.88 ? Math.sin(u * 44.0) * 0.011 * (v - 0.88) * 8.0 : 0.0;
+        const z = lerp(zLead, zTrail, v) + scallop;
+        const airProf = Math.sin(Math.pow(v, 0.72) * Math.PI);
+        const camber = Math.sin(v * Math.PI) * 0.022 * (1.0 - u * 0.35);
+        const wingW = Math.min(1.0, 0.07 + u * 0.76);
+        // NOTE: partZone = 0.0 across ENTIRE continuous wing mesh -> ZERO interpolation color stripes!
+        rTop.push(pushV(x, 0.038 + wingLift + camber + thick * airProf, z, u, v, wingW, 0.0, v, u));
+        rBot.push(pushV(x, 0.038 + wingLift + camber - thick * airProf * 0.38, z, u, v, wingW, 0.0, v, u));
+      }
+      tGrid.push(rTop);
+      bGrid.push(rBot);
+    }
+    for (let ir = 0; ir < rows; ir++) {
+      for (let ic = 0; ic < cols; ic++) {
+        if (side > 0) {
+          pushQuad(tGrid[ir][ic], tGrid[ir + 1][ic], tGrid[ir + 1][ic + 1], tGrid[ir][ic + 1], false);
+          pushQuad(bGrid[ir][ic], bGrid[ir][ic + 1], bGrid[ir + 1][ic + 1], bGrid[ir + 1][ic], false);
+        } else {
+          pushQuad(tGrid[ir][ic], tGrid[ir][ic + 1], tGrid[ir + 1][ic + 1], tGrid[ir + 1][ic], false);
+          pushQuad(bGrid[ir][ic], bGrid[ir + 1][ic], bGrid[ir + 1][ic + 1], bGrid[ir][ic + 1], false);
+        }
+      }
+    }
+
+    // 6 Broad Overlapping Emarginated Eagle Primary Feathers (overlapping thickly at roots inside the wing hand,
+    // separating naturally ONLY on the outer 45% into graceful upturned primary slots — ZERO broomstick spikes!)
+    const nPrim = 6;
+    for (let p = 0; p < nPrim; p++) {
+      const pf = p / (nPrim - 1);
+      // Roots tucked deeply (-0.08m inside the tapered wing hand) for seamless anatomical integration!
+      const rootX = side * (0.79 - pf * 0.055);
+      const rootZ = lerp(0.115, -0.145, pf);
+      const rootY = 0.095 - pf * 0.012;
+      const splayAng = lerp(0.24, -0.56, pf);
+      const fLen = 0.285 - Math.abs(pf - 0.28) * 0.068;
+      const fHalfW = 0.036; // Broad overlapping inner vane!
+      const segsP = 6;
+      const pRows = [];
+      for (let j = 0; j <= segsP; j++) {
+        const u = j / segsP;
+        const dist = u * fLen;
+        // True ornithological emargination: full broad overlapping width u ∈ [0..0.48], notched gracefully on outer half!
+        const emarg = u < 0.46 ? lerp(1.0, 0.92, u / 0.46) : lerp(0.68, 0.22, (u - 0.46) / 0.54);
+        const hw = fHalfW * emarg * (u > 0.96 ? 0.35 : 1.0);
+        // Subtle natural aerodynamic upward wingtip curl!
+        const tipCurlY = Math.pow(u, 2.0) * (0.072 - pf * 0.022);
+        const dx = side * Math.cos(splayAng) * dist;
+        const dz = Math.sin(splayAng) * dist;
+        const cx = rootX + dx;
+        const cz = rootZ + dz;
+        const cy = rootY + tipCurlY;
+        const nxP = -Math.sin(splayAng) * hw;
+        const nzP = side * Math.cos(splayAng) * hw;
+        const wingW = clamp(0.76 + u * 0.24, 0.0, 1.0);
+        const slot = (p + 0.5) / nPrim;
+        const vL = pushV(cx - nxP, cy, cz - nzP, 0.78 + u * 0.22, 0.0, wingW, 1.0, u, slot);
+        const vM = pushV(cx, cy + 0.005, cz, 0.78 + u * 0.22, 0.5, wingW, 1.0, u, slot);
+        const vR = pushV(cx + nxP, cy, cz + nzP, 0.78 + u * 0.22, 1.0, wingW, 1.0, u, slot);
+        pRows.push([vL, vM, vR]);
+      }
+      for (let j = 0; j < segsP; j++) {
+        pushQuad(pRows[j][0], pRows[j][1], pRows[j + 1][1], pRows[j + 1][0], false);
+        pushQuad(pRows[j][1], pRows[j][2], pRows[j + 1][2], pRows[j + 1][1], false);
+      }
+    }
+  }
+
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute(
-    'position',
-    new THREE.Float32BufferAttribute(
-      [
-        0, 0, 0.45, -1.15, 0.15, -0.25, 0, 0, -0.35,
-        0, 0, 0.45, 0, 0, -0.35, 1.15, 0.15, -0.25,
-      ],
-      3
-    )
-  );
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('aBirdMeta', new THREE.Float32BufferAttribute(meta, 4));
+  geo.setAttribute('aLocalPos', new THREE.Float32BufferAttribute(localCoord, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function buildValleyBirds(sharedUniforms, count = 24) {
+  const geo = buildRaptorGeometry();
   const inst = new THREE.InstancedMesh(
     geo,
     attachSharedUniforms(
@@ -2725,23 +3028,76 @@ function buildValleyBirds(sharedUniforms, count = 22) {
         uniforms: {},
         vertexShader: /* glsl */ `
           uniform float uTime;
-          in vec4 aBirdData;
+          in vec4 aBirdMeta;   // (wingSpanNorm, partZone, chordV, featherSlot)
+          in vec3 aLocalPos;
+          in vec4 aBirdOrbit;  // (cx, cy, cz, radiusX)
+          in vec4 aBirdFlight; // (radiusZ, angSpeed, phase, altAmp)
+          in vec4 aBirdStyle;  // (scale, species [0=BaldEagle,1=Osprey,2=GoldenEagle], flapRate, glideSeed)
+
           out vec3 vWPos;
+          out vec3 vWNorm;
+          out vec4 vMeta;
+          out vec3 vLocal;
+          out vec2 vUv;
+          out float vSpecies;
+
+          vec3 raptorPos(float t, vec4 orb, vec4 flt) {
+            float a = flt.z + t * flt.y;
+            float x = orb.x + cos(a) * orb.w + sin(a * 0.5) * orb.w * 0.22;
+            float z = orb.z + sin(a) * flt.x;
+            float y = orb.y + sin(a * 2.0 + flt.z * 1.7) * flt.w;
+            return vec3(x, y, z);
+          }
+
           void main() {
-            float t = uTime * 0.14 + aBirdData.w;
-            float r = 24.0 + fract(aBirdData.w * 7.13) * 28.0;
-            vec3 center = vec3(
-              aBirdData.x + cos(t) * r,
-              aBirdData.y + sin(t * 2.1) * 2.8,
-              aBirdData.z + sin(t) * r * 1.2
-            );
-            float hdg = -t;
-            float flap = sin(uTime * 5.6 + aBirdData.w * 25.0) * 0.34;
+            float t = uTime;
+            vec3 p0 = raptorPos(t, aBirdOrbit, aBirdFlight);
+            vec3 pNext = raptorPos(t + 0.10, aBirdOrbit, aBirdFlight);
+            vec3 pPrev = raptorPos(t - 0.10, aBirdOrbit, aBirdFlight);
+
+            vec3 fwd = normalize(pNext - pPrev);
+            vec3 h0 = normalize(vec3(pNext.x - p0.x, 0.0, pNext.z - p0.z) + vec3(1e-5, 0.0, 0.0));
+            vec3 h1 = normalize(vec3(p0.x - pPrev.x, 0.0, p0.z - pPrev.z) + vec3(1e-5, 0.0, 0.0));
+            float turnRate = h0.x * h1.z - h0.z * h1.x;
+            float bank = clamp(turnRate * 24.0, -0.56, 0.56);
+
+            vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
+            vec3 up = normalize(cross(fwd, right));
+            float cb = cos(bank), sb = sin(bank);
+            vec3 rBank = right * cb + up * sb;
+            vec3 uBank = up * cb - right * sb;
+
+            // Majestic raptor rhythm: ~70% locked soaring thermal glides, ~30% slow powerful articulated wingbeats!
+            float glideWave = sin(t * 0.34 + aBirdStyle.w * 6.283) + 0.35 * cos(t * 0.19 + aBirdFlight.z * 2.3);
+            float flapEnv = smoothstep(0.32, 0.82, glideWave);
+            float flapPh = t * aBirdStyle.z + aBirdStyle.w * 6.283;
+
+            float w = aBirdMeta.x;
+            float innerBend = sin(flapPh - w * 1.15) * 0.34;
+            float tipLag = sin(flapPh - w * 2.45) * 0.24 * w;
+            float windMicro = sin(t * 3.2 + aBirdStyle.w * 11.0 + w * 2.5) * 0.025 * w;
+            float soarArch = (0.045 * w + 0.05 * w * w) + windMicro;
+            float beatY = (innerBend + tipLag) * flapEnv + soarArch * (1.0 - flapEnv);
+
             vec3 lp = position;
-            lp.y += abs(lp.x) * flap;
-            float cs = cos(hdg), sn = sin(hdg);
-            vec3 wp = center + vec3(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
+            lp.y -= sin(flapPh) * 0.055 * flapEnv * (1.0 - w);
+            lp.y += beatY * w;
+            lp.x *= (1.0 - 0.10 * abs(beatY) * w * flapEnv);
+            float twist = cos(flapPh - w * 1.6) * 0.14 * w * flapEnv;
+            lp.y += (aBirdMeta.z - 0.35) * twist * 0.28;
+
+            vec3 ln = normalize(normal + vec3(-sign(position.x) * beatY * 0.85, 0.0, twist * 0.45) * w);
+
+            float sc = aBirdStyle.x;
+            vec3 wp = p0 + (rBank * lp.x + uBank * lp.y + fwd * lp.z) * sc;
+            vec3 wn = normalize(rBank * ln.x + uBank * ln.y + fwd * ln.z);
+
             vWPos = wp;
+            vWNorm = wn;
+            vMeta = aBirdMeta;
+            vLocal = aLocalPos;
+            vUv = uv;
+            vSpecies = aBirdStyle.y;
             gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
           }
         `,
@@ -2749,9 +3105,174 @@ function buildValleyBirds(sharedUniforms, count = 22) {
           precision highp float;
           ${FOREST_COMMON_GLSL}
           in vec3 vWPos;
+          in vec3 vWNorm;
+          in vec4 vMeta;
+          in vec3 vLocal;
+          in vec2 vUv;
+          in float vSpecies;
           layout(location = 0) out vec4 fragColor;
+
+          // Photorealistic overlapping shingled scalloped feather pattern!
+          float scallopedFeathers(vec2 p) {
+            float row = floor(p.y);
+            float shift = mod(row, 2.0) * 0.5;
+            vec2 f = vec2(fract(p.x + shift) - 0.5, fract(p.y));
+            float arc = length(vec2(f.x * 1.45, f.y * 0.92));
+            float rim = ss(0.56, 0.72, arc) * (1.0 - ss(0.72, 0.86, arc));
+            float baseAO = ss(0.0, 0.38, f.y);
+            return clamp(0.45 + 0.45 * baseAO + 0.34 * rim, 0.25, 1.25);
+          }
+
           void main() {
-            fragColor = vec4(applyForestMist(vec3(0.04, 0.035, 0.03), vWPos), 1.0);
+            vec3 N = normalize(gl_FrontFacing ? vWNorm : -vWNorm);
+            vec3 V = normalize(uCamPos - vWPos);
+
+            float w = vMeta.x;
+            float partZone = vMeta.y;
+            float chordV = vMeta.z;
+            float slot = vMeta.w;
+
+            bool isBald = vSpecies < 0.60;
+            bool isOsprey = !isBald && vSpecies < 0.85;
+
+            // Fine parallel feather barbules + layered wing covert scallops!
+            float microNoise = fdNoise(vLocal.xz * 26.0 + vec2(vLocal.y * 18.0, slot * 7.0));
+            float bodyScallop = scallopedFeathers(vec2(vUv.y * 22.0, vUv.x * 18.0));
+            float wingCovert = scallopedFeathers(vec2(vUv.x * 24.0, vUv.y * 10.5));
+            // Individual parallel secondary/primary flight feather divisions across the wing span!
+            float secId = fract(vUv.x * 26.0);
+            float secShadow = ss(0.0, 0.14, secId) * (1.0 - ss(0.86, 1.0, secId));
+            float secQuill = 1.0 - ss(0.0, 0.08, abs(secId - 0.48));
+            float chevronBarb = sin((vUv.y * 52.0 - abs(secId - 0.5) * 28.0) * 3.14159) * 0.5 + 0.5;
+
+            vec3 alb;
+            float specPow = 28.0;
+            float specAmt = 0.12;
+            float thinFeather = 0.0;
+
+            if (partZone > 2.5) {
+              // Glossy Raptor Eye: vivid golden-amber iris ring surrounding razor-sharp obsidian pupil!
+              float rPupil = vUv.x;
+              float isPupil = 1.0 - ss(0.42, 0.54, rPupil);
+              vec3 irisCol = isBald ? vec3(0.95, 0.74, 0.18) : (isOsprey ? vec3(0.96, 0.68, 0.10) : vec3(0.42, 0.22, 0.06));
+              alb = mix(irisCol * (0.8 + 0.3 * microNoise), vec3(0.015, 0.015, 0.02), isPupil);
+              specPow = 180.0;
+              specAmt = 1.65;
+            } else if (partZone > 1.5) {
+              // Heavy Hooked Golden Raptor Beak & Tucked Talons (subtle darker tip & nostril cere!)
+              vec3 baseBeak = isOsprey ? vec3(0.11, 0.11, 0.12) : mix(vec3(0.96, 0.72, 0.12), vec3(0.86, 0.54, 0.08), ss(0.65, 1.0, chordV));
+              alb = baseBeak * (0.90 + 0.14 * microNoise);
+              specPow = 72.0;
+              specAmt = 0.48;
+            } else if (partZone > 0.5) {
+              // Individual Fanned Tail Rectrices (w < 0.1) OR Splayed Wingtip Primary Feathers (w >= 0.1)!
+              float quill = 1.0 - ss(0.0, 0.09, abs(vUv.y - 0.5));
+              float edgeShade = ss(0.32, 0.50, abs(vUv.y - 0.5));
+              float barbVane = sin((vUv.x * 85.0 - abs(vUv.y - 0.5) * 42.0) * 3.14159) * 0.5 + 0.5;
+              thinFeather = 0.92;
+              if (w < 0.1) {
+                // Fanned Tail Rectrices!
+                if (isBald) {
+                  alb = vec3(0.93, 0.94, 0.95) * (0.88 + 0.12 * barbVane) * (1.0 - edgeShade * 0.20) + vec3(0.05) * quill;
+                } else if (isOsprey) {
+                  float bar = ss(0.35, 0.68, sin(chordV * 24.0) * 0.5 + 0.5);
+                  alb = mix(vec3(0.16, 0.14, 0.12), vec3(0.76, 0.78, 0.80), bar) * (0.88 + 0.14 * barbVane) * (1.0 - edgeShade * 0.18);
+                } else {
+                  alb = mix(vec3(0.14, 0.09, 0.05), vec3(0.28, 0.19, 0.11), ss(0.1, 0.7, chordV)) * (0.86 + 0.18 * barbVane) * (1.0 - edgeShade * 0.22);
+                }
+              } else {
+                // Splayed Emarginated Wingtip Primary Feathers (deep espresso-slate with crisp pale rachis shaft & subtle tip wear!)
+                vec3 pBase = isBald ? vec3(0.058, 0.044, 0.036) : (isOsprey ? vec3(0.085, 0.078, 0.072) : vec3(0.075, 0.052, 0.034));
+                vec3 pEdge = isBald ? vec3(0.135, 0.105, 0.078) : vec3(0.19, 0.15, 0.11);
+                alb = mix(pBase, pEdge, barbVane * 0.42 + (1.0 - chordV) * 0.28);
+                alb = mix(alb, alb * 1.55 + vec3(0.055), quill * 0.55);
+                alb *= (1.0 - edgeShade * 0.26);
+              }
+            } else {
+              // Continuous Watertight Body & Cambered Main Wings (ZERO discrete part-ID seams!)
+              if (w < 0.04) {
+                // ---- BODY, NECK, HEAD & RUMP ----
+                // Natural feathered jagged collar boundary on Bald Eagle white head (z > 0.24) & white rump/undertail (z < -0.34)!
+                float collarJagged = 0.235 + sin(atan(vLocal.x, vLocal.y - 0.03) * 14.0) * 0.022 + (microNoise - 0.5) * 0.024;
+                float isHead = ss(collarJagged - 0.020, collarJagged + 0.022, vLocal.z);
+                float isRump = 1.0 - ss(-0.37, -0.32, vLocal.z);
+
+                vec3 torsoCol = isBald
+                  ? mix(vec3(0.068, 0.044, 0.028), vec3(0.165, 0.112, 0.070), bodyScallop * 0.72 + microNoise * 0.28)
+                  : (isOsprey
+                    ? mix(vec3(0.082, 0.074, 0.066), vec3(0.16, 0.145, 0.125), bodyScallop * 0.65)
+                    : mix(vec3(0.095, 0.062, 0.034), vec3(0.22, 0.145, 0.075), bodyScallop * 0.72));
+
+                if (isOsprey) {
+                  // Iconic Osprey snowy-white breast/belly + white crown with dark raptor bandit eye-stripe!
+                  float belly = ss(0.02, -0.04, vLocal.y - 0.015);
+                  torsoCol = mix(torsoCol, vec3(0.90, 0.91, 0.92) * (0.88 + 0.14 * bodyScallop), belly * 0.94);
+                  float crown = ss(0.052, 0.078, vLocal.y) * isHead;
+                  float throat = ss(0.042, 0.018, vLocal.y) * isHead;
+                  torsoCol = mix(torsoCol, vec3(0.92, 0.93, 0.94) * (0.90 + 0.12 * microNoise), max(crown, throat));
+                } else if (isBald) {
+                  vec3 snowyHead = vec3(0.93, 0.94, 0.95) * (0.86 + 0.16 * bodyScallop);
+                  torsoCol = mix(torsoCol, snowyHead, max(isHead, isRump));
+                } else {
+                  // Golden Eagle luminous burnished gold-amber hackles on crown & nape!
+                  vec3 goldNape = vec3(0.46, 0.30, 0.11) * (0.84 + 0.24 * bodyScallop);
+                  torsoCol = mix(torsoCol, goldNape, isHead * ss(0.03, 0.075, vLocal.y) * 0.88);
+                }
+                alb = torsoCol;
+              } else {
+                // ---- BROAD CAMBERED MAIN WINGS (Shingled Coverts -> Barred Secondary Flight Feathers!) ----
+                float isFlight = ss(0.48, 0.56, chordV);
+                float isOuterHand = ss(0.72, 0.86, w);
+                thinFeather = max(isFlight * 0.75, isOuterHand * 0.85);
+
+                // Upper/underwing layered covert feathers (with warm weathered bronze scalloped rims!)
+                vec3 covertDark = isBald ? vec3(0.068, 0.046, 0.030) : (isOsprey ? vec3(0.078, 0.072, 0.064) : vec3(0.095, 0.062, 0.034));
+                vec3 covertRim = isBald ? vec3(0.185, 0.132, 0.088) : (isOsprey ? vec3(0.18, 0.16, 0.13) : vec3(0.26, 0.175, 0.095));
+                vec3 covertCol = mix(covertDark, covertRim, clamp((wingCovert - 0.35) * 1.15, 0.0, 1.0));
+                if (isOsprey && N.y < 0.0) {
+                  // Iconic crisp white Osprey underwing lining with dark carpal wrist patch!
+                  float wristPatch = ss(0.28, 0.42, w) * (1.0 - ss(0.46, 0.60, w)) * (1.0 - ss(0.28, 0.45, chordV));
+                  vec3 whiteLining = vec3(0.88, 0.90, 0.92) * (0.88 + 0.14 * wingCovert);
+                  covertCol = mix(whiteLining, vec3(0.08, 0.07, 0.06), wristPatch * 0.90);
+                }
+
+                // Individual shingled secondary & primary flight feathers with dark overlap seams & subtle chevron barbs!
+                vec3 flightDark = vec3(0.048, 0.038, 0.030);
+                vec3 flightMid = isOsprey ? vec3(0.28, 0.26, 0.24) : vec3(0.135, 0.102, 0.074);
+                float underBar = (N.y < 0.0) ? (0.45 + 0.55 * sin(chordV * 28.0 + w * 8.0)) : 0.35;
+                vec3 flightCol = mix(flightDark, flightMid, clamp(chevronBarb * 0.45 + underBar * 0.45, 0.0, 1.0));
+                flightCol *= (0.72 + 0.34 * secShadow);
+                flightCol += vec3(0.045, 0.038, 0.030) * secQuill;
+                // Subtle warm pale trailing edge fringe on greater coverts right above flight feathers (super realistic!)
+                float covertFringe = ss(0.43, 0.49, chordV) * (1.0 - ss(0.50, 0.55, chordV)) * (1.0 - isOuterHand * 0.7);
+                alb = mix(covertCol, flightCol, max(isFlight, isOuterHand * 0.85));
+                alb += vec3(0.075, 0.056, 0.038) * covertFringe * (isOsprey ? 0.6 : 1.0);
+              }
+            }
+
+            // Synchronized Golden Sunset / Tropical Daylight Lighting + Translucent Backlit Feather SSS!
+            vec3 actSunDir = normalize(mix(uAirSunDir, FD_SUN_DIR, uForestDrive));
+            vec3 actSunCol = mix(vec3(1.55, 1.48, 1.32), vec3(3.45, 1.72, 0.70), uForestDrive);
+            float ndl = max(dot(N, actSunDir), 0.0);
+            float wrapDiff = max(dot(N, actSunDir) * 0.55 + 0.45, 0.0);
+
+            float backLit = pow(max(dot(V, -actSunDir), 0.0), 2.6) * thinFeather;
+            vec3 featherSSS = mix(vec3(0.85, 0.68, 0.42), vec3(1.65, 0.78, 0.28), uForestDrive) * backLit * 0.90;
+
+            float skyH = N.y * 0.5 + 0.5;
+            vec3 skyAmb = mix(
+              mix(vec3(0.15, 0.25, 0.35), vec3(0.38, 0.58, 0.84), skyH),
+              mix(vec3(0.24, 0.17, 0.11), vec3(0.32, 0.40, 0.60), skyH),
+              uForestDrive
+            );
+
+            vec3 H = normalize(V + actSunDir);
+            float spec = pow(max(dot(N, H), 0.0), specPow) * specAmt;
+            float fresRim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * (0.28 + 0.72 * max(0.0, dot(V, -actSunDir)));
+            vec3 rimCol = mix(vec3(0.62, 0.78, 0.95), vec3(1.45, 0.82, 0.36), uForestDrive) * fresRim * 0.36;
+
+            vec3 lit = alb * (actSunCol * (ndl * 0.78 + wrapDiff * 0.22) + skyAmb * 0.92 + featherSSS) + actSunCol * spec + rimCol;
+            fragColor = vec4(applyForestMist(lit, vWPos), 1.0);
           }
         `,
       }),
@@ -2759,21 +3280,72 @@ function buildValleyBirds(sharedUniforms, count = 22) {
     ),
     count
   );
+
   const rng = createRng(7714);
-  const data = new Float32Array(count * 4);
+  const orbitData = new Float32Array(count * 4);
+  const flightData = new Float32Array(count * 4);
+  const styleData = new Float32Array(count * 4);
   const dummy = new THREE.Object3D();
+
+  // Organic soaring zones: 10 over Forest Drive River Valley, 8 over Alpine Lake & Village, 6 soaring high in NW Sunset Canyon!
   for (let i = 0; i < count; i++) {
-    // Cluster flock gracefully above the sunset lake toward the low sun (-28.2 deg!)
-    data[i * 4 + 0] = -75.0 + (i - count * 0.5) * 4.2 + rng.range(-5, 5);
-    data[i * 4 + 1] = 44.0 + Math.abs(i - count * 0.5) * 0.9 + rng.range(-3, 3);
-    data[i * 4 + 2] = -395.0 + rng.range(-25, 25);
-    data[i * 4 + 3] = rng() * Math.PI * 2;
+    let cx, cy, cz, rx, rz;
+    if (i < 10) {
+      cx = rng.range(-36.0, 26.0);
+      cy = rng.range(58.0, 86.0);
+      cz = rng.range(-425.0, -210.0);
+      rx = rng.range(24.0, 48.0);
+      rz = rng.range(30.0, 58.0);
+    } else if (i < 18) {
+      cx = rng.range(-55.0, 68.0);
+      cy = rng.range(62.0, 90.0);
+      cz = rng.range(-635.0, -525.0);
+      rx = rng.range(32.0, 62.0);
+      rz = rng.range(28.0, 52.0);
+    } else {
+      cx = rng.range(-195.0, -78.0);
+      cy = rng.range(64.0, 96.0);
+      cz = rng.range(-820.0, -645.0);
+      rx = rng.range(36.0, 68.0);
+      rz = rng.range(36.0, 64.0);
+    }
+    const dir = rng() > 0.45 ? 1.0 : -1.0;
+    orbitData[i * 4 + 0] = cx;
+    orbitData[i * 4 + 1] = cy;
+    orbitData[i * 4 + 2] = cz;
+    orbitData[i * 4 + 3] = rx;
+
+    flightData[i * 4 + 0] = rz;
+    flightData[i * 4 + 1] = dir * rng.range(0.085, 0.145);
+    flightData[i * 4 + 2] = rng() * Math.PI * 2;
+    flightData[i * 4 + 3] = rng.range(1.6, 3.8);
+
+    styleData[i * 4 + 0] = rng.range(0.84, 1.18); // True 1.85m..2.55m majestic alpine eagle wingspan!
+    styleData[i * 4 + 1] = rng();                 // Species selector (Bald Eagle / Osprey / Golden Eagle)
+    styleData[i * 4 + 2] = rng.range(3.6, 5.2);   // Slow powerful raptor wingbeat cadence
+    styleData[i * 4 + 3] = rng();                 // Independent soaring/gliding phase seed
+
     dummy.updateMatrix();
     inst.setMatrixAt(i, dummy.matrix);
   }
-  geo.setAttribute('aBirdData', new THREE.InstancedBufferAttribute(data, 4));
+  geo.setAttribute('aBirdOrbit', new THREE.InstancedBufferAttribute(orbitData, 4));
+  geo.setAttribute('aBirdFlight', new THREE.InstancedBufferAttribute(flightData, 4));
+  geo.setAttribute('aBirdStyle', new THREE.InstancedBufferAttribute(styleData, 4));
   inst.instanceMatrix.needsUpdate = true;
   inst.frustumCulled = false;
+  if (typeof window !== 'undefined') {
+    window.__getValleyBirdPose = (idx = 0) => {
+      const i = Math.max(0, Math.min(count - 1, idx));
+      const t = sharedUniforms.uTime?.value || 0;
+      const cx = orbitData[i * 4 + 0], cy = orbitData[i * 4 + 1], cz = orbitData[i * 4 + 2], rx = orbitData[i * 4 + 3];
+      const rz = flightData[i * 4 + 0], spd = flightData[i * 4 + 1], ph = flightData[i * 4 + 2], amp = flightData[i * 4 + 3];
+      const evalP = (tt) => {
+        const a = ph + tt * spd;
+        return [cx + Math.cos(a) * rx + Math.sin(a * 0.5) * rx * 0.22, cy + Math.sin(a * 2.0 + ph * 1.7) * amp, cz + Math.sin(a) * rz];
+      };
+      return { pos: evalP(t), next: evalP(t + 0.15), species: styleData[i * 4 + 1], scale: styleData[i * 4 + 0] };
+    };
+  }
   return { mesh: inst, geo };
 }
 
@@ -3146,8 +3718,8 @@ export function compileForestRiverValley(sharedUniforms) {
   group.add(mountains.mesh);
   disposables.push(mountains.geo, mountains.mat);
 
-  // 8. Soaring Sunset Bird Flock over the Golden Mirror Lake
-  const birds = buildValleyBirds(sharedUniforms, 22);
+  // 8. GTA 6 / RDR2 Soaring Alpine Raptors (Bald Eagles, Ospreys & Golden Eagles) across River Canyon, Alpine Lake & Sunset Pass
+  const birds = buildValleyBirds(sharedUniforms, 24);
   group.add(birds.mesh);
   disposables.push(birds.geo, birds.mesh.material);
 

@@ -3238,6 +3238,7 @@ function buildSeabirds(sharedUniforms, nBirds = 48) {
     out vec3 vWNorm;
     out float vWing;
     out float vPart;
+    out vec2 vUv;
 
     vec3 birdOrbitPos(float t, vec4 orb, vec4 flt, vec4 sty) {
       float ang = flt.x + t * flt.y;
@@ -3285,6 +3286,7 @@ function buildSeabirds(sharedUniforms, nBirds = 48) {
       vWNorm = wn;
       vWing = w;
       vPart = aBirdMeta.y;
+      vUv = uv;
       gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
     }
   `;
@@ -3299,28 +3301,36 @@ function buildSeabirds(sharedUniforms, nBirds = 48) {
     in vec3 vWNorm;
     in float vWing;
     in float vPart;
+    in vec2 vUv;
 
     layout(location = 0) out vec4 fragColor;
 
     void main() {
-      vec3 N = normalize(vWNorm);
+      vec3 N = normalize(gl_FrontFacing ? vWNorm : -vWNorm);
       vec3 V = normalize(uCamPos - vWPos);
 
-      // Pearl-white underbelly, cool silver-grey upper mantle, dark primary tips, amber beak
-      vec3 underWhite = vec3(0.95, 0.96, 0.98);
-      vec3 backGrey = vec3(0.62, 0.69, 0.77);
-      vec3 col = mix(underWhite, backGrey, smoothstep(-0.1, 0.65, N.y) * 0.85);
+      // Detailed Herring Gull / Albatross plumage: pearl-white underbelly, layered silver-grey covert mantle,
+      // crisp jet-black primary wingtips with white sub-terminal "mirror" spots, golden-amber beak!
+      float covertRow = sin(vUv.y * 26.0 + sin(vUv.x * 42.0) * 0.8) * 0.5 + 0.5;
+      float barbFine = sin(vUv.x * 84.0 + vUv.y * 14.0) * 0.5 + 0.5;
+      vec3 underWhite = vec3(0.95, 0.96, 0.98) * (0.93 + 0.08 * barbFine);
+      vec3 backGrey = mix(vec3(0.54, 0.62, 0.72), vec3(0.70, 0.76, 0.84), covertRow * 0.65 + barbFine * 0.35);
+      vec3 col = mix(underWhite, backGrey, smoothstep(-0.08, 0.58, N.y) * 0.88);
       float tipMask = smoothstep(0.65, 1.05, vPart) * (1.0 - smoothstep(1.4, 1.8, vPart));
-      col = mix(col, vec3(0.11, 0.13, 0.16), tipMask);
+      float mirrorSpot = smoothstep(0.84, 0.92, vUv.x) * (1.0 - smoothstep(0.93, 0.98, vUv.x)) * smoothstep(0.18, 0.45, vUv.y);
+      vec3 primaryCol = mix(vec3(0.08, 0.10, 0.13) * (0.85 + 0.25 * barbFine), vec3(0.92, 0.94, 0.96), mirrorSpot * 0.85);
+      col = mix(col, primaryCol, tipMask);
       float beakMask = smoothstep(1.6, 2.0, vPart);
-      col = mix(col, vec3(0.95, 0.68, 0.16), beakMask);
+      col = mix(col, vec3(0.96, 0.70, 0.14), beakMask);
 
       float ndl = max(dot(N, uAirSunDir), 0.0);
-      float wingSSS = vWing * pow(max(dot(V, -uAirSunDir), 0.0), 3.0) * 0.48;
-      vec3 sunIrr = vec3(1.25, 1.18, 1.02);
+      float wingSSS = vWing * pow(max(dot(V, -uAirSunDir), 0.0), 2.8) * 0.62;
+      vec3 sunIrr = vec3(1.28, 1.20, 1.04);
       vec3 skyAmb = vec3(0.36, 0.56, 0.84) * (0.45 + 0.55 * clamp(N.y, 0.0, 1.0));
       vec3 oceanBounce = vec3(0.12, 0.30, 0.48) * max(-N.y, 0.0);
-      vec3 lit = col * (sunIrr * (ndl + wingSSS) + skyAmb + oceanBounce);
+      vec3 H = normalize(V + uAirSunDir);
+      float spec = pow(max(dot(N, H), 0.0), beakMask > 0.5 ? 56.0 : 24.0) * (beakMask > 0.5 ? 0.38 : 0.12);
+      vec3 lit = col * (sunIrr * (ndl + wingSSS) + skyAmb + oceanBounce) + sunIrr * spec;
 
       // Atmospheric coastal haze into sunny sky blue
       float dAir = length(uCamPos - vWPos);
