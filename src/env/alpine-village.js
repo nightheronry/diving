@@ -598,25 +598,12 @@ function createPbrMaterial(sharedUniforms, {
         vec3 envRefl = mix(skyHor, skyZen, clamp(R.y, 0.0, 1.0));
         col += envRefl * fres * mix(0.06, 0.85, max(pud, lakeWet * 0.55));
 
-        // 6 Warm Dynamic Village Lantern & Cathedral Candle Point Lights!
-        float duskGain = (0.45 + 0.95 * max(uForestDrive, uStorm)) * uLanternPulse;
-        vec3 warmLampCol = vec3(1.0, 0.66, 0.28) * 18.0 * duskGain;
-        for (int i = 0; i < 6; i++) {
-          vec3 lVec = uLanterns[i] - vWPos;
-          float d2 = dot(lVec, lVec) + 1.8;
-          if (d2 < 320.0) {
-            float invD = inversesqrt(d2);
-            vec3 L = lVec * invD;
-            float att = (1.0 / d2) * smoothstep(18.0, 2.0, 1.0 / invD);
-            float lNdl = max(dot(N, L) * 0.72 + 0.28, 0.0);
-            vec3 lSpec = evalGGX(N, V, L, F0, max(rough, 0.14));
-            col += (kD * alb * lNdl * 0.55 + lSpec * 0.85) * warmLampCol * att;
-          }
+        // Abandoned forgotten ruin: ZERO artificial village lanterns, candles or electric glow!
+        // Only subtle optional material emissive if explicitly set (0.0 on all ruin materials).
+        if (uEmissiveAmt > 0.001) {
+          vec3 emiBase = uHasMap > 0.5 ? mix(uEmissive, alb * 1.45, 0.72) : uEmissive;
+          col += emiBase * uEmissiveAmt;
         }
-
-        // Emissive stained glass / warm candlelit windows / lantern cores
-        vec3 emiBase = uHasMap > 0.5 ? mix(uEmissive, alb * 1.45, 0.72) : uEmissive;
-        col += emiBase * uEmissiveAmt * (0.78 + 0.58 * max(uForestDrive, uStorm));
 
         // Synchronized Alpine aerial haze & storm dimming
         float dist = length(uCamPos - vWPos);
@@ -1022,69 +1009,74 @@ export function compileAlpineVillage(sharedUniforms) {
   const lancetTex = createLancetGlassTexture();
   disposables.push(roseTex, lancetTex);
 
-  // 2. Full GGX PBR Materials
+  // 2. Full GGX PBR Materials (100% Unlit Overgrown Abandoned Medieval Ruin — ZERO interior lamps or electric glow!)
   const limestoneMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tLimestone, normal: tLimestoneN, tint: new THREE.Color(0xf4ecdc), rough: 0.78, normalScale: 1.35, triplanar: 0.28, mossStrength: 0.24,
+    diffuse: tLimestone, normal: tLimestoneN, tint: new THREE.Color(0xece4d4), rough: 0.80, normalScale: 1.38, triplanar: 0.28, mossStrength: 0.36,
   });
   const ashlarMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tAshlar, normal: tAshlarN, tint: new THREE.Color(0xf6efe0), rough: 0.74, normalScale: 1.25, triplanar: 0.34, mossStrength: 0.20,
+    diffuse: tAshlar, normal: tAshlarN, tint: new THREE.Color(0xefe8d8), rough: 0.76, normalScale: 1.28, triplanar: 0.34, mossStrength: 0.32,
   });
   const cutstoneMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tCutstone, normal: tCutstoneN, tint: new THREE.Color(0xf8f2e4), rough: 0.70, normalScale: 1.15, triplanar: 0.42, mossStrength: 0.22,
+    diffuse: tCutstone, normal: tCutstoneN, tint: new THREE.Color(0xf0eadc), rough: 0.72, normalScale: 1.18, triplanar: 0.42, mossStrength: 0.34,
   });
   const rubbleMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tRubble, normal: tRubbleN, tint: new THREE.Color(0xd2c7b4), rough: 0.86, normalScale: 1.45, triplanar: 0.38, mossStrength: 0.46,
+    diffuse: tRubble, normal: tRubbleN, tint: new THREE.Color(0xc8beac), rough: 0.88, normalScale: 1.48, triplanar: 0.38, mossStrength: 0.56,
   });
   const brickMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tBrick, normal: tBrickN, tint: new THREE.Color(0xdcc2b2), rough: 0.84, normalScale: 1.30, triplanar: 0.46, mossStrength: 0.26,
+    diffuse: tBrick, normal: tBrickN, tint: new THREE.Color(0xd2b8a8), rough: 0.86, normalScale: 1.32, triplanar: 0.46, mossStrength: 0.38,
   });
   const plasterMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tPlaster, normal: tPlasterN, tint: new THREE.Color(0xf4ecd8), rough: 0.84, normalScale: 1.10, triplanar: 0.32, mossStrength: 0.16,
+    diffuse: tPlaster, normal: tPlasterN, tint: new THREE.Color(0xeae2ce), rough: 0.86, normalScale: 1.14, triplanar: 0.32, mossStrength: 0.28,
   });
   const timberMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tTimber, normal: tTimberN, tint: new THREE.Color(0x9a7d62), rough: 0.82, normalScale: 1.35, triplanar: 0.55, mossStrength: 0.14,
+    diffuse: tTimber, normal: tTimberN, tint: new THREE.Color(0x90755c), rough: 0.84, normalScale: 1.35, triplanar: 0.55, mossStrength: 0.24,
   });
   const darkTimberMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tTimber, normal: tTimberN, tint: new THREE.Color(0x6c543e), rough: 0.85, normalScale: 1.40, triplanar: 0.58, mossStrength: 0.16,
+    diffuse: tTimber, normal: tTimberN, tint: new THREE.Color(0x644d38), rough: 0.87, normalScale: 1.40, triplanar: 0.58, mossStrength: 0.26,
   });
   const plankMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tPlanks, normal: tPlanksN, tint: new THREE.Color(0xb49678), rough: 0.78, normalScale: 1.30, triplanar: 0.46, mossStrength: 0.20, doubleSide: true,
+    diffuse: tPlanks, normal: tPlanksN, tint: new THREE.Color(0xa88c70), rough: 0.80, normalScale: 1.30, triplanar: 0.46, mossStrength: 0.30, doubleSide: true,
   });
   const roofTileMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tTiles, normal: tTilesN, tint: new THREE.Color(0xdfbca8), rough: 0.76, normalScale: 1.45, triplanar: 0.42, mossStrength: 0.28, doubleSide: true,
+    diffuse: tTiles, normal: tTilesN, tint: new THREE.Color(0xd4b29e), rough: 0.78, normalScale: 1.48, triplanar: 0.42, mossStrength: 0.42, doubleSide: true,
   });
   const slateRoofMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tSlate, normal: tSlateN, tint: new THREE.Color(0xb8bac0), rough: 0.64, normalScale: 1.30, triplanar: 0.38, mossStrength: 0.20, doubleSide: true,
+    diffuse: tSlate, normal: tSlateN, tint: new THREE.Color(0xaeb0b6), rough: 0.66, normalScale: 1.32, triplanar: 0.38, mossStrength: 0.32, doubleSide: true,
   });
   const pavingMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tPaving, normal: tPavingN, tint: new THREE.Color(0xdcd6c8), rough: 0.68, normalScale: 1.40, triplanar: 0.24, puddleShine: 0.92, mossStrength: 0.38,
+    diffuse: tPaving, normal: tPavingN, tint: new THREE.Color(0xd4cec0), rough: 0.70, normalScale: 1.42, triplanar: 0.24, puddleShine: 0.92, mossStrength: 0.48,
   });
   const clothMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tCloth, normal: tClothN, tint: new THREE.Color(0xe6dcc4), rough: 0.92, normalScale: 0.95, uvScale: [2.0, 2.0], mossStrength: 0.08, doubleSide: true,
+    diffuse: tCloth, normal: tClothN, tint: new THREE.Color(0xc2b8a0), rough: 0.94, normalScale: 0.98, uvScale: [2.0, 2.0], mossStrength: 0.16, doubleSide: true,
   });
   const ironMat = createPbrMaterial(sharedUniforms, {
-    diffuse: tIron, normal: tIronN, tint: new THREE.Color(0x5c5b5a), rough: 0.48, metal: 0.72, normalScale: 1.1, triplanar: 0.9, mossStrength: 0.05,
+    diffuse: tIron, normal: tIronN, tint: new THREE.Color(0x52504e), rough: 0.54, metal: 0.68, normalScale: 1.15, triplanar: 0.9, mossStrength: 0.08,
   });
+  // Unlit weathered ancient stained glass (strictly catches exterior daylight/sunset reflections — ZERO inner backlight!)
   const roseGlassMat = createPbrMaterial(sharedUniforms, {
-    diffuse: roseTex, tint: new THREE.Color(0xffffff), rough: 0.20, emissive: new THREE.Color(0x8aa8f8), emissiveStrength: 0.95, mossStrength: 0.0, doubleSide: true,
+    diffuse: roseTex, tint: new THREE.Color(0x7c8696), rough: 0.26, metal: 0.08, emissive: new THREE.Color(0x000000), emissiveStrength: 0.0, mossStrength: 0.06, doubleSide: true,
   });
   const lancetGlassMat = createPbrMaterial(sharedUniforms, {
-    diffuse: lancetTex, tint: new THREE.Color(0xf4f8ff), rough: 0.22, emissive: new THREE.Color(0x7096e8), emissiveStrength: 0.72, mossStrength: 0.0,
+    diffuse: lancetTex, tint: new THREE.Color(0x727c8c), rough: 0.28, metal: 0.08, emissive: new THREE.Color(0x000000), emissiveStrength: 0.0, mossStrength: 0.06,
   });
+  // Broken / empty pitch-dark abandoned window hollows & dusty weathered dark leaded panes (ZERO candle/lamp glow!)
   const warmWindowMat = createPbrMaterial(sharedUniforms, {
-    tint: new THREE.Color(0x3a2412), rough: 0.14, emissive: new THREE.Color(0xffb454), emissiveStrength: 0.95, mossStrength: 0.0,
+    tint: new THREE.Color(0x090b0d), rough: 0.95, metal: 0.0, emissive: new THREE.Color(0x000000), emissiveStrength: 0.0, mossStrength: 0.0,
   });
   const darkWindowMat = createPbrMaterial(sharedUniforms, {
-    tint: new THREE.Color(0x161d24), rough: 0.10, metal: 0.12, emissive: new THREE.Color(0x1a2634), emissiveStrength: 0.14, mossStrength: 0.0,
+    tint: new THREE.Color(0x161c22), rough: 0.26, metal: 0.10, emissive: new THREE.Color(0x000000), emissiveStrength: 0.0, mossStrength: 0.0,
   });
+  // Cold empty shadowed ruin doorways, belfry arches & drainage culverts
   const portalVoidMat = createPbrMaterial(sharedUniforms, {
-    tint: new THREE.Color(0x14100c), rough: 0.92, emissive: new THREE.Color(0xa66426), emissiveStrength: 0.46, mossStrength: 0.0,
+    tint: new THREE.Color(0x08090b), rough: 0.96, emissive: new THREE.Color(0x000000), emissiveStrength: 0.0, mossStrength: 0.0,
   });
+  // Extinguished soot-stained dark glass inside rusted wrought-iron street/pier/gate lantern cages
   const lanternGlowMat = createPbrMaterial(sharedUniforms, {
-    tint: new THREE.Color(0xffe6ad), rough: 0.18, emissive: new THREE.Color(0xffbd5c), emissiveStrength: 2.8, mossStrength: 0.0,
+    tint: new THREE.Color(0x222528), rough: 0.38, metal: 0.26, emissive: new THREE.Color(0x000000), emissiveStrength: 0.0, mossStrength: 0.08,
   });
+  // Stagnant dark mossy rainwater pool inside the abandoned market fountain
   const fountainWaterMat = createPbrMaterial(sharedUniforms, {
-    tint: new THREE.Color(0x286a6e), rough: 0.08, puddleShine: 0.98, mossStrength: 0.0,
+    tint: new THREE.Color(0x1b2b22), rough: 0.14, puddleShine: 0.96, mossStrength: 0.12,
   });
 
   const woodlandMat = createBotanicalAtlasMaterial(sharedUniforms, tWoodland, { tint: new THREE.Color(0xe2ecd2), windAmp: 0.09, windFreq: 1.25, alphaCut: 0.38, subsurface: 0.54 });
@@ -1939,79 +1931,8 @@ export function compileAlpineVillage(sharedUniforms) {
   addInstancedAtlas(buildStarCardGeo(1.0, 1.0, 2), grassMat, grassRecs);
 
   // ==========================================================================
-  // 6. GENTLE RISING FIREPLACE CHIMNEY SMOKE WISPS (Atmospheric Living Village!)
+  // 6. ABANDONED COLD CHIMNEYS (Zero fireplace hearth smoke in forgotten ruin!)
   // ==========================================================================
-  const SMOKE_COUNT = 220;
-  const smPos = new Float32Array(SMOKE_COUNT * 3);
-  const smSeed = new Float32Array(SMOKE_COUNT * 4);
-  const sRng = createRng(55421);
-  for (let i = 0; i < SMOKE_COUNT; i++) {
-    const ch = chimneyTops[i % Math.max(1, chimneyTops.length)] || new THREE.Vector3(84, OY + 11, OZ + 11);
-    smPos[i * 3 + 0] = ch.x;
-    smPos[i * 3 + 1] = ch.y;
-    smPos[i * 3 + 2] = ch.z;
-    smSeed[i * 4 + 0] = sRng();
-    smSeed[i * 4 + 1] = sRng();
-    smSeed[i * 4 + 2] = sRng();
-    smSeed[i * 4 + 3] = sRng();
-  }
-  const smokeGeo = new THREE.BufferGeometry();
-  smokeGeo.setAttribute('position', new THREE.BufferAttribute(smPos, 3));
-  smokeGeo.setAttribute('aSeed', new THREE.BufferAttribute(smSeed, 4));
-  const smokeMat = attachShared(new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    transparent: true,
-    depthWrite: false,
-    uniforms: {},
-    vertexShader: /* glsl */ `
-      in vec4 aSeed;
-      uniform float uTime;
-      out float vAlpha;
-      out vec2 vSeed;
-      void main() {
-        float T = 7.5 + 5.0 * aSeed.y;
-        float f = fract(uTime / T + aSeed.x);
-        vec3 p = position;
-        // Drift gently up & downwind (+X/+Z mountain evening breeze!)
-        p.y += f * (8.5 + 4.5 * aSeed.z);
-        p.x += f * f * (3.2 + 2.4 * aSeed.w) + sin(uTime * 0.7 + aSeed.x * 18.0 + f * 4.0) * (0.4 + 1.1 * f);
-        p.z += f * (1.8 + 1.6 * aSeed.y) + cos(uTime * 0.6 + aSeed.z * 14.0) * (0.3 + 0.9 * f);
-        vec4 clip = projectionMatrix * viewMatrix * vec4(p, 1.0);
-        gl_Position = clip;
-        float dist = max(clip.w, 1.0);
-        float sizeM = (0.85 + 2.6 * f) * (0.75 + 0.55 * aSeed.w);
-        gl_PointSize = clamp((sizeM * 540.0) / dist, 4.0, 96.0);
-        vAlpha = 0.085 * smoothstep(0.0, 0.16, f) * (1.0 - smoothstep(0.35, 1.0, f));
-        vSeed = aSeed.zw;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      uniform vec3 uCamPos;
-      uniform float uCamWaveY;
-      uniform float uForestDrive;
-      uniform float uStorm;
-      in float vAlpha;
-      in vec2 vSeed;
-      layout(location = 0) out vec4 fragColor;
-      void main() {
-        if (uCamWaveY > 5.0 && uCamPos.y < uCamWaveY - 0.05) discard;
-        vec2 c = gl_PointCoord * 2.0 - 1.0;
-        float r2 = dot(c, c);
-        if (r2 > 1.0) discard;
-        float soft = exp(-r2 * 2.8) * (1.0 - r2);
-        float a = soft * vAlpha * (1.0 - uStorm * 0.5);
-        if (a < 0.003) discard;
-        vec3 col = mix(vec3(0.76, 0.78, 0.80), vec3(0.88, 0.68, 0.52), uForestDrive);
-        fragColor = vec4(col, a);
-      }
-    `,
-  }), sharedUniforms);
-  const smokePts = new THREE.Points(smokeGeo, smokeMat);
-  smokePts.frustumCulled = false;
-  smokePts.renderOrder = 14;
-  group.add(smokePts);
-  disposables.push(smokeGeo, smokeMat);
 
   // ==========================================================================
   // 7. ABANDONED OVERGROWN MEDIEVAL CARRIAGE ROAD (廢棄馬車路・荒煙蔓草)
@@ -2276,19 +2197,6 @@ export function compileAlpineVillage(sharedUniforms) {
           float fres = pow(1.0 - NdotV, 4.0);
           vec3 reflSky = mix(vec3(0.34, 0.54, 0.72), vec3(0.88, 0.56, 0.30), uForestDrive);
           col = mix(col, reflSky, fres * rutPuddle * 0.62);
-        }
-
-        // Warm flickering lantern bounce near Saint-Ormes South Gate pillars!
-        vec3 lCol = vec3(1.0, 0.58, 0.20) * (12.0 * uLanternPulse);
-        for (int kL = 0; kL < 2; kL++) {
-          vec3 lp = kL == 0 ? uGateL : uGateR;
-          vec3 dL = lp - vWPos;
-          float d2 = dot(dL, dL);
-          if (d2 < 260.0) {
-            float d = sqrt(d2);
-            float att = 1.0 / (1.0 + 0.09 * d + 0.042 * d2);
-            col += alb * lCol * max(dot(N, dL / d), 0.0) * att * 0.42;
-          }
         }
 
         col *= mix(1.0, 0.26 + uLightning * 0.45, uStorm);
@@ -2728,13 +2636,6 @@ export function compileAlpineVillage(sharedUniforms) {
       boat2.position.y = ALPINE_LAKE_Y + 0.06 + Math.sin(elapsed * 1.32 + 1.7) * 0.038;
       boat2.rotation.z = Math.sin(elapsed * 1.05 + 2.1) * 0.026;
       boat2.rotation.x = Math.cos(elapsed * 0.82 + 0.9) * 0.018;
-
-      // Subtle living warm lantern pulse synced across all PBR surfaces!
-      const pulse = 0.94 + 0.09 * Math.sin(elapsed * 4.7) + 0.04 * Math.sin(elapsed * 11.3);
-      for (const m of litMats) {
-        if (m.uniforms.uLanternPulse) m.uniforms.uLanternPulse.value = pulse;
-      }
-      lanternGlowMat.uniforms.uEmissiveAmt.value = 2.65 * pulse;
     },
     dispose() {
       clearTimeout(idleStreamTimer);

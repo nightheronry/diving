@@ -246,16 +246,16 @@ float creekCenterX(float z) {
 float alpineBasinMask(vec3 p) {
   vec2 dL = vec2((p.x + 12.0) / 106.0, (p.z + 580.0) / 64.0);
   float inLake = 1.0 - ss(0.94, 1.14, length(dL));
-  float tIn = clamp((-p.z - 596.0) / 152.0, 0.0, 1.0);
-  float inCx = -56.0 - tIn * 136.0 + sin(tIn * 3.14159265 * 1.45) * 16.0;
-  float inHw = 18.0 + (1.0 - ss(0.0, 0.25, tIn)) * 11.0 + ss(0.55, 1.0, tIn) * 14.5 + 6.0;
-  float inRiver = ss(-590.0, -606.0, p.z) * (1.0 - ss(-744.0, -764.0, p.z)) * (1.0 - ss(inHw, inHw + 12.0, abs(p.x - inCx)));
+  float tIn = clamp((-p.z - 596.0) / 472.0, 0.0, 1.0);
+  float inCx = -56.0 - pow(tIn, 0.94) * 320.0 + sin(tIn * 3.14159265 * 2.45) * 34.0 * (1.0 - 0.52 * tIn);
+  float inHw = mix(15.5, 2.2, pow(tIn, 0.76)) + (1.0 - ss(0.0, 0.14, tIn)) * 12.0 + 5.0;
+  float inRiver = ss(-590.0, -606.0, p.z) * (1.0 - ss(-1062.0, -1078.0, p.z)) * (1.0 - ss(inHw, inHw + 10.0, abs(p.x - inCx)));
   return clamp(max(inLake, inRiver), 0.0, 1.0);
 }
 
 float localSurfY(vec3 p) {
   float ab = alpineBasinMask(p);
-  float alpY = 25.45 + ss(-608.0, -748.0, p.z) * 3.45;
+  float alpY = 25.45 + ss(-608.0, -1068.0, p.z) * 10.35;
   return mix(uWaveHeight, alpY, ab);
 }
 

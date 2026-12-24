@@ -584,11 +584,11 @@ export function alpineLakeMetric(x, z) {
  *  - Returns oceanWaveY (~0.0m) everywhere else (Ocean, Reef Bay & Lower Creek)
  */
 export function getLocalWaterSurfaceY(x, z, oceanWaveY = 0.0) {
-  if (z <= -495.0 && z >= -748.0) {
+  if (z <= -495.0 && z >= -1068.0) {
     if (z <= -518.0 && z >= -654.0 && x >= -150.0 && x <= 100.0 && alpineLakeMetric(x, z) < 1.06) {
       return ALPINE_LAKE_Y;
     }
-    if (z <= -594.0 && z >= -748.0) {
+    if (z <= -594.0 && z >= -1068.0) {
       const iHw = inflowHalfWidth(z);
       if (Math.abs(x - inflowCenterX(z)) < iHw + 2.5) {
         return inflowSurfaceY(z);
@@ -626,43 +626,57 @@ export const RAPIDS_BOULDERS = [
 ];
 
 // ============================================================================
-// NW Glacial Meltwater Inflow River (z = -748 -> -596) feeding the Elevated Alpine Lake
-// Flows straight out of the golden sunset glacier valley, weaving through cobble riffles into the NW lake delta!
+// NW Glacial Meltwater Inflow River (z = -1068 -> -596) feeding the Elevated Alpine Lake
+// Sweeps in a dramatic S-curve straight into the -28.0° golden sunset mountain pass behind overlapping
+// forested canyon spurs, narrowing gracefully from 27m delta -> 2.2m silver-gold ribbon dissolving into valley mist!
 // ============================================================================
 export function inflowCenterX(z) {
-  const t = clamp((-z - 596.0) / 152.0, 0.0, 1.0); // 0 at NW Alpine Lake delta -> 1 deep in sunset snow pass
-  return -56.0 - t * 136.0 + Math.sin(t * Math.PI * 1.45) * 16.0;
+  const t = clamp((-z - 596.0) / 472.0, 0.0, 1.0); // 0 at NW Alpine Lake delta -> 1 deep inside -28.0° sunset pass!
+  // Smoothly curves from Alpine Lake delta (-56, -596) straight into the exact -28.0° mountain pass (-376, -1068)!
+  const passAxis = -56.0 - Math.pow(t, 0.94) * 320.0;
+  // Dramatic natural canyon S-bend so river winds behind overlapping forested canyon ridges!
+  const meander = Math.sin(t * Math.PI * 2.45) * 34.0 * (1.0 - 0.52 * t);
+  return passAxis + meander;
 }
 
 export function inflowHalfWidth(z) {
-  const t = clamp((-z - 596.0) / 152.0, 0.0, 1.0);
-  // Broad 48m alluvial delta flaring into the Alpine Lake -> 36..58m glacier meltwater river opening into the sunset snow pass!
-  const deltaFlare = (1.0 - smoothstep(0.0, 0.25, t)) * 11.0;
-  const canyonBreath = Math.sin(t * Math.PI * 2.1) * 3.0;
-  return 18.0 + deltaFlare + canyonBreath + smoothstep(0.55, 1.0, t) * 14.5;
+  const t = clamp((-z - 596.0) / 472.0, 0.0, 1.0);
+  // Broad 27.5m half-width alluvial delta -> 11m mid-canyon -> narrows to a crisp 2.2m gleaming distant thread!
+  const deltaFlare = (1.0 - smoothstep(0.0, 0.14, t)) * 12.0;
+  const canyonBreath = Math.sin(t * Math.PI * 3.1) * 1.6 * (1.0 - 0.72 * t);
+  return lerp(15.5, 2.2, Math.pow(t, 0.76)) + deltaFlare + canyonBreath;
 }
 
 export function inflowSurfaceY(z) {
   if (z >= -608.0) return ALPINE_LAKE_Y;
-  const t = clamp((-z - 608.0) / 140.0, 0.0, 1.0);
-  // Natural alpine glacial gradient (25.45m at lake delta -> 29.0m up in the snow pass) with 2 gentle riffle bars
-  const riffle1 = smoothstep(0.14, 0.30, t) * 0.44;
-  const riffle2 = smoothstep(0.50, 0.68, t) * 0.50;
-  return ALPINE_LAKE_Y + Math.pow(t, 1.12) * 2.55 + riffle1 + riffle2;
+  const t = clamp((-z - 608.0) / 460.0, 0.0, 1.0);
+  // Gentle authentic glacial valley elevation climb (25.45m -> 35.8m inside the misty sunset pass)
+  const riffle1 = smoothstep(0.08, 0.18, t) * 0.42;
+  const riffle2 = smoothstep(0.32, 0.44, t) * 0.52;
+  const riffle3 = smoothstep(0.62, 0.74, t) * 0.62;
+  return ALPINE_LAKE_Y + Math.pow(t, 1.15) * 8.80 + riffle1 + riffle2 + riffle3;
 }
 
-// 10 wet glacial granite riffle boulders synced 1:1 with uInflowRocks[10] in the NW Inflow River shader!
+// 14 organic bend-clustered wet glacial riffle boulders synced 1:1 with uInflowRocks[14] (NEVER bowling-alley dots!)
 export const INFLOW_BOULDERS = [
-  { z: -622.0, xOff: -9.5, r: 2.3, hOff: 0.65 },
-  { z: -632.0, xOff: +8.2, r: 2.1, hOff: 0.58 },
-  { z: -640.0, xOff: -2.4, r: 1.9, hOff: 0.48 },
-  { z: -648.0, xOff: +10.8, r: 2.4, hOff: 0.72 },
-  { z: -662.0, xOff: -8.6, r: 2.2, hOff: 0.62 },
-  { z: -676.0, xOff: +5.4, r: 2.0, hOff: 0.54 },
-  { z: -688.0, xOff: -6.2, r: 2.5, hOff: 0.75 },
-  { z: -698.0, xOff: +9.4, r: 2.2, hOff: 0.60 },
-  { z: -714.0, xOff: -4.8, r: 2.4, hOff: 0.68 },
-  { z: -728.0, xOff: +7.6, r: 2.6, hOff: 0.74 },
+  // Cluster 1: NW Delta gravel bar on west bend
+  { z: -619.0, xOff: -12.4, r: 2.4, hOff: 0.62 },
+  { z: -623.5, xOff: -9.8, r: 1.7, hOff: 0.44 },
+  { z: -630.0, xOff: +11.6, r: 2.2, hOff: 0.56 },
+  // Cluster 2: First bend riffle shelf (hugging outer east bank + companion boulder)
+  { z: -654.0, xOff: +10.2, r: 2.5, hOff: 0.68 },
+  { z: -658.5, xOff: +7.4, r: 1.6, hOff: 0.40 },
+  { z: -667.0, xOff: -9.2, r: 2.1, hOff: 0.54 },
+  // Cluster 3: Mid-canyon cobble bar on west curve
+  { z: -702.0, xOff: -8.6, r: 2.3, hOff: 0.62 },
+  { z: -706.5, xOff: -6.2, r: 1.5, hOff: 0.38 },
+  { z: -722.0, xOff: +7.8, r: 2.2, hOff: 0.58 },
+  // Cluster 4: Far-bend rocky shoal tucked along inner curve
+  { z: -764.0, xOff: +6.4, r: 2.1, hOff: 0.55 },
+  { z: -770.0, xOff: +4.6, r: 1.4, hOff: 0.36 },
+  { z: -808.0, xOff: -5.4, r: 1.9, hOff: 0.48 },
+  { z: -846.0, xOff: +4.2, r: 1.7, hOff: 0.44 },
+  { z: -886.0, xOff: -3.2, r: 1.5, hOff: 0.38 },
 ];
 
 // Raw coastal S-curve mouth centerline (z = -108..-220): enters bay at x=+11.5, wraps East around olive-green headland!
@@ -954,44 +968,55 @@ export function okinawaHeight(x, z) {
     y = lerp(y, Math.max(y, cliffY), cliffZoneZ * cliffZoneX);
   }
 
-  // Elevated Alpine Headwaters Plateau, Glacial Caldera Lake & NW Glacial Meltwater Inflow River Valley
-  // Extends seamlessly all the way into the northern glacier mountain foothills (z = -496 -> -1080) with ZERO cliff pit or map cutoff!
-  // Strictly capped <= 36m across the sunset valley so the +5.7 deg golden sun & distant 39-summit glacier range stay 100% open!
+  // Elevated Alpine Headwaters Plateau, Glacial Caldera Lake & Extended 464m NW Glacial Canyon River
+  // Extends seamlessly all the way into the -28.2° sunset glacier mountain pass (z = -496 -> -1120) with interlocking pine canyon spurs!
   if (z < -495.5) {
     const inCx = inflowCenterX(z);
     const inHw = inflowHalfWidth(z);
-    const inAdx = Math.abs(x - inCx);
+    const inDx = x - inCx;
+    const inAdx = Math.abs(inDx);
     const inflowCorridor =
-      smoothstep(-588.0, -618.0, z) * (1.0 - smoothstep(inHw + 30.0, inHw + 78.0, inAdx));
+      smoothstep(-588.0, -618.0, z) * (1.0 - smoothstep(inHw + 95.0, inHw + 175.0, inAdx));
 
     const platZ = smoothstep(-495.5, -504.0, z);
-    const platX = 1.0 - smoothstep(230.0, 420.0, Math.abs(x + 24.0));
+    const platX = 1.0 - smoothstep(235.0, 440.0, Math.abs(x + 36.0));
     const platW = Math.max(platZ * platX, inflowCorridor);
     if (platW > 0.001) {
       const m = alpineLakeMetric(x, z);
       // Inside m < 1.0: smooth turquoise-to-emerald glacial lakebed (25.45m shore -> 17.4m deep basin)
-      // Outside m >= 1.0: continuous rolling mossy pine-forested alpine plateau & glacier foothills (27..38m, ZERO -15m abyss pit!)
+      // Outside m >= 1.0: continuous rolling mossy pine-forested alpine plateau & rising glacier foothills!
       const lakeDepthFactor = Math.pow(clamp(1.0 - m, 0.0, 1.0), 0.72);
       const bedY = ALPINE_LAKE_Y - 0.15 - lakeDepthFactor * 7.8 + (detailN - 0.5) * 0.45;
-      const westSunsetDip = 1.0 - smoothstep(-85.0, -165.0, x) * 0.25;
-      const farFoothillRise = smoothstep(-655.0, -900.0, z) * (6.5 + macroN * 14.0 + ridgeN * 9.5);
-      const rimRise = smoothstep(0.96, 1.38, m) * (2.4 + macroN * 3.0 + ridgeN * 1.6) * westSunsetDip;
-      const rimY = ALPINE_LAKE_Y + 1.05 + Math.min(5.5, rimRise) + farFoothillRise + (detailN - 0.5) * 0.9;
+      const westSunsetDip = 1.0 - smoothstep(-85.0, -165.0, x) * 0.22;
+      const farFoothillRise = smoothstep(-655.0, -980.0, z) * (14.0 + macroN * 24.0 + ridgeN * 16.0);
+      const rimRise = smoothstep(0.96, 1.38, m) * (2.6 + macroN * 3.4 + ridgeN * 1.8) * westSunsetDip;
+      const rimY = ALPINE_LAKE_Y + 1.05 + Math.min(6.2, rimRise) + farFoothillRise + (detailN - 0.5) * 0.9;
       const shoreBlend = smoothstep(0.94, 1.05, m);
       let alpineY = lerp(bedY, rimY, shoreBlend);
 
-      // Carve the broad NW Glacial Meltwater Inflow River & forested glacial valley banks (z = -748 -> -594)!
-      if (z < -592.0 && z > -762.0 && inAdx < inHw + 58.0) {
+      // Carve the 464m Winding NW Glacial Canyon River & Dramatic Interlocking Pine-Forested Valley Spurs (z = -1080 -> -592)!
+      if (z < -592.0 && z > -1090.0 && inAdx < inHw + 165.0) {
         const surfY = inflowSurfaceY(z);
-        const valleyZ = smoothstep(-592.0, -616.0, z) * (1.0 - smoothstep(-738.0, -760.0, z));
+        const depthT = clamp((-z - 600.0) / 460.0, 0.0, 1.0);
+        const valleyZ = smoothstep(-592.0, -616.0, z) * (1.0 - smoothstep(-1062.0, -1088.0, z));
         // Subtle mid-channel braided cobble gravel shoals where meltwater shimmers turquoise
-        const shoal = smoothstep(0.56, 0.88, fbm2(x * 0.045 + 1.9, z * 0.032 - 4.2, 3)) * 0.95;
-        const riverBedY = surfY - 2.45 + shoal + (detailN - 0.5) * 0.38;
-        const bankRise = smoothstep(inHw * 0.88, inHw + 24.0, inAdx) * (3.2 + macroN * 2.6 + ridgeN * 1.4);
-        const valleyBankY = Math.min(35.0, surfY + 0.65 + bankRise + (detailN - 0.5) * 0.75);
-        const inChan = 1.0 - smoothstep(inHw * 0.74, inHw + 4.5, inAdx);
+        const shoal = smoothstep(0.56, 0.88, fbm2(x * 0.045 + 1.9, z * 0.032 - 4.2, 3)) * 0.85;
+        const riverBedY = surfY - 2.35 + shoal + (detailN - 0.5) * 0.36;
+
+        // Alternating overlapping canyon valley spurs on West (-inDx) & East (+inDx) banks so each river bend tucks behind a forested ridge!
+        const spurWave = inDx < 0
+          ? (0.55 + 0.45 * Math.sin(depthT * Math.PI * 3.2 + 0.5))
+          : (0.55 + 0.45 * Math.sin(depthT * Math.PI * 3.2 + 3.64));
+        const nearBank = smoothstep(inHw * 0.86, inHw + 18.0, inAdx) * (3.2 + macroN * 2.8 + ridgeN * 1.6);
+        // Sculpted forested canyon walls rising steadily (+8m near lake -> +28m on low-framing pine spurs),
+        // keeping BOTH the central sunset sightline AND the towering craggy western snow-capped glacier peaks 100% unobstructed!
+        const wallHeight = lerp(8.0, 28.0, smoothstep(0.08, 0.90, depthT)) * spurWave;
+        const canyonWall = smoothstep(inHw + 10.0, inHw + 68.0, inAdx) * wallHeight * (0.68 + 0.48 * macroN + 0.32 * ridgeN);
+        const valleyBankY = surfY + 0.65 + nearBank + canyonWall + (detailN - 0.5) * 1.1;
+
+        const inChan = 1.0 - smoothstep(inHw * 0.72, inHw + 4.2, inAdx);
         const inflowTargetY = lerp(valleyBankY, riverBedY, inChan * inChan * (3.0 - 2.0 * inChan));
-        const valMask = valleyZ * (1.0 - smoothstep(inHw + 22.0, inHw + 56.0, inAdx));
+        const valMask = valleyZ * (1.0 - smoothstep(inHw + 90.0, inHw + 162.0, inAdx));
         alpineY = lerp(alpineY, inflowTargetY, valMask * valMask * (3.0 - 2.0 * valMask));
       }
 
@@ -1274,7 +1299,7 @@ function buildIslandTerrainGeometry() {
   // Dense ~1.6m resolution throughout the bay & full 316m navigable Forest River Canyon (-70 -> -450),
   // stretching all the way to x ∈ [-920, +920] and z ∈ [-750, +55]!
   const segX = 288;
-  const segZ = 320;
+  const segZ = 340;
 
   const vertsX = segX + 1;
   const vertsZ = segZ + 1;
@@ -1289,9 +1314,9 @@ function buildIslandTerrainGeometry() {
       const vx = ix / segX;
       const u = vx * 2.0 - 1.0; // -1..+1
       const x = 135.0 * u + 785.0 * u * u * u; // [-920, +920]
-      const wingAdvance = smoothstep(210.0, 680.0, Math.abs(x)) * 125.0;
+      const wingAdvance = smoothstep(260.0, 720.0, Math.abs(x)) * 115.0;
       const zOcean = -70.0 + wingAdvance;
-      const z = zOcean - 420.0 * inv - 590.0 * inv * inv * inv; // Crisp dense spacing along -70..-660, carpeting seamlessly to -1080 beneath the snowy glacier peaks!
+      const z = zOcean - 420.0 * inv - 640.0 * inv * inv * inv; // Dense resolution through creek, lake & full 464m glacial canyon (-70 -> -1130)!
       const y = okinawaHeight(x, z);
       const idx = iz * vertsX + ix;
       pos[idx * 3] = x;
@@ -1410,10 +1435,11 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
 
         float up = clamp(n.y, 0.0, 1.0);
 
-        // 1. CyberCreekDive 5-tone volcanic granite / basalt rock with quartz veins & rust
-        vec3 darkBasalt = vec3(0.062, 0.070, 0.072);
-        vec3 granite = vec3(0.140, 0.138, 0.128);
-        vec3 warmTuff = vec3(0.195, 0.158, 0.118);
+        // 1. CyberCreekDive 5-tone volcanic granite / basalt rock with quartz veins & rust (cooler alpine slate in northern highlands!)
+        float inNorthAlpine = ss(-490.0, -560.0, p.z);
+        vec3 darkBasalt = mix(vec3(0.062, 0.070, 0.072), vec3(0.056, 0.064, 0.074), inNorthAlpine);
+        vec3 granite = mix(vec3(0.140, 0.138, 0.128), vec3(0.128, 0.134, 0.140), inNorthAlpine);
+        vec3 warmTuff = mix(vec3(0.195, 0.158, 0.118), vec3(0.120, 0.122, 0.112), inNorthAlpine);
         float strata = sin(p.y * 1.35 + M.b * 5.2 + F.b * 1.6) * 0.5 + 0.5;
         vec3 rockAlb = mix(darkBasalt, granite, M.b * 0.65 + strata * 0.35);
         rockAlb = mix(rockAlb, warmTuff, ss(0.55, 0.86, M.b) * 0.38);
@@ -1422,7 +1448,7 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
         float vein = 1.0 - ss(0.0, 0.024, abs(M.b + (F.b - 0.5) * 0.12 - 0.56));
         rockAlb = mix(rockAlb, vec3(0.24, 0.25, 0.23), vein * 0.16);
         float rust = ss(0.62, 0.86, texture(uCcdNoise, p.xy * 0.16 + 0.3).b);
-        rockAlb = mix(rockAlb, vec3(0.15, 0.088, 0.042), rust * 0.30);
+        rockAlb = mix(rockAlb, vec3(0.15, 0.088, 0.042), rust * 0.30 * (1.0 - inNorthAlpine * 0.65));
 
         // 2. CyberCreekDive multi-mineral coral-pebble sand (warm neutral sand, never yellow!)
         vec3 pebbleSand = sampleCcdSand(p.xz);
@@ -1432,9 +1458,9 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
           0.42
         );
 
-        // 3. Underwater vs Above-water composition (tightened to exact Alpine Lake & NW Inflow River water footprint!)
+        // 3. Underwater vs Above-water composition (tightened to exact Alpine Lake & Extended 464m NW Glacial Canyon River footprint!)
         float inAlpineBasin = alpineBasinMask(p);
-        float alpineWaterRef = 25.45 + ss(-608.0, -748.0, p.z) * 3.45;
+        float alpineWaterRef = 25.45 + ss(-608.0, -1068.0, p.z) * 10.35;
         float localWaterY = mix(0.0, alpineWaterRef, ss(0.15, 0.55, inAlpineBasin));
         float aboveWater = ss(-0.18, 0.24, p.y - localWaterY);
         float deepAtten = ss(-16.0, -34.0, p.y - localWaterY);
@@ -1457,7 +1483,7 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
         float inCreekMouth = ss(-112.0, -135.0, p.z) * (1.0 - ss(-225.0, -250.0, p.z)) * (1.0 - ss(34.0, 56.0, abs(p.x - 14.0)));
         float beachMask = (1.0 - ss(0.6, 3.2, p.y)) * ss(0.68, 0.90, up) * (1.0 - wfWet) * (1.0 - inForestValley * 0.85);
         float patchN = texture(uCcdNoise, (p.xz + p.y * 0.4) * 0.16 + 0.4).b;
-        float mossBase = ss(0.0, 0.28, up * 0.62 + (patchN - 0.5) * 0.85 + (F.b - 0.5) * 0.40 + ss(1.8, 7.5, p.y) * 0.50 - 0.68);
+        float mossBase = ss(0.0, 0.28, up * 0.62 + (patchN - 0.5) * 0.85 + (F.b - 0.5) * 0.40 + ss(1.8, 7.5, p.y) * 0.50 + inNorthAlpine * 0.24 - 0.68);
         float creekBankMoss = (inCreekMouth + inForestValley * 0.65) * ss(0.35, 1.4, p.y) * (1.0 - ss(9.5, 18.5, p.y)) * ss(0.28, 0.70, up + (patchN - 0.5) * 0.35);
         float wfMoss = ss(0.28, 0.72, up + (F.b - 0.5) * 0.45) * max(ss(14.0, 4.0, length(vec2(p.x + 24.0, p.z + 150.0))), ss(22.0, 6.0, length(vec2(p.x, p.z + 494.0)))) * ss(0.6, 24.0, p.y);
         // Strip moss cleanly from the submerged Alpine Lakebed, NW Glacial Inflow Riverbed & scoured Whitewater Rapids channel!
@@ -1973,15 +1999,15 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
       wetBias: 1.0,
     });
   }
-  for (let i = 0; i < 56; i++) {
+  for (let i = 0; i < 88; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const frac = Math.floor(i / 2) / 27.0;
-    const z = lerp(-604.0, -736.0, frac) + (rng() - 0.5) * 2.5;
+    const frac = Math.floor(i / 2) / 43.0;
+    const z = lerp(-604.0, -950.0, frac) + (rng() - 0.5) * 3.5;
     const hw = inflowHalfWidth(z);
     const x = inflowCenterX(z) + side * (hw + 0.4 + rng() * 5.2);
     const h = okinawaHeight(x, z);
     const wy = inflowSurfaceY(z);
-    if (h < wy - 1.2 || h > wy + 4.5) continue;
+    if (h < wy - 1.2 || h > wy + 6.5) continue;
     const sc = 1.4 + rng() * 2.6;
     const sy = sc * (0.48 + rng() * 0.44);
     buckets[i % archetypes.length].push({
@@ -2926,23 +2952,23 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
     disposables.push(lakeGeo, lakeMat);
   }
 
-  // 1D. NW GLACIAL MELTWATER INFLOW RIVER (z = -748 -> -592) POURING INTO THE ELEVATED ALPINE LAKE!
-  // Flows visibly out of the golden sunset glacier mountain valley over cobble riffles & wet boulders into the NW lake delta!
+  // 1D. EXTENDED 464m NW GLACIAL MELTWATER INFLOW RIVER (z = -1058 -> -592) POURING INTO THE ELEVATED ALPINE LAKE!
+  // Winds deep into the -28.2° golden sunset mountain pass behind interlocking forested spurs, tapering cleanly into sunset mist!
   {
-    const iSegZ = 72;
+    const iSegZ = 144;
     const iSegX = 44;
     const iVx = iSegX + 1;
     const iVz = iSegZ + 1;
     const iPos = new Float32Array(iVx * iVz * 3);
-    const iUv = new Float32Array(iVx * iVz * 2); // u = lateral [-1..+1], v = flow progress [0 deep in snow pass -> 1 at lake delta]
+    const iUv = new Float32Array(iVx * iVz * 2); // u = lateral [-1..+1], v = flow progress [0 deep in misty sunset pass -> 1 at lake delta]
     const iDepth = new Float32Array(iVx * iVz);
     const iSlope = new Float32Array(iVx * iVz);
 
     for (let iz = 0; iz <= iSegZ; iz++) {
       const vf = iz / iSegZ;
-      const z = lerp(-748.0, -592.0, vf);
+      const z = lerp(-1068.0, -592.0, vf);
       const cx = inflowCenterX(z);
-      const hw = inflowHalfWidth(z) + 3.2;
+      const hw = inflowHalfWidth(z) + 3.0;
       const wy = inflowSurfaceY(z);
       const slope = clamp((inflowSurfaceY(z - 1.5) - inflowSurfaceY(z + 1.5)) / 3.0, 0.0, 1.5);
       for (let ix = 0; ix <= iSegX; ix++) {
@@ -3000,7 +3026,7 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         out float vSlope;
         void main() {
           vec3 p = position;
-          float wave = sin(uv.y * 28.0 - uTime * 3.8 + uv.x * 5.0) * (0.04 + aSlope * 0.14) * smoothstep(0.0, 0.4, aDepth);
+          float wave = sin(uv.y * 56.0 - uTime * 3.8 + uv.x * 5.0) * (0.04 + aSlope * 0.14) * smoothstep(0.0, 0.4, aDepth);
           p.y += wave;
           vec4 wp = modelMatrix * vec4(p, 1.0);
           vWPos = wp.xyz;
@@ -3016,7 +3042,7 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         ${MEDIUM_GLSL}
 
         uniform sampler2D uCcdNoise;
-        uniform vec4 uInflowRocks[10];
+        uniform vec4 uInflowRocks[14];
         in vec3 vWPos;
         in vec3 vNorm;
         in vec2 vFlowUv;
@@ -3030,21 +3056,21 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         void main() {
           if (vDepth < -0.06) discard;
           float lat = vFlowUv.x;
-          float vf = vFlowUv.y; // 0 = far snow pass -> 1 = Alpine Lake NW delta
+          float vf = vFlowUv.y; // 0 = far vanishing sunset pass -> 1 = Alpine Lake NW delta
           float t = uTime;
           vec2 p = vWPos.xz;
 
           // Bernoulli shallow-water flow acceleration over braided glacial shoals & riffle bars!
           float shallowAccel = 1.0 + (1.0 - ss(0.4, 2.2, vDepth)) * 0.55 + vSlope * 2.2;
           float adv = t * 0.42 * shallowAccel;
-          vec2 fUv1 = vec2(lat * 3.4, vf * 12.0 - adv * 1.4);
-          vec2 fUv2 = vec2(lat * 6.8 + sin(vf * 16.0 - adv * 2.0) * 0.14, vf * 24.0 - adv * 2.6);
+          vec2 fUv1 = vec2(lat * 3.4, vf * 32.0 - adv * 1.4);
+          vec2 fUv2 = vec2(lat * 6.8 + sin(vf * 42.0 - adv * 2.0) * 0.14, vf * 64.0 - adv * 2.6);
           vec4 nA = texture(uCcdNoise, fUv1);
           vec4 nB = texture(uCcdNoise, fUv2);
 
-          // Physical bow ripples & foaming wakes around all 10 mid-river glacial riffle boulders!
+          // Physical bow ripples & foaming wakes around all 14 mid-river glacial riffle boulders!
           float rockWake = 0.0;
-          for (int i = 0; i < 10; i++) {
+          for (int i = 0; i < 14; i++) {
             vec4 rk = uInflowRocks[i];
             float dx = p.x - rk.x;
             float dz = p.y - rk.y; // +z flows downstream toward Alpine Lake!
@@ -3060,7 +3086,7 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
 
           float riffleFoam = ss(0.025, 0.14, vSlope) * ss(0.32, 0.80, nA.b * 0.55 + nB.b * 0.65) * 0.76;
           float shoalRipple = (1.0 - ss(0.18, 1.05, vDepth)) * ss(0.35, 0.78, nA.b * 0.5 + nB.a * 0.65) * 0.52;
-          float currentStreaks = ss(0.48, 0.86, nA.b * 0.52 + nB.b * 0.56) * (0.28 * (1.0 - ss(0.84, 1.0, vf)));
+          float currentStreaks = ss(0.48, 0.86, nA.b * 0.52 + nB.b * 0.56) * (0.28 * (1.0 - ss(0.92, 1.0, vf)));
           float foam = clamp(riffleFoam + shoalRipple + rockWake * 0.88 + currentStreaks, 0.0, 0.95);
 
           vec3 N = normalize(vNorm + vec3(
@@ -3077,45 +3103,54 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
             vec3 tirCol = vec3(0.032, 0.34, 0.36) * (0.7 + 0.5 * nB.b);
             vec3 skyRefr = vec3(0.55, 0.90, 0.98);
             vec3 uCol = fog(mix(tirCol, skyRefr, snell) + vec3(0.95) * foam * 0.35, vWPos);
-            float uA = clamp(mix(0.88, 0.58, snell) * ss(-0.04, 0.26, vDepth) * (1.0 - ss(0.86, 1.0, vf)), 0.0, 0.94);
+            float uA = clamp(mix(0.88, 0.58, snell) * ss(-0.04, 0.26, vDepth) * (1.0 - ss(0.92, 1.0, vf)), 0.0, 0.94);
             if (uA < 0.015) discard;
             fragColor = vec4(uCol, uA);
             return;
           }
 
           float ndv = max(dot(N, V), 0.0);
-          float fres = 0.04 + 0.96 * pow(1.0 - ndv, 4.2);
+          float fres = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
 
-          // Authentic glacial rock-flour turquoise transitioning cleanly into Alpine Lake emerald at delta!
+          // Authentic glacial rock-flour turquoise transitioning cleanly into Alpine Lake emerald at delta,
+          // catching fiery molten-gold sunset Fresnel glare down the winding mountain pass!
           float dNorm = clamp(vDepth / 3.2, 0.0, 1.0);
           vec3 glacialTurq = mix(vec3(0.14, 0.48, 0.48), vec3(0.042, 0.28, 0.33), ss(0.08, 0.85, dNorm));
           vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
           vec3 actSunDir = normalize(mix(CCD_SUN, fdSunDir, uForestDrive));
-          vec3 actSunCol = mix(CCD_SUNC, vec3(3.15, 1.52, 0.58), uForestDrive);
+          vec3 actSunCol = mix(CCD_SUNC, vec3(3.35, 1.62, 0.62), uForestDrive);
           vec3 R = reflect(-V, N);
+          float rSunDot = max(0.0, dot(R, fdSunDir));
           vec3 skyDay = mix(vec3(0.24, 0.54, 0.80), vec3(0.08, 0.24, 0.46), clamp(R.y, 0.0, 1.0));
-          vec3 skySunset = mix(vec3(0.72, 0.42, 0.22), vec3(0.18, 0.24, 0.38), clamp(R.y, 0.0, 1.0));
+          vec3 skySunset = mix(vec3(0.84, 0.50, 0.24), vec3(0.18, 0.24, 0.40), clamp(R.y, 0.0, 1.0))
+            + vec3(1.45, 0.86, 0.36) * pow(rSunDot, 4.0) * 0.65;
           vec3 reflCol = mix(skyDay, skySunset, uForestDrive);
 
-          vec3 col = mix(glacialTurq, reflCol, clamp(fres * 0.80, 0.0, 0.90));
+          vec3 col = mix(glacialTurq, reflCol, clamp(fres * 0.84, 0.0, 0.93));
           vec3 H = normalize(V + actSunDir);
-          float spec = pow(max(dot(N, H), 0.0), 140.0) * 1.45 + pow(max(dot(N, H), 0.0), 26.0) * 0.22;
+          float spec = pow(max(dot(N, H), 0.0), 140.0) * 1.55 + pow(max(dot(N, H), 0.0), 22.0) * 0.28;
           col += actSunCol * spec;
 
           vec3 foamCol = vec3(0.92, 0.97, 1.0) * mix(vec3(1.0), vec3(1.16, 0.92, 0.72), uForestDrive);
           col = mix(col, foamCol, ss(0.16, 0.82, foam));
 
-          // Seamless feathering into Alpine Lake delta (vf 0.86..1.0), dry riverbanks (vDepth), and far misty valley (vf 0..0.06)!
-          float deltaJoin = 1.0 - ss(0.86, 1.0, vf);
-          float valleyFade = ss(0.0, 0.06, vf);
+          // Seamless feathering into Alpine Lake delta (vf 0.92..1.0), dry riverbanks (vDepth), and far golden sunset pass mist (vf 0..0.18)!
+          float deltaJoin = 1.0 - ss(0.92, 1.0, vf);
+          float valleyFade = ss(0.0, 0.18, vf);
           float bankJoin = ss(-0.04, 0.26, vDepth) * (1.0 - ss(0.88, 1.0, abs(lat)));
-          float alpha = clamp(mix(0.82, 0.97, ss(0.15, 1.4, vDepth)) * deltaJoin * valleyFade * bankJoin + foam * 0.25 * bankJoin * deltaJoin, 0.0, 0.97);
+          float alpha = clamp(mix(0.82, 0.97, ss(0.15, 1.4, vDepth)) * deltaJoin * valleyFade * bankJoin + foam * 0.25 * bankJoin * deltaJoin * valleyFade, 0.0, 0.97);
           if (alpha < 0.015) discard;
 
           float dist = length(uCamPos - vWPos);
+          vec3 viewDir = normalize(vWPos - uCamPos);
+          float fdU = max(0.0, dot(viewDir, fdSunDir));
+          float fdA = length(viewDir - fdSunDir);
+          vec3 fdMistCol = vec3(0.16, 0.24, 0.40) * 0.38 + vec3(0.84, 0.46, 0.16) * (0.38 + 0.92 * pow(fdU, 5.0) + 1.85 * exp(-fdA * 5.2)) * 0.70;
           col *= mix(1.0, 0.24 + uLightning * 0.45, uStorm);
-          vec3 skyH = mix(mix(vec3(0.26, 0.56, 0.80), vec3(0.68, 0.42, 0.20), uForestDrive), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
-          float haze = clamp((1.0 - exp(-max(0.0, dist - 14.0) * 0.0014)) * 0.76 + ss(460.0, 900.0, dist) * 0.96, 0.0, 1.0);
+          vec3 skyH = mix(mix(vec3(0.26, 0.56, 0.80), fdMistCol, uForestDrive), vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
+          // Dissolve smoothly into golden sunset pass mist as vf -> 0 (ZERO blunt end cutoff — true vanishing point!)
+          float passMist = (1.0 - ss(0.02, 0.34, vf)) * 0.92;
+          float haze = clamp(max((1.0 - exp(-max(0.0, dist - 14.0) * 0.00145)) * 0.78 + ss(460.0, 920.0, dist) * 0.95, passMist), 0.0, 0.985);
           col = mix(col, skyH, haze);
 
           fragColor = vec4(col, alpha);

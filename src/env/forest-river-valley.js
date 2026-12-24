@@ -1023,16 +1023,16 @@ function createAsphaltRoadMaterial(sharedUniforms) {
 // ============================================================================
 const FD_RIDGES = [
   [-105, 4600, 1120, 1.14, 1.06], [-86, 4310, 1500, 1.27, 0.91],
-  [-72, 4820, 870, 1.05, 1.05], [-68, 4600, 951, 1.0, 0.88],
-  [-59, 4330, 906, 0.89, 1.12], [-55, 3950, 990, 1.1, 1.06], [-51.2, 4170, 878, 0.91, 1.34],
-  [-48.1, 4660, 1036, 1.06, 1.02], [-42, 4950, 840, 1.24, 1.06], [-38, 4030, 512, 0.95, 0.94],
-  [-34, 4880, 420, 0.95, 0.87], [-31.7, 4840, 338, 0.95, 0.97], [-28, 4530, 242, 1.01, 1.14],
-  [-24.1, 4810, 320, 1.14, 0.97], [-21.1, 4600, 476, 0.98, 0.96], [-18.6, 4580, 721, 1.05, 1.03],
-  [-16.1, 4350, 646, 0.94, 1.1], [-13.05, 3790, 847, 1.15, 1.27], [-10.55, 3900, 1009, 1.18, 1.12],
-  [-8.9, 4310, 950, 1.05, 1.06], [-5.85, 4350, 1475, 1.06, 0.92], [-4.3, 4520, 1368, 1.11, 1.01],
-  [-1.85, 4470, 1182, 1.03, 1.32], [1.3, 4625, 1225, 1.17, 1.1], [4.4, 4580, 1083, 1.19, 1.12],
-  [8.7, 4260, 718, 0.94, 1.12], [12.2, 4620, 910, 0.94, 0.92], [16.2, 4740, 1054, 1.11, 1.01],
-  [18.7, 4570, 1105, 1.02, 0.94], [22.1, 4050, 836, 1.16, 0.96], [27.2, 4270, 1043, 0.87, 0.99],
+  [-72, 4820, 960, 1.05, 1.05], [-68, 4600, 1080, 1.04, 0.88],
+  [-59, 4330, 1040, 0.94, 1.10], [-55, 3950, 1120, 1.12, 1.04], [-51.2, 4170, 980, 0.96, 1.26],
+  [-48.1, 4560, 1180, 1.08, 1.00], [-42.5, 4680, 1090, 1.22, 1.04], [-38.2, 4120, 920, 1.14, 0.96],
+  [-34.6, 4680, 810, 1.12, 0.92], [-31.7, 4840, 490, 1.02, 0.97], [-28, 4720, 265, 1.01, 1.14],
+  [-24.1, 4810, 440, 1.14, 0.97], [-21.1, 4600, 620, 1.04, 0.96], [-18.6, 4580, 840, 1.08, 1.02],
+  [-16.1, 4350, 790, 0.98, 1.08], [-13.05, 3790, 920, 1.18, 1.24], [-10.55, 3900, 1080, 1.20, 1.10],
+  [-8.9, 4310, 1020, 1.08, 1.06], [-5.85, 4350, 1495, 1.08, 0.92], [-4.3, 4520, 1380, 1.12, 1.01],
+  [-1.85, 4470, 1190, 1.04, 1.30], [1.3, 4625, 1235, 1.17, 1.10], [4.4, 4580, 1095, 1.19, 1.12],
+  [8.7, 4260, 760, 0.96, 1.12], [12.2, 4620, 950, 0.96, 0.92], [16.2, 4740, 1080, 1.11, 1.01],
+  [18.7, 4570, 1125, 1.02, 0.94], [22.1, 4050, 880, 1.16, 0.96], [27.2, 4270, 1060, 0.89, 0.99],
   [36.4, 4400, 1442, 1.16, 1.3], [40.4, 4370, 1304, 1.04, 0.97], [48, 4450, 1112, 0.94, 1.27],
   [54, 4300, 1483, 1.27, 1.12], [62, 4600, 1210, 1.21, 1.2], [67, 4470, 945, 0.87, 0.89],
 ];
@@ -1119,12 +1119,13 @@ function buildExactForestDriveMountains(sharedUniforms) {
   };
 
   const sampleRangeHeight = (angleRad, rRaw) => {
+    const aDeg = angleRad / DEG;
     const x = angleRad * 4400;
     const dx = fbm2(x * 0.0032, rRaw * 0.0021, 3);
     const dz = fbm2(x * 0.0023, rRaw * 0.0030, 3);
-    const xx = x + 38 * dx;
-    const rr = rRaw + 42 * dz;
-    let h = 25;
+    const xx = x + 44 * dx;
+    const rr = rRaw + 48 * dz;
+    let h = 38;
     for (let i = 0; i < spines.length; i++) {
       const sp = spines[i];
       if (xx < sp.minX || xx > sp.maxX) continue;
@@ -1132,43 +1133,86 @@ function buildExactForestDriveMountains(sharedUniforms) {
       const t = clamp((px * sp.dx + pz * sp.dz) * sp.inv, 0, 1);
       const u = (px - sp.dx * t) * sp.stretch;
       const v = pz - sp.dz * t;
-      const sh = sp.ay + sp.dy * t - sp.slope * Math.sqrt(u * u + v * v + 0.3 * Math.abs(u * v));
+      // Sharp glacial pyramidal bevel (razor arêtes + sweeping concave talus aprons!)
+      const dRaw = Math.sqrt(u * u + v * v + 0.36 * Math.abs(u * v));
+      const sh = sp.ay + sp.dy * t - sp.slope * Math.pow(dRaw + 1.0, 0.965);
       if (sh > h) h = sh;
     }
-    let small = 0, amp = 1;
-    let x1 = xx * 0.003 + dx * 0.25, z1 = rr * 0.0023;
-    for (let j = 0; j < 5; j++) {
-      const f = v2(x1, z1);
-      const b = 1.0 - Math.abs(f);
-      small += amp * (b * b - 0.48);
-      amp *= 0.48 * (0.78 + 0.36 * b);
-      const q = 1.75 * x1 + 1.12 * z1;
-      z1 = 1.75 * z1 - 1.12 * x1;
+
+    // 6-octave sharp ridged multifractal alpine crags & serrated glacial horns!
+    let ridged = 0, amp = 1.0, weight = 1.0;
+    let x1 = xx * 0.0034 + dx * 0.32, z1 = rr * 0.0026 + dz * 0.22;
+    for (let j = 0; j < 6; j++) {
+      const n = 1.0 - Math.abs(v2(x1, z1));
+      const sig = n * n * weight;
+      weight = clamp(sig * 1.85, 0.15, 1.0);
+      ridged += amp * (sig - 0.34);
+      amp *= 0.49;
+      const q = 1.82 * x1 + 1.18 * z1 + 4.7;
+      z1 = 1.82 * z1 - 1.18 * x1 + 11.3;
       x1 = q;
     }
-    const gullies = fbm2(xx * 0.021 + dz * 0.42, rr * 0.007 + dx * 0.27, 3);
-    const fac = smoothstep(40, 790, h) * 0.62 + 0.38;
-    const rise = (small * 114 + gullies * 22) * fac;
-    // Exact valley sunset notch at -28.0 deg (terrain.cpp line 121!)
-    const cut = 1.0 - 0.76 * bell(angleRad / DEG, -28.0, 5.0);
-    return lerp(-18.0, h + rise * cut, smoothstep(2300, 2940, rRaw));
+
+    // Deep vertical hydraulic couloirs & avalanche chutes running down peak faces!
+    const couloirRaw = 1.0 - Math.abs(fbm2(xx * 0.019 + dz * 0.55, rr * 0.0055 + dx * 0.34, 3));
+    const couloirs = (couloirRaw * couloirRaw - 0.42) * 58.0;
+    // Fine craggy rock spurs & stepped tectonic bedding shelves
+    const crags = fbm2(xx * 0.036, rr * 0.028, 3) * 24.0;
+    const strataStep = Math.sin(h * 0.038 + dx * 2.8 + xx * 0.0022) * 14.0;
+
+    const fac = smoothstep(55, 760, h) * 0.68 + 0.32;
+    const rise = (ridged * 155.0 + couloirs + crags + strataStep) * fac;
+
+    // Dramatic deep U-shaped glacial sunset valley pass at -28.0° so the extended NW Glacial River
+    // snakes directly into the misty mountain pass beneath the golden sun while layered distant peaks rise behind!
+    const passBell = bell(aDeg, -28.0, 5.4);
+    const farBehindPass = smoothstep(3950, 5350, rRaw);
+    const passCut = 1.0 - (0.86 - 0.24 * farBehindPass) * passBell;
+    // Craggy ridged foothill apron (NEVER a smooth flat cone!) so BOTH left & right canyon walls bristle with rocky alpine ridges!
+    const apronCrag = ridged * 68.0 + couloirs * 0.65 + crags * 1.15;
+    const baseFoot = (lerp(95.0, 165.0, smoothstep(2240, 2980, rRaw)) + apronCrag) * (1.0 - 0.36 * passBell);
+    let sculpted = Math.max(baseFoot, (h + rise) * passCut);
+    let hOut = lerp(75.0 + crags * 0.8, sculpted, smoothstep(2240, 2940, rRaw));
+
+    // CRITICAL: Carve the exact winding NW Glacial River Canyon directly through the mountain skirt so
+    // the distant mountain mesh NEVER cuts flat across the river channel — the river flows INTO the peaks!
+    const rWorld = rRaw * SCALE;
+    const wx = BASIN_X + Math.sin(angleRad) * rWorld;
+    const wz = BASIN_Z - Math.cos(angleRad) * rWorld;
+    if (wz < -585.0 && wz > -1105.0) {
+      const rivCx = inflowCenterX(wz);
+      const rivHw = inflowHalfWidth(wz);
+      const dRiv = Math.abs(wx - rivCx);
+      const rivFadeZ = smoothstep(-585.0, -615.0, wz) * (1.0 - smoothstep(-1055.0, -1105.0, wz));
+      if (dRiv < rivHw + 88.0 && rivFadeZ > 0.001) {
+        const floorRaw = (inflowSurfaceY(wz) - 7.5) / SCALE; // Safely below river & foreground canyon terrain!
+        const gorgeCut = (1.0 - smoothstep(rivHw + 16.0, rivHw + 84.0, dRiv)) * rivFadeZ;
+        const gs = gorgeCut * gorgeCut * (3.0 - 2.0 * gorgeCut);
+        hOut = lerp(hOut, Math.min(hOut, floorRaw), gs);
+      }
+    }
+    return hOut;
   };
 
-  // High-resolution polar mountain mesh spanning azimuth -76° .. +52°, r ∈ [2300..5500] scaled by 1/5.2!
-  const nx = 180;
-  const nz = 52;
+  // GTA 6 / RDR2 High-Resolution Polar Glacier Mountain Range (320 × 120 = 38,400 verts, single draw call!)
+  // Spans azimuth -78° .. +54°, r ∈ [2240..5650] scaled by 1/5.2!
+  const nx = 320;
+  const nz = 120;
   const count = (nx + 1) * (nz + 1);
   const pos = new Float32Array(count * 3);
   const uv = new Float32Array(count * 2);
   const rawH = new Float32Array(count);
+  const curv = new Float32Array(count);
 
   for (let iz = 0; iz <= nz; iz++) {
     const v = iz / nz;
-    const rRaw = lerp(2350, 5500, v);
+    // Slightly denser sampling in near/mid peaks where detail is sharpest, sweeping smoothly to far horizons
+    const vCurve = v * 0.80 + v * v * 0.20;
+    const rRaw = lerp(2240, 5650, vCurve);
     const rWorld = rRaw * SCALE;
     for (let ix = 0; ix <= nx; ix++) {
       const u = ix / nx;
-      const aDeg = lerp(-76.0, 52.0, u);
+      const aDeg = lerp(-78.0, 54.0, u);
       const aRad = aDeg * DEG;
       const hRaw = sampleRangeHeight(aRad, rRaw);
       const idx = iz * (nx + 1) + ix;
@@ -1178,9 +1222,31 @@ function buildExactForestDriveMountains(sharedUniforms) {
       pos[idx * 3 + 1] = hRaw * SCALE;
       pos[idx * 3 + 2] = BASIN_Z - Math.cos(aRad) * rWorld;
       uv[idx * 2 + 0] = u;
-      uv[idx * 2 + 1] = hRaw; // Pass unscaled altitude (0..1500m) to exact land.glsl mountains() snowline!
+      uv[idx * 2 + 1] = hRaw; // Unscaled alpine altitude (0..1650m)
     }
   }
+
+  // Compute exact heightfield Laplacian curvature per vertex:
+  //   > 0 = concave glacial couloir / avalanche chute (holds deep snow & cerulean ice!)
+  //   < 0 = convex sharp knife-ridge / arête crest (wind-scoured dark exposed granite!)
+  for (let iz = 0; iz <= nz; iz++) {
+    const z0 = Math.max(0, iz - 1);
+    const z1 = Math.min(nz, iz + 1);
+    for (let ix = 0; ix <= nx; ix++) {
+      const x0 = Math.max(0, ix - 1);
+      const x1 = Math.min(nx, ix + 1);
+      const idx = iz * (nx + 1) + ix;
+      const hC = rawH[idx];
+      const avg = 0.25 * (
+        rawH[iz * (nx + 1) + x0] +
+        rawH[iz * (nx + 1) + x1] +
+        rawH[z0 * (nx + 1) + ix] +
+        rawH[z1 * (nx + 1) + ix]
+      );
+      curv[idx] = clamp((avg - hC) * 0.045, -1.0, 1.0);
+    }
+  }
+
   const indices = [];
   for (let iz = 0; iz < nz; iz++) {
     for (let ix = 0; ix < nx; ix++) {
@@ -1194,23 +1260,33 @@ function buildExactForestDriveMountains(sharedUniforms) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('aCurv', new THREE.Float32BufferAttribute(curv, 1));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  // Exact land.glsl lines 8-46 mountains() shader (snowline, couloirs, cool twilight ambient & fiery sunset alpenglow!)
+  // GTA 6 / RDR2 Photorealistic Alpine Glacier Mountain PBR Shader:
+  //  - 3D Analytical World-Space Multi-Octave Geological Normal Perturbation (ZERO smooth plastic faces!)
+  //  - Dipping granite/slate bedding strata, vertical fractured couloir fissures, talus scree fans
+  //  - Curvature + Micro-Slope-Driven Crisp Snowpack (snow catches horizontal ledges & concave chutes, shears off sheer dark cliffs!)
+  //  - Cerulean Glacial Crevasse Subsurface Scattering + GGX Sunlit Snow Crystal Micro-Glint
+  //  - Dense Sub-Alpine Conifer Canopy Skirt matching the valley floor (ZERO terrain seam!)
+  //  - Fiery Golden-Rose Sunset Alpenglow + Layered Height-Exponential Valley Mist!
   const mat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     side: THREE.DoubleSide,
     uniforms: {},
     vertexShader: /* glsl */ `
+      in float aCurv;
       out vec3 vWPos;
       out vec3 vNorm;
       out float vRawY;
+      out float vCurv;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWPos = wp.xyz;
         vNorm = normalize(mat3(modelMatrix) * normal);
         vRawY = uv.y;
+        vCurv = aCurv;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -1220,61 +1296,187 @@ function buildExactForestDriveMountains(sharedUniforms) {
       in vec3 vWPos;
       in vec3 vNorm;
       in float vRawY;
+      in float vCurv;
       layout(location = 0) out vec4 fragColor;
 
+      // Crisp 3-octave ridged multifractal for sharp alpine rock cracks, couloirs & knife facets
+      float mRidged(vec2 p) {
+        float sum = 0.0;
+        float amp = 0.54;
+        float w = 1.0;
+        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+        for (int i = 0; i < 3; i++) {
+          float n = 1.0 - abs(2.0 * fdNoise(p) - 1.0);
+          n = n * n * w;
+          w = clamp(n * 1.9, 0.15, 1.0);
+          sum += n * amp;
+          p = rot * p * 2.12 + vec2(13.7, 7.1);
+          amp *= 0.48;
+        }
+        return sum;
+      }
+
+      // Multi-scale 3D geological relief field for analytical tangent-plane normal perturbation
+      // Produces razor-sharp Matterhorn / Dolomites diagonal cleavage strata, fine vertical rock ribs & micro-ledges!
+      float mountainMicroH(vec3 p, float distFade) {
+        // 1. Tilted sharp tectonic granite & gneiss bedding shelves (stepped sawtooth rock strata — NOT blurry blobs!)
+        float warp = fdNoise(p.xz * 0.012 + vec2(p.y * 0.009, 0.0)) * 2.6 + fdNoise(p.xz * 0.032) * 0.9;
+        float strataPhase = p.y * 0.24 + p.x * 0.052 + p.z * 0.034 + warp * 1.45;
+        float sSaw = fract(strataPhase * 0.16);
+        float ledge = smoothstep(0.0, 0.22, sSaw) * (1.0 - smoothstep(0.68, 1.0, sSaw));
+        float strata = (ledge - 0.5) * 0.72 + sin(strataPhase * 1.9) * 0.26;
+
+        // 2. Razor-sharp vertical fractured rock ribs & avalanche chute grooves
+        float rib1 = mRidged(vec2(p.x * 0.042 + p.z * 0.028, p.y * 0.011));
+        float rib2 = mRidged(vec2(p.x * 0.105 - p.z * 0.072, p.y * 0.034) + vec2(warp * 0.65));
+
+        // 3. Fine angular alpine granite fractures & crag micro-grain (crisp even up close!)
+        float fineCrag = (1.0 - distFade * 0.65) * (
+          mRidged(vec2(p.x * 0.24 + p.z * 0.17, p.y * 0.16)) * 0.42 +
+          (fdNoise(p.xz * 0.52 + p.y * 0.36) - 0.5) * 0.28
+        );
+
+        return strata * 0.52 + rib1 * 0.74 + rib2 * 0.48 + fineCrag;
+      }
+
       void main() {
-        vec3 n = normalize(vNorm);
-        if (n.y < 0.0) n = -n;
-        vec3 pScaled = vWPos * 5.2;
-        vec2 dip = vec2(pScaled.x, pScaled.y + 0.29 * pScaled.x + 0.185 * pScaled.z);
-        float wash = fdFbm(dip * 0.0028);
-        float strata = fdFbm(dip * vec2(0.012, 0.048) + vec2(wash * 1.4));
-        float vertical = fdFbm(vec2(pScaled.x * 0.022, pScaled.y * 0.008));
-        float fine = fdFbm(vWPos.xz * 0.045 + vWPos.y * 0.032);
+        vec3 nGeo = normalize(vNorm);
+        if (nGeo.y < 0.0) nGeo = -nGeo;
 
-        // Exact land.glsl mountains() glacial snowline & jagged couloirs!
-        float snowline = 700.0 + (wash - 0.5) * 140.0 + (vertical - 0.5) * 65.0;
-        float altitude = ss(-46.0, 560.0, vRawY - snowline);
-        float iceAge = ss(-135.0, 72.0, vRawY - snowline);
-        float snow = n.y - 0.66 + 0.44 * altitude + 0.12 * (strata - 0.5) + 0.09 * (fine - 0.5) + 0.08 * (wash - 0.5);
-        float ice = ss(-0.06, 0.075, snow) * iceAge;
-
-        // Forested dark pine foothills below tree line (land.glsl hills()!) -> slate rock -> glacial snow!
-        vec3 rock = vec3(0.175, 0.180, 0.195) * clamp(0.76 + wash * 0.32 + vertical * 0.28 + strata * 0.26, 0.28, 1.38);
-        vec3 pineFoot = mix(vec3(0.036, 0.062, 0.054), vec3(0.108, 0.112, 0.074), clamp(0.35 + fine * 0.65, 0.0, 1.0));
-        float treeLine = 1.0 - ss(220.0, 460.0, vRawY + (wash - 0.5) * 95.0);
-        vec3 albedo = mix(rock, pineFoot, treeLine * ss(0.32, 0.68, n.y));
-        albedo = mix(albedo, vec3(0.84, 0.89, 0.95) * (0.94 + 0.08 * strata), ice);
-
-        // Exact land.glsl twilight sky shadow + warm west-facing sunset alpenglow on Matterhorn snow ridges!
-        // Seamlessly switches to cool alpine daylight blue-white when viewed from far south tropical bay (uForestDrive -> 0)!
-        float high = ss(230.0, 1280.0, vRawY);
-        float turn = clamp(dot(n, normalize(vec3(-0.92, 0.27, -0.25))), 0.0, 1.0);
-        float facing = ss(-0.55, 0.91, dot(n, FD_SUN_DIR));
-        float airlight = 0.16 + 0.56 * max(0.0, n.y) + 0.26 * high;
-        vec3 ambient = vec3(0.22, 0.34, 0.64) * airlight * 0.78;
-        vec3 fill = vec3(0.048, 0.052, 0.078) * (0.65 + 0.80 * high);
-        vec3 warm = vec3(1.55, 0.56, 0.17) * turn * (0.44 + 0.56 * facing) * high;
-        float cap = ss(640.0, 1220.0, vRawY);
-        warm += vec3(2.95, 1.02, 0.28) * cap * pow(turn, 1.35) * (0.42 + 0.58 * ice);
-
-        float nl = max(0.0, dot(n, FD_SUN_DIR));
-        vec3 fdCol = albedo * (ambient + fill + warm + FD_SUN_COL * nl * 0.82);
-
-        // Cool tropical-daylight alpine shading (when uForestDrive == 0 from 6 · Ocean Surface!)
-        float dayNl = max(0.0, dot(n, uAirSunDir));
-        vec3 dayCol = albedo * (vec3(0.22, 0.36, 0.54) * (0.5 + 0.5 * n.y) + vec3(1.25, 1.18, 1.08) * dayNl * 0.85);
-        dayCol = mix(dayCol, vec3(0.42, 0.66, 0.84), clamp(0.42 + 0.34 * exp(-max(0.0, vWPos.y - 6.0) * 0.015), 0.0, 0.82));
-
-        // Exact warm golden valley mist at mountain foot fading cleanly into crisp dark-ribbed snowy spires!
         vec3 toP = vWPos - uCamPos;
         float dist = length(toP);
         vec3 rd = toP / max(dist, 1e-4);
+        vec3 V = -rd;
+        float distFade = ss(320.0, 1280.0, dist);
+
+        // 1. Analytical World-Space 3D Gradient Normal Perturbation (razor-sharp cliff facets & bedding shelves!)
+        float eps = mix(0.55, 1.95, distFade);
+        float h0 = mountainMicroH(vWPos, distFade);
+        float hx = mountainMicroH(vWPos + vec3(eps, 0.0, 0.0), distFade);
+        float hy = mountainMicroH(vWPos + vec3(0.0, eps, 0.0), distFade);
+        float hz = mountainMicroH(vWPos + vec3(0.0, 0.0, eps), distFade);
+        vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / eps;
+        vec3 gTan = grad - dot(grad, nGeo) * nGeo;
+
+        float steepness = 1.0 - clamp(nGeo.y, 0.0, 1.0);
+        float rockBumpStr = mix(1.15, 2.05, ss(0.14, 0.62, steepness));
+        vec3 nRock = normalize(nGeo - gTan * rockBumpStr);
+
+        // Macro & fine geological variation fields
+        vec3 pScaled = vWPos * 5.2;
+        vec2 dip = vec2(pScaled.x, pScaled.y + 0.31 * pScaled.x + 0.19 * pScaled.z);
+        float wash = fdFbm(dip * 0.0028);
+        float strataBand = fdFbm(dip * vec2(0.018, 0.074) + vec2(wash * 1.4));
+        float fineStrata = fdNoise(dip * vec2(0.045, 0.22) + vec2(strataBand * 2.2));
+        float fissure = mRidged(vec2(vWPos.x * 0.058 + vWPos.z * 0.038, vWPos.y * 0.022));
+        float couloirGroove = mRidged(vec2(vWPos.x * 0.026 + vWPos.z * 0.018, vWPos.y * 0.0075));
+        float screeNoise = fdFbm(vec2(vWPos.x * 0.12 + vWPos.z * 0.08, vWPos.y * 0.032));
+
+        // 2. Photographic Alpine Snowpack:
+        //    - Continuous luminous summit snowfields & hanging glaciers on upper ridges & bowls
+        //    - Razor-thin crisp white snow bands catching horizontal granite strata shelves (NOT rounded cow spots!)
+        //    - Long vertical snow-packed couloirs plunging down sheer dark cliff ribs!
+        float aspectChill = -0.10 * dot(nGeo.xz, FD_SUN_DIR.xz);
+        float snowline = 580.0 + (wash - 0.5) * 150.0 - vCurv * 210.0 - aspectChill * 105.0;
+        float altSnow = ss(-65.0, 440.0, vRawY - snowline);
+        float snowZone = ss(-150.0, 50.0, vRawY - snowline);
+
+        // Macro continuous snow blanket on moderate slopes & upper bowls + razor-sharp horizontal strata snow ledges + vertical couloir streaks!
+        float macroSlopeSnow = (nGeo.y - 0.50) + 0.58 * altSnow + 0.36 * ss(0.02, 0.30, vCurv);
+        float strataShelf = pow(clamp(0.5 + 0.5 * sin(vWPos.y * 0.28 + vWPos.x * 0.055 + vWPos.z * 0.036 + wash * 4.5), 0.0, 1.0), 3.2);
+        float cliffStrataSnow = (ss(0.54, 0.78, nRock.y) * 0.30 + strataShelf * 0.24) * (0.35 + 0.65 * fineStrata) * ss(0.08, 0.50, altSnow);
+        float verticalChuteSnow = ss(0.48, 0.84, couloirGroove) * ss(0.30, 0.64, nGeo.y) * 0.28;
+        // Wind-scoured bare dark knife-edge spines & vertical fractured ribs slicing crisply through the snow!
+        float sharpRibScour = ss(-0.05, -0.38, vCurv) * (0.34 + 0.28 * steepness) + ss(0.54, 0.86, fissure) * 0.26 * steepness;
+        float snowScore = macroSlopeSnow + cliffStrataSnow + verticalChuteSnow - sharpRibScour + 0.06 * (wash - 0.5);
+        float snowMask = ss(-0.016, 0.024, snowScore) * snowZone;
+
+        // Wind-sculpted sastrugi snow micro-ripples so snowfields show crisp tactile texture under low sun
+        float sastrugi = (fdNoise(vec2(vWPos.x * 0.22 + vWPos.z * 0.14, vWPos.y * 0.32)) - 0.5) * 0.34;
+        vec3 nSnow = normalize(nGeo - gTan * 0.22 + vec3(sastrugi * 0.16, 0.0, -sastrugi * 0.12));
+        vec3 n = normalize(mix(nRock, nSnow, snowMask));
+
+        // 3. 5-Layer Physical Alpine Material Albedo System
+        // Layer A: High-Contrast Alpine Granite, Dark Basalt/Slate Cliffs & Stratified Mineral Veins
+        vec3 darkSlate = vec3(0.042, 0.048, 0.060);
+        vec3 alpineGranite = vec3(0.195, 0.186, 0.178);
+        vec3 quartzBand = vec3(0.34, 0.32, 0.30);
+        vec3 rustGneiss = vec3(0.22, 0.132, 0.078);
+        vec3 rockAlb = mix(darkSlate, alpineGranite, clamp(0.18 + strataBand * 0.54 + fineStrata * 0.38, 0.0, 1.0));
+        rockAlb = mix(rockAlb, rustGneiss, ss(0.56, 0.86, strataBand * 0.72 + wash * 0.35) * 0.42);
+        rockAlb = mix(rockAlb, quartzBand, ss(0.76, 0.94, fineStrata * 0.65 + strataBand * 0.45) * 0.36);
+        // Deep dark micro-crevice AO along fractured cliff cracks & strata overhangs!
+        float crackAO = clamp(1.0 - ss(0.42, 0.88, fissure) * 0.64, 0.30, 1.0);
+        rockAlb *= crackAO * (0.68 + 0.48 * clamp(h0 + 0.5, 0.0, 1.0));
+
+        // Layer B: Loose Angular Scree & Talus Fans streaming beneath high cliffs
+        vec3 screeAlb = mix(vec3(0.125, 0.120, 0.112), vec3(0.215, 0.194, 0.162), screeNoise);
+        float screeMask = ss(220.0, 420.0, vRawY) * (1.0 - ss(680.0, 960.0, vRawY)) *
+          ss(0.54, 0.78, nGeo.y) * (1.0 - ss(0.85, 0.96, nGeo.y)) * (0.45 + 0.55 * ss(-0.05, 0.25, vCurv));
+        vec3 albedo = mix(rockAlb, screeAlb, screeMask * 0.65);
+
+        // Layer C: Dense Sub-Alpine Conifer Forest Skirt + Protruding Granite Crag Outcrops (ZERO smooth mud hills!)
+        float canopyStipple = fdNoise(vWPos.xz * 0.52 + vWPos.y * 0.12);
+        float canopyCluster = fdFbm(vWPos.xz * 0.078 + vec2(3.1, -1.7));
+        vec3 deepPine = vec3(0.018, 0.038, 0.020);
+        vec3 oliveSpruce = vec3(0.062, 0.084, 0.032);
+        vec3 autumnBreak = vec3(0.168, 0.108, 0.040);
+        vec3 forestAlb = mix(deepPine, oliveSpruce, clamp(canopyCluster * 0.70 + canopyStipple * 0.52, 0.0, 1.0));
+        forestAlb = mix(forestAlb, autumnBreak, ss(0.60, 0.88, canopyCluster) * 0.38);
+        forestAlb *= (0.50 + 0.76 * canopyStipple);
+        // Steep crags & convex rocky spurs punch cleanly through the treeline as dark exposed granite cliffs!
+        float cragBreakout = ss(0.48, 0.76, nRock.y) * (1.0 - ss(-0.08, -0.32, vCurv) * 0.72);
+        float treeLine = (1.0 - ss(295.0, 560.0, vRawY + (wash - 0.5) * 125.0 - vCurv * 70.0)) * cragBreakout;
+        albedo = mix(albedo, forestAlb, treeLine * (1.0 - snowMask * 0.88));
+        n = normalize(mix(n, normalize(nGeo + vec3(canopyStipple - 0.5, 0.0, canopyCluster - 0.5) * 0.68), treeLine * 0.72 * (1.0 - snowMask)));
+
+        // Layer D: High-Albedo Alpine Snowpack & Glacial Blue Crevasse Ice
+        float iceCrevasse = ss(0.06, 0.38, vCurv) * ss(0.44, 0.86, fissure) * ss(600.0, 1080.0, vRawY);
+        vec3 snowAlb = mix(vec3(0.91, 0.94, 0.99), vec3(0.46, 0.74, 0.96), iceCrevasse * 0.52);
+        snowAlb *= (0.94 + 0.10 * sastrugi);
+        albedo = mix(albedo, snowAlb, snowMask);
+
+        // 4. Dramatic Golden-Hour Alpenglow + Crisp Alpine Cobalt Shadows + GGX Snow Sparkle!
+        float high = ss(240.0, 1320.0, vRawY);
+        float cavAO = clamp(0.80 - vCurv * 0.24 - (1.0 - crackAO) * 0.40, 0.38, 1.06);
+        float sunFaceGeo = dot(nGeo, FD_SUN_DIR);
+        float macroShadow = ss(-0.10, 0.26, sunFaceGeo) * clamp(0.66 + 0.34 * ss(-0.22, 0.12, -vCurv), 0.42, 1.0);
+        float nl = max(0.0, dot(n, FD_SUN_DIR)) * macroShadow;
+
+        // Crisp cool sapphire-indigo alpine shadow skyfill + glacial blue subsurface bounce in shaded snow!
+        float skyHemi = 0.20 + 0.58 * max(0.0, n.y) + 0.22 * high;
+        vec3 coolShadow = mix(vec3(0.11, 0.19, 0.40), vec3(0.19, 0.42, 0.78), snowMask * 0.80);
+        vec3 ambient = coolShadow * skyHemi * cavAO * 0.92;
+        vec3 groundFill = vec3(0.056, 0.052, 0.068) * (0.55 + 0.65 * high);
+
+        // Fiery Golden-Apricot Sunset Alpenglow grazing sunlit west-facing snow peaks & high granite walls!
+        float westTurn = clamp(dot(n, normalize(vec3(-0.88, 0.24, -0.41))), 0.0, 1.0);
+        float cap = ss(540.0, 1200.0, vRawY);
+        vec3 alpenglow = vec3(1.62, 0.62, 0.24) * westTurn * macroShadow * high * (0.48 + 0.52 * nl);
+        alpenglow += vec3(2.78, 1.08, 0.40) * cap * pow(westTurn, 1.28) * (0.35 + 0.65 * snowMask) * macroShadow;
+
+        // Crisp GGX Snow Crystal Micro-Glint & Sunlit Facet Specular!
+        vec3 H = normalize(V + FD_SUN_DIR);
+        float ndh = max(0.0, dot(n, H));
+        float snowSpec = (pow(ndh, 68.0) * 0.52 + pow(ndh, 16.0) * 0.13) * snowMask * macroShadow;
+        float rockSpec = pow(ndh, 28.0) * 0.10 * (1.0 - snowMask) * (1.0 - treeLine) * macroShadow;
+        vec3 specCol = vec3(2.00, 1.16, 0.54) * (snowSpec + rockSpec);
+
+        vec3 fdCol = albedo * (ambient + groundFill + alpenglow + FD_SUN_COL * nl * 1.02) + specCol;
+
+        // Crisp tropical-daylight alpine shading (when uForestDrive == 0 from south bay!)
+        float dayNl = max(0.0, dot(n, uAirSunDir)) * ss(-0.16, 0.22, dot(nGeo, uAirSunDir));
+        vec3 dayCol = albedo * (vec3(0.22, 0.38, 0.58) * (0.48 + 0.52 * n.y) * cavAO + vec3(1.38, 1.28, 1.15) * dayNl * 0.94);
+        dayCol += vec3(0.95, 0.98, 1.0) * pow(max(0.0, dot(n, normalize(V + uAirSunDir))), 44.0) * snowMask * 0.30;
+        dayCol = mix(dayCol, vec3(0.42, 0.66, 0.84), clamp(0.36 + 0.34 * exp(-max(0.0, vWPos.y - 24.0) * 0.016), 0.0, 0.78));
+
+        // 5. Layered Physical Valley Mist & Golden Atmospheric Perspective!
         float u = max(0.0, dot(rd, FD_SUN_DIR));
         float a = length(rd - FD_SUN_DIR);
-        float baseHaze = exp(-max(0.0, vWPos.y - 4.0) * 0.020);
-        vec3 fdMistCol = vec3(0.16, 0.24, 0.42) * 0.44 + vec3(0.84, 0.46, 0.16) * (0.38 + 0.95 * pow(u, 5.0) + 1.95 * exp(-a * 5.2)) * 0.72;
-        float hazeAmt = clamp(0.10 + 0.72 * baseHaze + (1.0 - exp(-dist * 0.00038)) * 0.24, 0.0, 0.90);
+        float valleyMist = exp(-max(0.0, vWPos.y - 24.0) * 0.023);
+        float distMist = 1.0 - exp(-max(0.0, dist - 140.0) * 0.00056);
+        vec3 fdMistCol = vec3(0.16, 0.24, 0.40) * 0.42 + vec3(0.84, 0.46, 0.16) * (0.38 + 0.92 * pow(u, 5.0) + 1.85 * exp(-a * 5.2)) * 0.70;
+        float hazeAmt = clamp(0.06 + 0.72 * valleyMist * (0.42 + 0.58 * distMist) + distMist * 0.32, 0.0, 0.86);
         vec3 sunsetOut = mix(fdCol, fdMistCol, hazeAmt);
         vec3 calmOut = mix(dayCol, sunsetOut, uForestDrive);
         vec3 stormMistCol = vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning;
@@ -2784,24 +2986,25 @@ export function compileForestRiverValley(sharedUniforms) {
     else firPlaces.push(rec);
     cWPass++;
   }
-  // 3f. Lush Alpine Pines & Douglas Firs framing the Elevated Alpine Headwaters Lake Shores, Rapids Gorge Rim
-  //     AND BOTH Wooded Banks of the NW Glacial Meltwater Inflow River (z ∈ [-738, -497.5])!
+  // 3f. Lush Alpine Pines & Douglas Firs framing the Elevated Alpine Headwaters Lake Shores, Rapids Gorge Rim,
+  //     the Towering Eastern Alpine Ridge directly behind Saint-Ormes Ruined Village, AND BOTH Banks of the NW Glacial Canyon!
   let cAlpine = 0;
-  for (let i = 0; i < 1900 && cAlpine < 340; i++) {
+  for (let i = 0; i < 2400 && cAlpine < 430; i++) {
     const z = rng.range(-738.0, -497.5);
-    const x = rng.range(-190.0, 175.0);
+    const x = rng.range(-190.0, 215.0);
     if (z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.4) continue;
     if (z <= -594.0 && Math.abs(x - inflowCenterX(z)) < inflowHalfWidth(z) + 4.0) continue;
     if (isInsideAlpineVillage(x, z, 3.0, 3.0)) continue;
     if (isOnCarriageRoad(x, z, 4.95)) continue;
     const h = okinawaHeight(x, z);
-    if (h < ALPINE_LAKE_Y + 1.15 || h > 39.5) continue;
-    // Keep western sunset sightline low & airy so golden sun & 39-summit glacier peaks stay 100% open!
+    const maxAlpineTreeH = x > 120.0 ? 84.0 : 42.0;
+    if (h < ALPINE_LAKE_Y + 1.15 || h > maxAlpineTreeH) continue;
+    // Keep western sunset sightline low & airy so golden sun & glacier peaks stay 100% open!
     const inSunsetGap = x < -80.0 && z < -525.0;
-    const sc = inSunsetGap ? rng.range(0.46, 0.72) : rng.range(0.66, 1.08);
-    const tint = rng.range(0.75, 1.08);
+    const sc = inSunsetGap ? rng.range(0.46, 0.72) : rng.range(0.68, 1.15);
+    const tint = rng.range(0.74, 1.06);
     const rec = {
-      x, y: h - 1.10, z,
+      x, y: h - 1.15, z,
       ry: rng() * Math.PI * 2,
       rx: (rng() - 0.5) * 0.05, rz: (rng() - 0.5) * 0.05,
       sx: sc * rng.range(0.88, 1.08), sy: sc, sz: sc * rng.range(0.88, 1.08),
@@ -2813,18 +3016,21 @@ export function compileForestRiverValley(sharedUniforms) {
     cAlpine++;
   }
   let cInflow = 0;
-  for (let i = 0; i < 650 && cInflow < 115; i++) {
+  for (let i = 0; i < 2000 && cInflow < 340; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const z = rng.range(-736.0, -604.0);
-    const x = inflowCenterX(z) + side * (inflowHalfWidth(z) + 4.2 + Math.pow(rng(), 1.25) * 32.0);
+    // Dense pines & Douglas firs carpeting BOTH interlocking canyon spurs all the way into the golden sunset pass (-1010)!
+    const tZ = Math.pow(rng(), 0.90);
+    const z = lerp(-604.0, -1010.0, tZ);
+    const bankSpread = lerp(46.0, 82.0, tZ);
+    const x = inflowCenterX(z) + side * (inflowHalfWidth(z) + 3.4 + Math.pow(rng(), 1.10) * bankSpread);
     const wy = inflowSurfaceY(z);
     const h = okinawaHeight(x, z);
-    if (h < wy + 1.05 || h > 34.5) continue;
-    // Keep conifers gracefully low along the sunset snow-pass valley so glacier peaks & sunset shine unobstructed!
-    const sc = rng.range(0.44, 0.76);
-    const tint = rng.range(0.74, 1.06);
+    if (h < wy + 0.90 || h > 98.0) continue;
+    // Rich towering alpine conifers climbing up the overlapping canyon spurs (framing the winding sunset vanishing point!)
+    const sc = rng.range(0.56, 1.08) * lerp(0.92, 1.28, tZ);
+    const tint = rng.range(0.70, 1.02);
     const rec = {
-      x, y: h - 1.10, z,
+      x, y: h - 1.15, z,
       ry: rng() * Math.PI * 2,
       rx: (rng() - 0.5) * 0.05, rz: (rng() - 0.5) * 0.05,
       sx: sc * rng.range(0.88, 1.08), sy: sc, sz: sc * rng.range(0.88, 1.08),
