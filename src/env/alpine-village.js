@@ -52,16 +52,17 @@ function attachShared(mat, sharedUniforms) {
  * instead of 1.2GB+!
  */
 function createMaterialStreamer() {
-  const queue = [];
+  const hiQueue = [];
+  const loQueue = [];
   let started = false;
   let active = 0;
   let disposed = false;
-  const MAX_CONCURRENT = 2;
+  const MAX_CONCURRENT = 4;
 
   const pump = () => {
     if (disposed || !started) return;
-    while (active < MAX_CONCURRENT && queue.length > 0) {
-      const job = queue.shift();
+    while (active < MAX_CONCURRENT && (hiQueue.length > 0 || loQueue.length > 0)) {
+      const job = hiQueue.length > 0 ? hiQueue.shift() : loQueue.shift();
       active++;
       job()
         .catch(() => {})
@@ -78,13 +79,15 @@ function createMaterialStreamer() {
       started = true;
       pump();
     },
-    enqueue(job) {
-      queue.push(job);
+    enqueue(job, highPriority = false) {
+      if (highPriority) hiQueue.push(job);
+      else loQueue.push(job);
       if (started) pump();
     },
     dispose() {
       disposed = true;
-      queue.length = 0;
+      hiQueue.length = 0;
+      loQueue.length = 0;
     },
   };
 }
@@ -96,6 +99,7 @@ function createAsyncMaterialTex(relName, {
   repeatY = 1,
   clampEdge = false,
   maxDim = 512,
+  priority = false,
   streamer = null,
   disposables = null,
 } = {}) {
@@ -155,7 +159,7 @@ function createAsyncMaterialTex(relName, {
         // Keep clean fallback silently if offline
       });
 
-  if (streamer) streamer.enqueue(loadJob);
+  if (streamer) streamer.enqueue(loadJob, priority);
   else loadJob();
 
   if (disposables) disposables.push(tex);
@@ -981,37 +985,38 @@ export function compileAlpineVillage(sharedUniforms) {
   const idleStreamTimer = setTimeout(() => streamer.start(), 2200);
 
   // 1. Stream VRAM-safe Photogrammetry AVIF/WebP Materials + Normal Maps (512px arch / 1024px botanical -> ~50MB total!)
-  const tLimestone = createAsyncMaterialTex('limestone.avif', { fallbackRgba: [184, 174, 152, 255], maxDim: 512, streamer, disposables });
-  const tLimestoneN = createAsyncMaterialTex('limestone-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-  const tAshlar = createAsyncMaterialTex('ashlar.avif', { fallbackRgba: [190, 178, 156, 255], maxDim: 512, streamer, disposables });
-  const tAshlarN = createAsyncMaterialTex('ashlar-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-  const tCutstone = createAsyncMaterialTex('cutstone.avif', { fallbackRgba: [194, 184, 164, 255], maxDim: 512, streamer, disposables });
-  const tCutstoneN = createAsyncMaterialTex('cutstone-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-  const tRubble = createAsyncMaterialTex('rubble.avif', { fallbackRgba: [142, 132, 114, 255], maxDim: 512, streamer, disposables });
-  const tRubbleN = createAsyncMaterialTex('rubble-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  //    Priority-ordered so botanical atlases & hero diffuse stone/tiles/plaster appear first over internet CDN,
+  //    followed cleanly by tangent-space normal maps!
+  const tGrass = createAsyncMaterialTex('grass.webp', { fallbackRgba: [86, 118, 48, 0], clampEdge: true, maxDim: 1024, priority: true, streamer, disposables });
+  const tWoodland = createAsyncMaterialTex('woodland.webp', { fallbackRgba: [68, 102, 42, 0], clampEdge: true, maxDim: 1024, priority: true, streamer, disposables });
+  const tCanopy = createAsyncMaterialTex('canopy.webp', { fallbackRgba: [52, 94, 34, 0], clampEdge: true, maxDim: 1024, priority: true, streamer, disposables });
+  const tTiles = createAsyncMaterialTex('tiles.avif', { fallbackRgba: [152, 92, 68, 255], maxDim: 512, priority: true, streamer, disposables });
+  const tPlaster = createAsyncMaterialTex('plaster.avif', { fallbackRgba: [216, 206, 184, 255], maxDim: 512, priority: true, streamer, disposables });
+  const tAshlar = createAsyncMaterialTex('ashlar.avif', { fallbackRgba: [190, 178, 156, 255], maxDim: 512, priority: true, streamer, disposables });
+  const tLimestone = createAsyncMaterialTex('limestone.avif', { fallbackRgba: [184, 174, 152, 255], maxDim: 512, priority: true, streamer, disposables });
+  const tCutstone = createAsyncMaterialTex('cutstone.avif', { fallbackRgba: [194, 184, 164, 255], maxDim: 512, priority: true, streamer, disposables });
+  const tRubble = createAsyncMaterialTex('rubble.avif', { fallbackRgba: [142, 132, 114, 255], maxDim: 512, priority: true, streamer, disposables });
+  const tPaving = createAsyncMaterialTex('paving.avif', { fallbackRgba: [138, 134, 124, 255], maxDim: 512, priority: true, streamer, disposables });
+  const tTimber = createAsyncMaterialTex('timber.avif', { fallbackRgba: [96, 74, 54, 255], maxDim: 512, priority: true, streamer, disposables });
+  const tPlanks = createAsyncMaterialTex('planks.avif', { fallbackRgba: [124, 98, 74, 255], maxDim: 512, priority: true, streamer, disposables });
+  const tSlate = createAsyncMaterialTex('slate.avif', { fallbackRgba: [112, 114, 118, 255], maxDim: 512, priority: true, streamer, disposables });
   const tBrick = createAsyncMaterialTex('brick.avif', { fallbackRgba: [158, 108, 82, 255], maxDim: 512, streamer, disposables });
-  const tBrickN = createAsyncMaterialTex('brick-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-  const tPlaster = createAsyncMaterialTex('plaster.avif', { fallbackRgba: [216, 206, 184, 255], maxDim: 512, streamer, disposables });
-  const tPlasterN = createAsyncMaterialTex('plaster-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-  const tTimber = createAsyncMaterialTex('timber.avif', { fallbackRgba: [96, 74, 54, 255], maxDim: 512, streamer, disposables });
-  const tTimberN = createAsyncMaterialTex('timber-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-  const tPlanks = createAsyncMaterialTex('planks.avif', { fallbackRgba: [124, 98, 74, 255], maxDim: 512, streamer, disposables });
-  const tPlanksN = createAsyncMaterialTex('planks-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-  const tTiles = createAsyncMaterialTex('tiles.avif', { fallbackRgba: [152, 92, 68, 255], maxDim: 512, streamer, disposables });
-  const tTilesN = createAsyncMaterialTex('tiles-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-  const tSlate = createAsyncMaterialTex('slate.avif', { fallbackRgba: [112, 114, 118, 255], maxDim: 512, streamer, disposables });
-  const tSlateN = createAsyncMaterialTex('slate-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-  const tPaving = createAsyncMaterialTex('paving.avif', { fallbackRgba: [138, 134, 124, 255], maxDim: 512, streamer, disposables });
-  const tPavingN = createAsyncMaterialTex('paving-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
   const tCloth = createAsyncMaterialTex('cloth.avif', { fallbackRgba: [198, 184, 156, 255], maxDim: 512, streamer, disposables });
-  const tClothN = createAsyncMaterialTex('cloth-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
   const tIron = createAsyncMaterialTex('oxidation.avif', { fallbackRgba: [76, 74, 72, 255], maxDim: 512, streamer, disposables });
+  // Tangent-space normal maps stream cleanly right after primary albedos
+  const tLimestoneN = createAsyncMaterialTex('limestone-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tAshlarN = createAsyncMaterialTex('ashlar-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tCutstoneN = createAsyncMaterialTex('cutstone-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tRubbleN = createAsyncMaterialTex('rubble-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tBrickN = createAsyncMaterialTex('brick-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tPlasterN = createAsyncMaterialTex('plaster-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tTimberN = createAsyncMaterialTex('timber-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tPlanksN = createAsyncMaterialTex('planks-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tTilesN = createAsyncMaterialTex('tiles-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tSlateN = createAsyncMaterialTex('slate-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tPavingN = createAsyncMaterialTex('paving-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
+  const tClothN = createAsyncMaterialTex('cloth-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
   const tIronN = createAsyncMaterialTex('oxidation-n.avif', { isColor: false, fallbackRgba: [128, 128, 255, 255], maxDim: 512, streamer, disposables });
-
-  // Botanical Photogrammetry Atlases (2x2 alpha-cutout WebP @ 1024px -> 512px crisp per species!)
-  const tWoodland = createAsyncMaterialTex('woodland.webp', { fallbackRgba: [68, 102, 42, 0], clampEdge: true, maxDim: 1024, streamer, disposables });
-  const tCanopy = createAsyncMaterialTex('canopy.webp', { fallbackRgba: [52, 94, 34, 0], clampEdge: true, maxDim: 1024, streamer, disposables });
-  const tGrass = createAsyncMaterialTex('grass.webp', { fallbackRgba: [86, 118, 48, 0], clampEdge: true, maxDim: 1024, streamer, disposables });
 
   const roseTex = createRoseWindowTexture();
   const lancetTex = createLancetGlassTexture();
