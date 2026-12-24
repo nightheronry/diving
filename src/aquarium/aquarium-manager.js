@@ -249,8 +249,6 @@ function buildPlacementSpecs(terrain, okinawaCreek = null) {
     sword_upright: { cx: -2.8, cz: 7.2, scale: 3.2, bury: 0.0, rotY: 1.5, radius: 1.6, zone: 'Coral Canyon' },
     sword_photo: { cx: 8.8, cz: -1.2, scale: 3.4, bury: 0.0, rotY: 2.2, radius: 1.7, zone: 'Coral Canyon' },
     sword_upright_photo: { cx: -7.2, cz: -1.5, scale: 3.4, bury: 0.0, rotY: 3.0, radius: 1.7, zone: 'Coral Canyon' },
-    coral_sand: { cx: 6.5, cz: 8.2, scale: 1.0, bury: 0.0, rotY: 0.4, radius: 2.2, zone: 'Coral Canyon' },
-    river_sand: { cx: -44.0, cz: 4.0, scale: 1.0, bury: 0.0, rotY: 1.1, radius: 2.2, zone: 'Sponge Canyon' },
   };
 
   // Curated anchors for the 4 invertebrates (squid & shrimp)
@@ -698,23 +696,20 @@ export class AquariumWorldManager {
   }
 
   async _spawnObject(spec) {
-    const isSand = spec.id === 'coral_sand' || spec.id === 'river_sand';
     const isPlant = spec.group === 'plant';
-    const opts = isSand
-      ? { width: 2.6, depth: 2.6, thickness: 0.42 }
-      : isPlant
-        ? { scale: spec.scale, gain: 1.05 }
-        : { caustics: true, gain: 1.0, bury: spec.bury };
+    const opts = isPlant
+      ? { scale: spec.scale, gain: 1.05 }
+      : { caustics: true, gain: 1.0, bury: spec.bury };
 
     const obj = await this.objKit.load(spec.id, opts);
     obj.name = `aq-obj-${spec.id}`;
 
-    if (!isSand && !isPlant) {
+    if (!isPlant) {
       obj.scale.setScalar(spec.scale);
     }
 
     // Ground cleanly onto seabed (slight embed so slope edges never float!)
-    const embedY = isSand ? -0.06 : isPlant ? -0.05 : -0.14;
+    const embedY = isPlant ? -0.05 : -0.14;
     obj.position.set(spec.x, spec.y + embedY, spec.z);
     obj.rotation.y = spec.rotY;
 
