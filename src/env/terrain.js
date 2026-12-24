@@ -155,8 +155,8 @@ export function hydrateTerrainFromBuffers(bufs) {
 
   const _colN = new THREE.Vector3();
   function resolveCollision(pos, radius = 1.45) {
-    pos.x = Math.max(-280, Math.min(260, pos.x));
-    pos.z = Math.max(-735, Math.min(220, pos.z));
+    pos.x = Math.max(-240, Math.min(240, pos.x));
+    pos.z = Math.max(-675, Math.min(220, pos.z));
     pos.y = Math.max(-49, Math.min(95, pos.y));
 
     if (pos.y > -1.0 || pos.z < -114.0 || pos.z > 112.0 || Math.abs(pos.x) > 112.0) return;

@@ -955,40 +955,40 @@ export function okinawaHeight(x, z) {
   }
 
   // Elevated Alpine Headwaters Plateau, Glacial Caldera Lake & NW Glacial Meltwater Inflow River Valley
-  // Strictly capped <= 33.4m so the +5.7 deg golden sunset sun & distant 39-summit glacier mountain range stay 100% open!
+  // Extends seamlessly all the way into the northern glacier mountain foothills (z = -496 -> -1080) with ZERO cliff pit or map cutoff!
+  // Strictly capped <= 36m across the sunset valley so the +5.7 deg golden sun & distant 39-summit glacier range stay 100% open!
   if (z < -495.5) {
     const inCx = inflowCenterX(z);
     const inHw = inflowHalfWidth(z);
     const inAdx = Math.abs(x - inCx);
-    // Keep the NW Glacial Inflow Valley elevated all the way to the sunset snow pass (z = -748)!
     const inflowCorridor =
       smoothstep(-588.0, -618.0, z) * (1.0 - smoothstep(inHw + 30.0, inHw + 78.0, inAdx));
 
     const platZ = smoothstep(-495.5, -504.0, z);
-    const platX = 1.0 - smoothstep(140.0, 230.0, Math.abs(x + 10.0));
-    const farFade = Math.max(1.0 - smoothstep(-645.0, -685.0, z), inflowCorridor);
-    const platW = Math.max(platZ * platX * farFade, inflowCorridor);
+    const platX = 1.0 - smoothstep(230.0, 420.0, Math.abs(x + 24.0));
+    const platW = Math.max(platZ * platX, inflowCorridor);
     if (platW > 0.001) {
       const m = alpineLakeMetric(x, z);
       // Inside m < 1.0: smooth turquoise-to-emerald glacial lakebed (25.45m shore -> 17.4m deep basin)
-      // Outside m >= 1.0: mossy pine-forested basalt caldera rim (26.6 .. 30.8m, dipping slightly on W sunset side!)
+      // Outside m >= 1.0: continuous rolling mossy pine-forested alpine plateau & glacier foothills (27..38m, ZERO -15m abyss pit!)
       const lakeDepthFactor = Math.pow(clamp(1.0 - m, 0.0, 1.0), 0.72);
       const bedY = ALPINE_LAKE_Y - 0.15 - lakeDepthFactor * 7.8 + (detailN - 0.5) * 0.45;
-      const westSunsetDip = 1.0 - smoothstep(-85.0, -145.0, x) * 0.35;
-      const rimRise = smoothstep(0.96, 1.38, m) * (2.2 + macroN * 2.8 + ridgeN * 1.4) * westSunsetDip;
-      const rimY = Math.min(31.2, ALPINE_LAKE_Y + 0.85 + rimRise + (detailN - 0.5) * 0.8);
+      const westSunsetDip = 1.0 - smoothstep(-85.0, -165.0, x) * 0.25;
+      const farFoothillRise = smoothstep(-655.0, -900.0, z) * (6.5 + macroN * 14.0 + ridgeN * 9.5);
+      const rimRise = smoothstep(0.96, 1.38, m) * (2.4 + macroN * 3.0 + ridgeN * 1.6) * westSunsetDip;
+      const rimY = ALPINE_LAKE_Y + 1.05 + Math.min(5.5, rimRise) + farFoothillRise + (detailN - 0.5) * 0.9;
       const shoreBlend = smoothstep(0.94, 1.05, m);
       let alpineY = lerp(bedY, rimY, shoreBlend);
 
       // Carve the broad NW Glacial Meltwater Inflow River & forested glacial valley banks (z = -748 -> -594)!
-      if (z < -592.0 && inAdx < inHw + 58.0) {
+      if (z < -592.0 && z > -762.0 && inAdx < inHw + 58.0) {
         const surfY = inflowSurfaceY(z);
-        const valleyZ = smoothstep(-592.0, -616.0, z);
+        const valleyZ = smoothstep(-592.0, -616.0, z) * (1.0 - smoothstep(-738.0, -760.0, z));
         // Subtle mid-channel braided cobble gravel shoals where meltwater shimmers turquoise
         const shoal = smoothstep(0.56, 0.88, fbm2(x * 0.045 + 1.9, z * 0.032 - 4.2, 3)) * 0.95;
         const riverBedY = surfY - 2.45 + shoal + (detailN - 0.5) * 0.38;
         const bankRise = smoothstep(inHw * 0.88, inHw + 24.0, inAdx) * (3.2 + macroN * 2.6 + ridgeN * 1.4);
-        const valleyBankY = Math.min(33.2, surfY + 0.55 + bankRise + (detailN - 0.5) * 0.75);
+        const valleyBankY = Math.min(35.0, surfY + 0.65 + bankRise + (detailN - 0.5) * 0.75);
         const inChan = 1.0 - smoothstep(inHw * 0.74, inHw + 4.5, inAdx);
         const inflowTargetY = lerp(valleyBankY, riverBedY, inChan * inChan * (3.0 - 2.0 * inChan));
         const valMask = valleyZ * (1.0 - smoothstep(inHw + 22.0, inHw + 56.0, inAdx));
@@ -1012,14 +1012,6 @@ export function okinawaHeight(x, z) {
 
       const pS = platW * platW * (3.0 - 2.0 * platW);
       y = lerp(y, alpineY, pS);
-    }
-
-    // Smooth far-northern horizon taper strictly OUTSIDE the Alpine Lake & NW Glacial Inflow Valley!
-    const farBack = smoothstep(-652.0, -718.0, z) * (1.0 - inflowCorridor);
-    const farSide = smoothstep(-512.0, -552.0, z) * smoothstep(155.0, 240.0, Math.abs(x + 10.0)) * (1.0 - inflowCorridor);
-    const outerSink = clamp(Math.max(farBack, farSide), 0.0, 1.0) * (1.0 - smoothstep(280.0, 480.0, Math.abs(x + 40.0)));
-    if (outerSink > 0.001) {
-      y = lerp(y, -15.0, outerSink * 0.96);
     }
   }
 
@@ -1282,7 +1274,7 @@ function buildIslandTerrainGeometry() {
   // Dense ~1.6m resolution throughout the bay & full 316m navigable Forest River Canyon (-70 -> -450),
   // stretching all the way to x ∈ [-920, +920] and z ∈ [-750, +55]!
   const segX = 288;
-  const segZ = 284;
+  const segZ = 320;
 
   const vertsX = segX + 1;
   const vertsZ = segZ + 1;
@@ -1299,7 +1291,7 @@ function buildIslandTerrainGeometry() {
       const x = 135.0 * u + 785.0 * u * u * u; // [-920, +920]
       const wingAdvance = smoothstep(210.0, 680.0, Math.abs(x)) * 125.0;
       const zOcean = -70.0 + wingAdvance;
-      const z = zOcean - 420.0 * inv - 260.0 * inv * inv * inv; // Crisp dense spacing all along -70..-630 (Alpine Lake + Rapids!), stretching to -750!
+      const z = zOcean - 420.0 * inv - 590.0 * inv * inv * inv; // Crisp dense spacing along -70..-660, carpeting seamlessly to -1080 beneath the snowy glacier peaks!
       const y = okinawaHeight(x, z);
       const idx = iz * vertsX + ix;
       pos[idx * 3] = x;
@@ -1440,8 +1432,8 @@ function createIslandMaterial(sharedUniforms, ccdNoiseTex, ccdSandTex) {
           0.42
         );
 
-        // 3. Underwater vs Above-water composition (supports BOTH sea-level ocean AND Elevated Alpine Lakebed!)
-        float inAlpineBasin = ss(-498.0, -514.0, p.z) * (1.0 - ss(-735.0, -750.0, p.z)) * (1.0 - ss(205.0, 275.0, abs(p.x + 58.0)));
+        // 3. Underwater vs Above-water composition (tightened to exact Alpine Lake & NW Inflow River water footprint!)
+        float inAlpineBasin = alpineBasinMask(p);
         float alpineWaterRef = 25.45 + ss(-608.0, -748.0, p.z) * 3.45;
         float localWaterY = mix(0.0, alpineWaterRef, ss(0.15, 0.55, inAlpineBasin));
         float aboveWater = ss(-0.18, 0.24, p.y - localWaterY);

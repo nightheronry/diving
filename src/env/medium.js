@@ -241,9 +241,16 @@ float creekCenterX(float z) {
   return sin((z + 114.0) * 0.085) * 3.8 * mouth * pool;
 }
 
-// Elevated Alpine Headwaters Lake (y=25.45m) & NW Glacial Meltwater Inflow River (y=25.45..28.9m) optical mask
+// Exact Elevated Alpine Headwaters Lake (y=25.45m) & NW Glacial Meltwater Inflow River (y=25.45..28.9m) water mask
+// Strictly matches the actual lake ellipse + meandering river channel so dry mountain cliffs NEVER turn underwater blue!
 float alpineBasinMask(vec3 p) {
-  return ss(-498.0, -514.0, p.z) * (1.0 - ss(-742.0, -756.0, p.z)) * (1.0 - ss(180.0, 240.0, abs(p.x + 52.0)));
+  vec2 dL = vec2((p.x + 12.0) / 106.0, (p.z + 580.0) / 64.0);
+  float inLake = 1.0 - ss(0.94, 1.14, length(dL));
+  float tIn = clamp((-p.z - 596.0) / 152.0, 0.0, 1.0);
+  float inCx = -56.0 - tIn * 136.0 + sin(tIn * 3.14159265 * 1.45) * 16.0;
+  float inHw = 18.0 + (1.0 - ss(0.0, 0.25, tIn)) * 11.0 + ss(0.55, 1.0, tIn) * 14.5 + 6.0;
+  float inRiver = ss(-590.0, -606.0, p.z) * (1.0 - ss(-744.0, -764.0, p.z)) * (1.0 - ss(inHw, inHw + 12.0, abs(p.x - inCx)));
+  return clamp(max(inLake, inRiver), 0.0, 1.0);
 }
 
 float localSurfY(vec3 p) {

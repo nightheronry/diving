@@ -2787,15 +2787,15 @@ export function compileForestRiverValley(sharedUniforms) {
   // 3f. Lush Alpine Pines & Douglas Firs framing the Elevated Alpine Headwaters Lake Shores, Rapids Gorge Rim
   //     AND BOTH Wooded Banks of the NW Glacial Meltwater Inflow River (z ∈ [-738, -497.5])!
   let cAlpine = 0;
-  for (let i = 0; i < 1200 && cAlpine < 220; i++) {
-    const z = rng.range(-646.0, -497.5);
-    const x = rng.range(-148.0, 144.0);
+  for (let i = 0; i < 1900 && cAlpine < 340; i++) {
+    const z = rng.range(-738.0, -497.5);
+    const x = rng.range(-190.0, 175.0);
     if (z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.4) continue;
     if (z <= -594.0 && Math.abs(x - inflowCenterX(z)) < inflowHalfWidth(z) + 4.0) continue;
     if (isInsideAlpineVillage(x, z, 3.0, 3.0)) continue;
     if (isOnCarriageRoad(x, z, 4.95)) continue;
     const h = okinawaHeight(x, z);
-    if (h < ALPINE_LAKE_Y + 1.15 || h > 33.5) continue;
+    if (h < ALPINE_LAKE_Y + 1.15 || h > 39.5) continue;
     // Keep western sunset sightline low & airy so golden sun & 39-summit glacier peaks stay 100% open!
     const inSunsetGap = x < -80.0 && z < -525.0;
     const sc = inSunsetGap ? rng.range(0.46, 0.72) : rng.range(0.66, 1.08);
