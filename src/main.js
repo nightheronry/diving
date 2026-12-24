@@ -2478,8 +2478,9 @@ function setViewpoint(index, instant = false) {
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
     if (cyberCreek && camera.position.z <= -116.5 && camera.position.z >= -497.0 && Math.abs(camera.position.x - (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(camera.position.z) : 0.0)) < 11.5 && camera.position.y < -0.15) {
       cyberCreek.resolveCreekCollision(camera.position);
-    } else if (okinawaCreek) {
-      okinawaCreek.resolveCollision(camera.position, 1.1);
+    } else {
+      const inTun = forestRiverValley ? forestRiverValley.resolveCollision(camera.position, 1.1, { allowTunnel: false }) : false;
+      if (!inTun && okinawaCreek) okinawaCreek.resolveCollision(camera.position, 1.1);
     }
     if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
     if (alpineVillage) alpineVillage.resolveCollision(camera.position);
@@ -3153,6 +3154,8 @@ function updateHudDepthAndZone() {
       } else {
         zName = dBay > 160 ? `🚢 探險船 · 無邊外海 ${dBay}m` : '🚢 探險船 · 海面巡航';
       }
+    } else if (forestRiverValley && forestRiverValley.isInsideTunnel?.()) {
+      zName = '🚇 貫山照明隧道';
     } else if (p.z < -516.0 && p.y < sharedUniforms.uCamWaveY.value - 0.05 && sharedUniforms.uCamWaveY.value > 5.0) {
       zName = '🏔️ 高山冰川湖底 · 水下潛泳';
     } else if (Math.hypot(p.x - 100.0, p.z + 576.0) < 76.0 && p.y > 20.0) {
@@ -3207,8 +3210,9 @@ function updateCameraAndUniforms(dt, elapsed) {
     if (camera.position.y < -1.0) terrain.resolveCollision(camera.position, 1.55);
     if (cyberCreek && camera.position.z <= -116.5 && camera.position.z >= -497.0 && Math.abs(camera.position.x - (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(camera.position.z) : 0.0)) < 11.5 && camera.position.y < -0.15) {
       cyberCreek.resolveCreekCollision(camera.position);
-    } else if (okinawaCreek) {
-      okinawaCreek.resolveCollision(camera.position, 1.05);
+    } else {
+      const inTun = forestRiverValley ? forestRiverValley.resolveCollision(camera.position, 1.05, { allowTunnel: false }) : false;
+      if (!inTun && okinawaCreek) okinawaCreek.resolveCollision(camera.position, 1.05);
     }
     if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
     if (alpineVillage) alpineVillage.resolveCollision(camera.position);
@@ -3303,8 +3307,9 @@ function updateCameraAndUniforms(dt, elapsed) {
     terrain.resolveCollision(camera.position, 1.45);
     if (cyberCreek && camera.position.z <= -116.5 && camera.position.z >= -497.0 && Math.abs(camera.position.x - (okinawaCreek?.creekCenterX ? okinawaCreek.creekCenterX(camera.position.z) : 0.0)) < 11.5 && camera.position.y < -0.15) {
       cyberCreek.resolveCreekCollision(camera.position);
-    } else if (okinawaCreek) {
-      okinawaCreek.resolveCollision(camera.position, 1.15);
+    } else {
+      const inTun = forestRiverValley ? forestRiverValley.resolveCollision(camera.position, 1.15, { allowTunnel: true }) : false;
+      if (!inTun && okinawaCreek) okinawaCreek.resolveCollision(camera.position, 1.15);
     }
     if (piscineDesOrmes) piscineDesOrmes.resolveCollision(camera.position);
     if (alpineVillage) alpineVillage.resolveCollision(camera.position);
@@ -3345,6 +3350,16 @@ function updateCameraAndUniforms(dt, elapsed) {
     targetCT,
     1.0 - Math.exp(-dt * (drivingCar ? 3.8 : 5.0))
   );
+  // Sync free-cam underground tunnel darkening & flare gating when flying inside the 372m bore!
+  if (!drivingCar && forestRiverValley?.getTunnelFactor) {
+    const targetTun = forestRiverValley.getTunnelFactor(camera.position);
+    sharedUniforms.uTunnelDark.value = THREE.MathUtils.lerp(
+      sharedUniforms.uTunnelDark.value,
+      targetTun,
+      1.0 - Math.exp(-dt * 6.0)
+    );
+  }
+
   // Gate solar lens flares strictly OFF inside the solid 420m underground mountain tunnel!
   const skyVisMask = 1.0 - THREE.MathUtils.smoothstep(sharedUniforms.uTunnelDark.value, 0.06, 0.45);
   if (sharedUniforms.uForestDrive.value > 0.005 && skyVisMask > 0.005) {

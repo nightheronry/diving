@@ -347,12 +347,13 @@ function createMeshAccumulator() {
     g.dispose();
   }
 
-  function addQuad(p0, p1, p2, p3, n, u0, v0, u1, v1, rgb, matId, ao = 0.85) {
+  function addQuad(p0, p1, p2, p3, n, u0, v0, u1, v1, rgb, matId, ao = 0.85, flip = false) {
     const k = pushVert(p0.x, p0.y, p0.z, n.x, n.y, n.z, u0, v0, rgb[0], rgb[1], rgb[2], matId, ao);
     pushVert(p1.x, p1.y, p1.z, n.x, n.y, n.z, u1, v0, rgb[0], rgb[1], rgb[2], matId, ao);
     pushVert(p2.x, p2.y, p2.z, n.x, n.y, n.z, u1, v1, rgb[0], rgb[1], rgb[2], matId, ao);
     pushVert(p3.x, p3.y, p3.z, n.x, n.y, n.z, u0, v1, rgb[0], rgb[1], rgb[2], matId, ao);
-    idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+    if (flip) idx.push(k, k + 2, k + 1, k, k + 3, k + 2);
+    else idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
   }
 
   function addTri(p0, p1, p2, n, uv0, uv1, uv2, rgb, matId, ao = 0.85) {
@@ -663,10 +664,10 @@ function buildGraniteBoulderGeo(seed = 404) {
 // ============================================================================
 // 2. Unified Forest-Drive Materials (forest.glsl, road.glsl, roadworks.glsl)
 // ============================================================================
-function createForestMaterial(sharedUniforms, { instanced = true, windSway = 1.0 } = {}) {
+function createForestMaterial(sharedUniforms, { instanced = true, windSway = 1.0, side = THREE.DoubleSide } = {}) {
   const mat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
-    side: THREE.DoubleSide,
+    side,
     uniforms: {},
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -888,10 +889,10 @@ function createForestMaterial(sharedUniforms, { instanced = true, windSway = 1.0
 // ============================================================================
 // Direct Port of road.glsl + land.glsl roadSurface() (Blazing Golden GGX Wet Asphalt Sheen!)
 // ============================================================================
-function createAsphaltRoadMaterial(sharedUniforms) {
+function createAsphaltRoadMaterial(sharedUniforms, { side = THREE.DoubleSide } = {}) {
   const mat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
-    side: THREE.DoubleSide,
+    side,
     uniforms: {},
     vertexShader: /* glsl */ `
       in float aTunnel;
@@ -1539,7 +1540,7 @@ function buildTunnelMountainCap(sharedUniforms, xPortal, bBaseY) {
   const idx = [];
 
   // Part 1: Top Mountain Ridge Surface directly crowning the tunnel (x ∈ [xBack, xFront], z ∈ [cz - halfZ, cz + halfZ])
-  const NU = 18;
+  const NU = 28;
   const NV = 30;
   const topBase = 0;
   for (let iu = 0; iu <= NU; iu++) {
@@ -1549,8 +1550,8 @@ function buildTunnelMountainCap(sharedUniforms, xPortal, bBaseY) {
       const v = iv / NV;
       const dz = lerp(-halfZ, halfZ, v);
       const z = cz + dz;
-      // Add subtle rocky front cliff overhang irregularity along xFront
-      const xWarp = iu === 0 ? Math.sin(dz * 0.28) * 0.35 : (1.0 - u) * Math.sin(dz * 0.22 + u * 6.0) * 0.45;
+      // Keep front cliff rim organic while keeping roof slope strictly faithful to tunnelCapTopY(x, z)
+      const xWarp = iu === 0 ? Math.sin(dz * 0.28) * 0.35 : 0.0;
       const y = tunnelCapTopY(x, z);
       pos.push(x + xWarp, y, z);
       uv.push(u, v);
@@ -2350,11 +2351,14 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
   // 3. CONTINUOUS 419.5-METER CURVED 3D ILLUMINATED UNDERGROUND MOUNTAIN TUNNEL
   //    Physically connects North Steel Bridge Portal (-22.2, 11.00, -450.0)
   //    all the way through the mountain to West Coastal Exit Portal (-210.0, 14.34, -172.0)!
+  //    Inner tunnel barrel vault & asphalt road use strict FrontSide inward/upward winding
+  //    so the outer exterior shell is 100% backface-culled from outside the bore.
   // ==========================================================================
+  const tSpine = [];
+  let totalTunLen = 0.0;
   {
     const tRings = 128;
     const tArc = 16;
-    const tSpine = [];
     let tDist = 0.0;
     let prevTP = null;
 
@@ -2379,9 +2383,9 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
         u,
       });
     }
-    const totalTunLen = tDist;
+    totalTunLen = tDist;
 
-    // 3a. Continuous Curved Tunnel Asphalt Roadway (with smooth aTunnel ramp at both portals!)
+    // 3a. Continuous Curved Tunnel Asphalt Roadway (FrontSide facing +Y upward, smooth aTunnel ramp!)
     const tp = [], tn = [], tuv = [], ttun = [], ti = [];
     for (let i = 0; i <= tRings; i++) {
       const s = tSpine[i];
@@ -2394,7 +2398,7 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
       tn.push(0, 1, 0, 0, 1, 0);
       tuv.push(-s.hw, s.d, s.hw, s.d);
       ttun.push(inAmt, inAmt);
-      if (i < tRings) ti.push(k, k + 3, k + 1, k, k + 2, k + 3);
+      if (i < tRings) ti.push(k, k + 1, k + 3, k, k + 3, k + 2);
     }
     const tunRoadGeo = new THREE.BufferGeometry();
     tunRoadGeo.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
@@ -2402,12 +2406,14 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
     tunRoadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tuv, 2));
     tunRoadGeo.setAttribute('aTunnel', new THREE.Float32BufferAttribute(ttun, 1));
     tunRoadGeo.setIndex(ti);
-    const tunRoadMesh = new THREE.Mesh(tunRoadGeo, roadMat);
+    const tunRoadMat = createAsphaltRoadMaterial(sharedUniforms, { side: THREE.FrontSide });
+    const tunRoadMesh = new THREE.Mesh(tunRoadGeo, tunRoadMat);
     tunRoadMesh.frustumCulled = false;
     group.add(tunRoadMesh);
-    disposables.push(tunRoadGeo);
+    disposables.push(tunRoadGeo, tunRoadMat);
 
-    // 3b. Continuous Curved Concrete Barrel Vault, Lower Walls & Side Emergency Curbs (matId = 10)
+    // 3b. Continuous Curved Concrete Barrel Vault, Lower Walls & Side Emergency Curbs (matId = 10, inward FrontSide!)
+    const tunAcc = createMeshAccumulator();
     for (let i = 0; i < tRings; i++) {
       const s0 = tSpine[i];
       const s1 = tSpine[i + 1];
@@ -2415,15 +2421,15 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
       const portalProx = Math.max(1.0 - smoothstep(0.0, 22.0, dMid), 1.0 - smoothstep(0.0, 22.0, totalTunLen - dMid));
       const aoMid = lerp(0.16, 0.58, portalProx);
 
-      // Left & right lower concrete side walls + raised emergency walkway curbs
+      // Left & right lower concrete side walls + raised emergency walkway curbs (flip=true => strict inward CCW!)
       for (const side of [-1, 1]) {
         const w0B = s0.p.clone().addScaledVector(s0.right, side * s0.rIn); w0B.y -= 0.35;
         const w1B = s1.p.clone().addScaledVector(s1.right, side * s1.rIn); w1B.y -= 0.35;
         const w0T = s0.p.clone().addScaledVector(s0.right, side * s0.rIn); w0T.y = s0.ySpring;
         const w1T = s1.p.clone().addScaledVector(s1.right, side * s1.rIn); w1T.y = s1.ySpring;
         const nIn = s0.right.clone().multiplyScalar(-side);
-        if (side === 1) acc.addQuad(w0B, w1B, w1T, w0T, nIn, s0.d, 0, s1.d, 2.4, darkConcrete, 10, aoMid);
-        else acc.addQuad(w1B, w0B, w0T, w1T, nIn, s0.d, 0, s1.d, 2.4, darkConcrete, 10, aoMid);
+        if (side === 1) tunAcc.addQuad(w0B, w1B, w1T, w0T, nIn, s0.d, 0, s1.d, 2.4, darkConcrete, 10, aoMid, true);
+        else tunAcc.addQuad(w1B, w0B, w0T, w1T, nIn, s0.d, 0, s1.d, 2.4, darkConcrete, 10, aoMid, true);
 
         // Raised emergency concrete curb face & top walkway cleanly filling [hw .. rIn+0.12]
         const c0InB = s0.p.clone().addScaledVector(s0.right, side * s0.hw); c0InB.y -= 0.12;
@@ -2433,15 +2439,15 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
         const c0OutT = s0.p.clone().addScaledVector(s0.right, side * (s0.rIn + 0.12)); c0OutT.y += 0.34;
         const c1OutT = s1.p.clone().addScaledVector(s1.right, side * (s1.rIn + 0.12)); c1OutT.y += 0.34;
         if (side === 1) {
-          acc.addQuad(c0InB, c1InB, c1InT, c0InT, nIn, s0.d, 0, s1.d, 0.45, stone, 10, aoMid);
-          acc.addQuad(c0InT, c1InT, c1OutT, c0OutT, up, s0.d, 0, s1.d, 1.1, stone, 10, aoMid);
+          tunAcc.addQuad(c0InB, c1InB, c1InT, c0InT, nIn, s0.d, 0, s1.d, 0.45, stone, 10, aoMid, true);
+          tunAcc.addQuad(c0InT, c1InT, c1OutT, c0OutT, up, s0.d, 0, s1.d, 1.1, stone, 10, aoMid, true);
         } else {
-          acc.addQuad(c1InB, c0InB, c0InT, c1InT, nIn, s0.d, 0, s1.d, 0.45, stone, 10, aoMid);
-          acc.addQuad(c1InT, c0InT, c0OutT, c1OutT, up, s0.d, 0, s1.d, 1.1, stone, 10, aoMid);
+          tunAcc.addQuad(c1InB, c0InB, c0InT, c1InT, nIn, s0.d, 0, s1.d, 0.45, stone, 10, aoMid, true);
+          tunAcc.addQuad(c1InT, c0InT, c0OutT, c1OutT, up, s0.d, 0, s1.d, 1.1, stone, 10, aoMid, true);
         }
       }
 
-      // 16-segment semicircular concrete barrel-vault ceiling (inward normals!)
+      // 16-segment semicircular concrete barrel-vault ceiling (inward normals & strict inward CCW FrontSide!)
       for (let ia = 0; ia < tArc; ia++) {
         const a0 = (ia / tArc) * Math.PI;
         const a1 = ((ia + 1) / tArc) * Math.PI;
@@ -2453,9 +2459,15 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
         const p11 = s1.p.clone().addScaledVector(s1.right, -ca1 * s1.rIn); p11.y = s1.ySpring + sa1 * s1.rIn;
         const p01 = s0.p.clone().addScaledVector(s0.right, -ca1 * s0.rIn); p01.y = s0.ySpring + sa1 * s0.rIn;
         const nIn = s0.right.clone().multiplyScalar(Math.cos(aM)).addScaledVector(up, -Math.sin(aM)).normalize();
-        acc.addQuad(p00, p01, p11, p10, nIn, s0.d, a0 * 2.2, s1.d, a1 * 2.2, darkConcrete, 10, aoMid);
+        tunAcc.addQuad(p00, p01, p11, p10, nIn, s0.d, a0 * 2.2, s1.d, a1 * 2.2, darkConcrete, 10, aoMid, true);
       }
     }
+    const tunShellGeo = tunAcc.build();
+    const tunShellMat = createForestMaterial(sharedUniforms, { instanced: false, windSway: 0.0, side: THREE.FrontSide });
+    const tunShellMesh = new THREE.Mesh(tunShellGeo, tunShellMat);
+    tunShellMesh.frustumCulled = false;
+    group.add(tunShellMesh);
+    disposables.push(tunShellGeo, tunShellMat);
 
     // Helper to sample exact frame along tunnel by distance d ∈ [0, totalTunLen]
     const sampleTunDist = (dist) => {
@@ -2566,14 +2578,14 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
   };
   {
     const cp = [], cu = [], ci = [];
-    const NU = 16, NV = 28;
+    const NU = 28, NV = 28;
     for (let iu = 0; iu <= NU; iu++) {
       const u = iu / NU;
       const lx = lerp(wXFront, wXBack, u);
       for (let iv = 0; iv <= NV; iv++) {
         const v = iv / NV;
         const lz = lerp(-wHalfZ, wHalfZ, v);
-        const xW = iu === 0 ? Math.sin(lz * 0.26) * 0.30 : (1.0 - u) * Math.sin(lz * 0.22 + u * 5.0) * 0.38;
+        const xW = iu === 0 ? Math.sin(lz * 0.26) * 0.30 : 0.0;
         cp.push(lx + xW, westCapTopY(lx, lz), lz);
         cu.push(u, v);
       }
@@ -2698,7 +2710,19 @@ function buildCoastalLoopConnectors(sharedUniforms, roadMat, archMat) {
     return -999.0;
   };
 
-  return { group, westTunnelWorldCapY, disposables };
+  // Watertight collision height over the West Mountain Tunnel Cap (includes front concrete portal brow lx ∈ [-0.5..+0.65])
+  const westTunnelCapCollisionY = (wx, wz) => {
+    const dx = wx - WEST_TUNNEL_PORTAL.x;
+    const dz = wz - WEST_TUNNEL_PORTAL.z;
+    const lx = dx * cW + dz * sW;
+    const lz = -dx * sW + dz * cW;
+    if (lx <= wXFront + 1.15 && lx >= wXBack + 0.5 && Math.abs(lz) <= wHalfZ - 0.5) {
+      return westCapTopY(clamp(lx, wXBack, wXFront), lz);
+    }
+    return -999.0;
+  };
+
+  return { group, westTunnelWorldCapY, westTunnelCapCollisionY, tSpine, totalTunLen, disposables };
 }
 
 // ============================================================================
@@ -3723,6 +3747,185 @@ export function compileForestRiverValley(sharedUniforms) {
   group.add(birds.mesh);
   disposables.push(birds.geo, birds.mesh.material);
 
+  // Watertight 3D Underground Tunnel Bore & Sculpted Portal Mountain-Cap Collider:
+  // 1) Prevents free-cam / vista flights from EVER clipping behind either granite portal overhang cap
+  //    (North cap x ∈ [-65..-20.3] or West cap lx ∈ [-43.5..+0.65]) into the hollow mountain interior!
+  // 2) Allows smooth full-length 372m free-cam flight cleanly INSIDE the curved illuminated tunnel bore
+  //    while solidly confining camera within the concrete walls, floor, and semicircular arch ceiling!
+  const tunSpine = coastalLoop.tSpine || [];
+  const tunTotalLen = coastalLoop.totalTunLen || 0.0;
+  let camInTunnelBore = false;
+
+  function northTunnelCapCollisionY(wx, wz) {
+    if (infra.tunnelCapTopY && wx <= -20.35 && wx >= -64.5 && Math.abs(wz + 450.0) <= 25.5) {
+      return infra.tunnelCapTopY(clamp(wx, -65.0, -21.5), wz);
+    }
+    return -999.0;
+  }
+
+  function queryTunnelBore(pos) {
+    if (tunSpine.length < 2) return null;
+    // Fast bounding box reject around the entire 372m tunnel corridor
+    if (pos.x > -16.0 || pos.x < -252.0 || pos.z > -166.0 || pos.z < -462.0) return null;
+
+    let bestDistSq = 1e18;
+    let bestI = 0;
+    let bestT = 0.0;
+    const lastSeg = tunSpine.length - 2;
+    for (let i = 0; i <= lastSeg; i++) {
+      const a = tunSpine[i].p;
+      const b = tunSpine[i + 1].p;
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const lenSq = abx * abx + abz * abz;
+      const t = lenSq > 1e-6 ? clamp(((pos.x - a.x) * abx + (pos.z - a.z) * abz) / lenSq, 0.0, 1.0) : 0.0;
+      const cx = a.x + abx * t;
+      const cz = a.z + abz * t;
+      const dSq = (pos.x - cx) * (pos.x - cx) + (pos.z - cz) * (pos.z - cz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestI = i;
+        bestT = t;
+      }
+    }
+
+    const s0 = tunSpine[bestI];
+    const s1 = tunSpine[bestI + 1];
+    const ptX = lerp(s0.p.x, s1.p.x, bestT);
+    const ptY = lerp(s0.p.y, s1.p.y, bestT);
+    const ptZ = lerp(s0.p.z, s1.p.z, bestT);
+    let rx = lerp(s0.right.x, s1.right.x, bestT);
+    let rz = lerp(s0.right.z, s1.right.z, bestT);
+    const rl = Math.hypot(rx, rz) || 1.0;
+    rx /= rl;
+    rz /= rl;
+    let tx = lerp(s0.tan.x, s1.tan.x, bestT);
+    let tz = lerp(s0.tan.z, s1.tan.z, bestT);
+    const tl = Math.hypot(tx, tz) || 1.0;
+    tx /= tl;
+    tz /= tl;
+
+    let dAlong = lerp(s0.d, s1.d, bestT);
+    if (bestI === 0 && bestT <= 0.0001) {
+      dAlong = (pos.x - s0.p.x) * tx + (pos.z - s0.p.z) * tz;
+    } else if (bestI === lastSeg && bestT >= 0.9999) {
+      dAlong = tunTotalLen + (pos.x - s1.p.x) * tx + (pos.z - s1.p.z) * tz;
+    }
+    const dx = pos.x - ptX;
+    const dz = pos.z - ptZ;
+    const signedLat = dx * rx + dz * rz;
+    const latAbs = Math.abs(signedLat);
+    const rIn = lerp(s0.rIn, s1.rIn, bestT);
+    const ySpring = lerp(s0.ySpring, s1.ySpring, bestT);
+    const rSafe = rIn - 0.95;
+    const clampedLat = Math.min(latAbs, rSafe);
+    const ceilY = ySpring + Math.sqrt(Math.max(0.0, rSafe * rSafe - clampedLat * clampedLat));
+    return {
+      ptX, ptY, ptZ, rx, rz, dAlong, signedLat, latAbs, rIn, rSafe, ySpring,
+      floorY: ptY + 1.05,
+      ceilY,
+    };
+  }
+
+  function resolveCollision(pos, clearance = 1.15, { allowTunnel = true } = {}) {
+    if (!allowTunnel) camInTunnelBore = false;
+    const q = allowTunnel ? queryTunnelBore(pos) : null;
+
+    if (camInTunnelBore) {
+      if (
+        !q ||
+        q.dAlong < -1.65 ||
+        q.dAlong > tunTotalLen + 1.65 ||
+        q.latAbs > q.rIn + 2.8 ||
+        pos.y > q.ySpring + q.rIn + 3.5 ||
+        pos.y < q.ptY - 2.8
+      ) {
+        camInTunnelBore = false;
+      } else {
+        if (q.latAbs > q.rSafe) {
+          const sign = q.signedLat >= 0 ? 1.0 : -1.0;
+          pos.x = q.ptX + q.rx * sign * q.rSafe;
+          pos.z = q.ptZ + q.rz * sign * q.rSafe;
+        }
+        const effLat = Math.min(q.latAbs, q.rSafe);
+        const maxCeil = q.ySpring + Math.sqrt(Math.max(0.0, q.rSafe * q.rSafe - effLat * effLat));
+        if (pos.y < q.floorY) pos.y = q.floorY;
+        if (pos.y > maxCeil) pos.y = maxCeil;
+        return true;
+      }
+    }
+
+    if (
+      allowTunnel &&
+      q &&
+      q.dAlong >= -1.65 &&
+      q.dAlong <= tunTotalLen + 1.65 &&
+      q.latAbs <= q.rSafe &&
+      pos.y >= q.ptY - 0.2 &&
+      pos.y <= q.ceilY + 0.15
+    ) {
+      camInTunnelBore = true;
+      if (pos.y < q.floorY) pos.y = q.floorY;
+      if (pos.y > q.ceilY) pos.y = q.ceilY;
+      return true;
+    }
+
+    // Outside the tunnel bore: 3D surface-normal sphere collision over BOTH steep granite portal caps!
+    // Pushing along the true 3D outward surface normal guarantees >=1.55m perpendicular clearance on 65° cliffs
+    // so the camera's 0.20m near clip plane can NEVER slice X-ray holes into either mountain cap!
+    const sampleCombinedCapY = (sx, sz) => {
+      const nY = northTunnelCapCollisionY(sx, sz);
+      const wY = coastalLoop.westTunnelCapCollisionY(sx, sz);
+      return Math.max(okinawaHeight(sx, sz), nY, wY);
+    };
+    const nearNorthCap = pos.x <= -18.5 && pos.x >= -67.0 && Math.abs(pos.z + 450.0) <= 28.0;
+    const nearWestCap = pos.x <= -185.0 && pos.x >= -260.0 && pos.z <= -155.0 && pos.z >= -235.0;
+    if (nearNorthCap || nearWestCap) {
+      const R = Math.max(clearance, 1.55);
+      const eps = 0.85;
+      for (let it = 0; it < 3; it++) {
+        const nCapY = northTunnelCapCollisionY(pos.x, pos.z);
+        const wCapY = coastalLoop.westTunnelCapCollisionY(pos.x, pos.z);
+        const capOnly = Math.max(nCapY, wCapY);
+        if (capOnly <= -900.0) break;
+        const h0 = Math.max(okinawaHeight(pos.x, pos.z), capOnly);
+        const hx = (sampleCombinedCapY(pos.x + eps, pos.z) - sampleCombinedCapY(pos.x - eps, pos.z)) / (2.0 * eps);
+        const hz = (sampleCombinedCapY(pos.x, pos.z + eps) - sampleCombinedCapY(pos.x, pos.z - eps)) / (2.0 * eps);
+        const invLen = 1.0 / Math.hypot(hx, 1.0, hz);
+        const dPerp = (pos.y - h0) * invLen;
+        if (dPerp < R) {
+          const push = R - dPerp;
+          pos.x += (-hx * invLen) * push;
+          pos.y += invLen * push;
+          pos.z += (-hz * invLen) * push;
+        } else {
+          break;
+        }
+      }
+      const nFinal = northTunnelCapCollisionY(pos.x, pos.z);
+      const wFinal = coastalLoop.westTunnelCapCollisionY(pos.x, pos.z);
+      const capFinal = Math.max(nFinal, wFinal);
+      if (capFinal > -900.0) {
+        const hMin = Math.max(okinawaHeight(pos.x, pos.z), capFinal);
+        if (pos.y < hMin + clearance) pos.y = hMin + clearance;
+      }
+    }
+    return false;
+  }
+
+  function getTunnelFactor(pos) {
+    if (!camInTunnelBore) return 0.0;
+    const q = queryTunnelBore(pos);
+    if (!q || q.dAlong < -1.0 || q.dAlong > tunTotalLen + 1.0) return 0.0;
+    const tIn = smoothstep(0.0, 14.0, q.dAlong);
+    const tOut = smoothstep(0.0, 14.0, tunTotalLen - q.dAlong);
+    return clamp(0.22 + 0.78 * tIn * tOut, 0.0, 1.0);
+  }
+
+  function isInsideTunnel() {
+    return camInTunnelBore;
+  }
+
   function setQuality(tier = 'auto') {
     const mult = tier === 'tv' ? 0.35 : tier === 'low' ? 0.55 : tier === 'mid' ? 0.80 : 1.0;
     for (const s of instancedSets) {
@@ -3734,5 +3937,5 @@ export function compileForestRiverValley(sharedUniforms) {
     for (const d of disposables) d.dispose();
   }
 
-  return { group, setQuality, dispose };
+  return { group, resolveCollision, getTunnelFactor, isInsideTunnel, setQuality, dispose };
 }

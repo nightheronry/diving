@@ -4103,27 +4103,39 @@ export function compileOkinawaCreek(sharedUniforms) {
 
   function resolveCollision(pos, clearance = 1.05) {
     if (Math.abs(pos.x) > 920.0 || pos.z < -750.0) return;
-    // Allow free camera flight straight into the Northern Bridge Tunnel bore AND West Mountain Tunnel Exit bore!
-    if (pos.x < -21.0 && pos.x > -59.5 && Math.abs(pos.z + 450.0) < 4.4 && pos.y > 9.5 && pos.y < 18.2) {
-      const deckMin = forestRoadY(-450.0) + 1.1;
-      if (pos.y < deckMin) pos.y = deckMin;
-      return;
-    }
-    const wdx = pos.x - WEST_TUNNEL_PORTAL.x;
-    const wdz = pos.z - WEST_TUNNEL_PORTAL.z;
-    const wIn = -(wdx * WEST_TUNNEL_PORTAL.dirX + wdz * WEST_TUNNEL_PORTAL.dirZ);
-    const wLat = Math.abs(wdx * WEST_TUNNEL_PORTAL.dirZ - wdz * WEST_TUNNEL_PORTAL.dirX);
-    if (wIn > -1.0 && wIn < 34.0 && wLat < 4.2 && pos.y > 13.0 && pos.y < 21.5) {
-      if (pos.y < WEST_TUNNEL_PORTAL.y + 1.1) pos.y = WEST_TUNNEL_PORTAL.y + 1.1;
-      return;
-    }
     const wingAdvance = smoothstep(210.0, 680.0, Math.abs(pos.x)) * 125.0;
     if (pos.z > -70.0 + wingAdvance) return;
     const h = okinawaHeight(pos.x, pos.z);
     if (h > -44.0) {
       const floorCl = pos.z < -114.0 && Math.abs(pos.x) < 28.0 ? Math.min(clearance, 0.72) : clearance;
-      if (pos.y < h + floorCl) {
-        pos.y = h + floorCl;
+      if (h > 0.5 && pos.y < h + 5.5) {
+        // 3D surface-normal sphere push on steep cliffs so the camera's 0.2m near plane can NEVER slice through hillsides!
+        const R = Math.max(floorCl, 1.35);
+        const eps = 0.85;
+        for (let it = 0; it < 2; it++) {
+          const hc = okinawaHeight(pos.x, pos.z);
+          const hx = (okinawaHeight(pos.x + eps, pos.z) - okinawaHeight(pos.x - eps, pos.z)) / (2.0 * eps);
+          const hz = (okinawaHeight(pos.x, pos.z + eps) - okinawaHeight(pos.x, pos.z - eps)) / (2.0 * eps);
+          const slopeSq = hx * hx + hz * hz;
+          if (slopeSq < 0.56) {
+            if (pos.y < hc + floorCl) pos.y = hc + floorCl;
+            break;
+          }
+          const invLen = 1.0 / Math.sqrt(1.0 + slopeSq);
+          const dPerp = (pos.y - hc) * invLen;
+          if (dPerp < R) {
+            const push = R - dPerp;
+            pos.x += (-hx * invLen) * push;
+            pos.y += invLen * push;
+            pos.z += (-hz * invLen) * push;
+          } else {
+            break;
+          }
+        }
+      }
+      const hFinal = okinawaHeight(pos.x, pos.z);
+      if (pos.y < hFinal + floorCl) {
+        pos.y = hFinal + floorCl;
       }
     }
     if (pos.z < -484.0 && pos.z > -497.5 && Math.abs(pos.x) < 28.0 && pos.y < 23.2) {
