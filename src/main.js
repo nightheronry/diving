@@ -2,11 +2,14 @@ import './style.css';
 import * as THREE from 'three';
 import {
   SUN_DIR,
+  AIR_SUN_DIR,
   createSharedUniforms,
   MEDIUM_GLSL,
   createDetailTexture,
   createWaterCausticSystem,
 } from './env/medium.js';
+import { PhotorealClearwaterSystem } from './ocean/photoreal-clearwater.js';
+import { DiffractionGlarePass } from './ocean/diffraction-glare.js';
 import {
   buildTerrainAsync,
   createSolidMaterial,
@@ -106,6 +109,9 @@ let marineLife = null;
 let oceanSystem = null;
 let waterHeightfield = null;
 let differentialCaustics = null;
+let photorealClearwater = null;
+let diffractionGlare = null;
+const _clearwaterSun = new THREE.Vector3();
 let abyssalOceanMat = null;
 let backdropMesh = null;
 let oceanMesh = null;
@@ -326,6 +332,7 @@ function createTargets(w, h) {
   });
   if (oceanCinema) oceanCinema.resize(halfW, halfH);
   if (vessel) vessel.resize(renderW, renderH);
+  if (diffractionGlare) diffractionGlare.resize(renderW, renderH);
 
   let mw = halfW;
   let mh = halfH;
@@ -604,6 +611,8 @@ const postUniforms = {
   uBloomTight: { value: null },
   uBloomBroad: { value: null },
   uBloomHalo: { value: null },
+  uGlareTex: { value: null },
+  uGlareActive: { value: 0.0 },
   uStormIris: { value: 1.0 },
   uStormWet: { value: 0.0 },
   uPiscineAtmoTex: { value: null },
@@ -642,6 +651,8 @@ const postMat = new THREE.ShaderMaterial({
     uniform sampler2D uBloomTight;
     uniform sampler2D uBloomBroad;
     uniform sampler2D uBloomHalo;
+    uniform sampler2D uGlareTex;
+    uniform float uGlareActive;
     uniform float uStormIris;
     uniform float uStormWet;
     uniform sampler2D uPiscineAtmoTex;
@@ -940,6 +951,8 @@ const postMat = new THREE.ShaderMaterial({
 
       // Silky diagonal anti-aliasing above water (crisp rigging, rails & wave specular glints!), direct sharp sampling underwater
       vec3 hdr = uwCam < 0.5 ? spResolveEdges(sampleUv) : texture(uSceneTex, sampleUv).rgb;
+      if (any(isnan(hdr)) || any(isinf(hdr))) hdr = vec3(0.0);
+      hdr = clamp(max(hdr, vec3(0.0)), vec3(0.0), vec3(600.0));
       if (spWet.z > 0.001) {
         hdr = mix(hdr, spSoftTap(uSceneTex, sampleUv, 3.3), min(0.86, spWet.z * 1.6));
         hdr = hdr * (1.0 - 0.14 * spWet.z) + vec3(0.078, 0.105, 0.133) * spWet.w * (1.0 + 2.1 * uLightning);
@@ -994,6 +1007,14 @@ const postMat = new THREE.ShaderMaterial({
       float calmBloomGain = mix(0.055 + 0.085 * farWeight, 0.145 + 0.085 * farWeight, uPiscineInside);
       float rayApply = uDiveTorchOn > 0.5 ? max(rayVis, 0.65) : rayVis;
       hdr += rays * uwCam * rayApply + mix(bloom * calmBloomGain, spBloom, stormAir);
+
+      // Real-Time GPU FFT Spectral Aperture Diffraction Glare on dazzling sunlit water glints (photoreal-water.js!)
+      if (uGlareActive > 0.5 && uwCam < 0.85 && stormAir < 0.85 && uPiscineInside < 0.85) {
+        vec3 glare = texture(uGlareTex, sampleUv).rgb;
+        if (any(isnan(glare)) || any(isinf(glare))) glare = vec3(0.0);
+        float glareGain = 0.52 * (1.0 - uwCam) * (1.0 - stormAir) * (1.0 - uPiscineInside) * (1.0 - uForestDrive * 0.55);
+        hdr += clamp(glare, vec3(0.0), vec3(8.5)) * glareGain;
+      }
 
       // GPU Auto-Exposure Iris Adaptation + 10-Blade Underwater Snell / Tropical Sun Starburst!
       float autoExpMult = 1.0;
@@ -1206,7 +1227,7 @@ function initViewpoints() {
     { name: 'Sunken Shipwreck', ...buildLookPose(56.0, -20.5, 27.0, 58.8, -22.5, 6.0, true) },
     { name: 'Sponge Canyon', ...buildLookPose(-55.0, 2.2, -18.0, -60.0, -30.0, 8.0) },
     { name: 'Purple Grotto', ...buildLookPose(4.5, -36.8, 62.0, 6.0, -35.8, 94.0, true) },
-    { name: 'Sunny Spectral Surface', ...buildLookPose(-14.5, 6.2, 23.0, 0.5, -0.5, -6.0, true) },
+    { name: 'Sunny Spectral Surface', ...buildLookPose(-6.0, 2.25, 22.0, -24.0, -8.5, -24.0, true) },
     { name: 'Blue Hole God Rays', ...buildLookPose(47.8, -39.2, 71.2, 62.5, -24.5, 62.0, true) },
     { name: 'WWII Fighter Wreck', ...buildLookPose(61.5, fighterWreckY + 4.8, -32.2, 71.0, fighterWreckY + 0.1, -25.0, true) },
     { name: 'Giant Sea Fan Drop-Off', ...buildLookPose(-18.6, -21.8, 12.0, -22.2, -18.0, 19.2, true) },
@@ -3723,6 +3744,14 @@ function animate(now = performance.now()) {
   const causticInterval = perfState.quality === 'tv' ? 1 / 15 : perfState.quality === 'low' ? 1 / 30 : 0;
   if (causticInterval === 0 || elapsed - lastCausticStepTime >= causticInterval) {
     differentialCaustics.update(oceanSystem, SUN_DIR);
+    if (photorealClearwater && sharedUniforms.uStorm.value < 0.995) {
+      _clearwaterSun.copy(AIR_SUN_DIR)
+        .lerp(_FD_SUN_DIR, sharedUniforms.uForestDrive.value)
+        .lerp(_CT_SUN_DIR, sharedUniforms.uCoastalTrail.value)
+        .normalize();
+      photorealClearwater.update(elapsed, _clearwaterSun);
+      sharedUniforms.uPhotoCausShift.value.copy(photorealClearwater.causShift);
+    }
     lastCausticStepTime = elapsed;
   }
   updateCameraAndUniforms(dt, elapsed);
@@ -3840,6 +3869,17 @@ function animate(now = performance.now()) {
         piscineAtmoActive = 1.0;
       }
     }
+
+    // 5b. Real-Time GPU FFT Spectral Aperture Diffraction Glare on sunlit water glints
+    const aboveAirGlare =
+      camera.position.y >= sharedUniforms.uCamWaveY.value - 0.15 &&
+      sharedUniforms.uStorm.value < 0.75 &&
+      (!piscineDesOrmes || piscineDesOrmes.getInteriorWeight() < 0.5);
+    const glareOk = diffractionGlare
+      ? diffractionGlare.render(sceneTarget.texture, aboveAirGlare, perfState.quality)
+      : false;
+    postMat.uniforms.uGlareTex.value = diffractionGlare ? diffractionGlare.texture : null;
+    postMat.uniforms.uGlareActive.value = glareOk ? 1.0 : 0.0;
 
     // 5. Karis HDR Bloom Downsample -> Tent Upsample
     const bloomLevels = perfState.quality === 'low' ? 2 : bloomDown.length;
@@ -4145,6 +4185,18 @@ async function boot() {
       isMobileDevice ? 96 : 192
     );
     sharedUniforms.uCausticTex.value = differentialCaustics.texture;
+
+    photorealClearwater = new PhotorealClearwaterSystem(renderer, { isMobile: isMobileDevice });
+    photorealClearwater.update(0.0, AIR_SUN_DIR);
+    sharedUniforms.uPhotoSurf.value = photorealClearwater.surfTexture;
+    sharedUniforms.uPhotoCaus.value = photorealClearwater.causticTexture;
+    sharedUniforms.uPhotoPeb.value = photorealClearwater.pebbleTexture;
+    sharedUniforms.uPhotoCausShift.value.copy(photorealClearwater.causShift);
+    sharedUniforms.uPhotoRes.value = photorealClearwater.N;
+
+    diffractionGlare = new DiffractionGlarePass(renderer, { isMobile: isMobileDevice });
+    diffractionGlare.resize(renderW, renderH);
+    postMat.uniforms.uGlareTex.value = diffractionGlare.texture;
 
     oceanAudio = new OceanAudioSystem();
     updateAudioBadge();

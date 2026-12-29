@@ -10,7 +10,7 @@ export { WORLD_BOUNDS };
 // ============================================================================
 
 export const SUN_DIR = new THREE.Vector3(0.32, 0.91, -0.26).normalize();
-export const AIR_SUN_DIR = new THREE.Vector3(-0.42, 0.44, -0.79).normalize();
+export const AIR_SUN_DIR = new THREE.Vector3(-0.28, 0.48, -0.83).normalize();
 
 export function createSharedUniforms() {
   return {
@@ -45,6 +45,11 @@ export function createSharedUniforms() {
     uRippleSize: { value: 96.0 },
     uRefractTex: { value: null },
     uRefractDepth: { value: null },
+    uPhotoSurf: { value: null },
+    uPhotoCaus: { value: null },
+    uPhotoPeb: { value: null },
+    uPhotoCausShift: { value: new THREE.Vector2(0, 0) },
+    uPhotoRes: { value: 256.0 },
     uSandBedTex: { value: null },
     uSandLightTex: { value: null },
     uSandCenter: { value: new THREE.Vector2(0.0, -8.0) },

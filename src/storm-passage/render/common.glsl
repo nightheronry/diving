@@ -195,11 +195,12 @@ vec3 coastalTrailSky(vec3 rd) {
   return col;
 }
 
-// Sunny tropical ocean sky <-> Forest Drive Sunset <-> Coastal Trail Sunset <-> Storm Passage!
+// Sunny photoreal coastal ocean sky <-> Forest Drive Sunset <-> Coastal Trail Sunset <-> Storm Passage!
 vec3 calmHorizonMist(vec3 ray) {
-  float sunAz = pow(lightPath(ray, uAirSunDir), 5.0);
-  vec3 trop = mix(vec3(0.26, 0.56, 0.80), vec3(0.58, 0.78, 0.90), sunAz * 0.52);
-  vec3 col = trop;
+  vec3 d = normalize(ray);
+  float muh = max(dot(normalize(vec3(d.x, 0.0, d.z) + vec3(1e-5)), uAirSunDir), 0.0);
+  vec3 trop = vec3(0.58, 0.70, 0.82) + vec3(1.0, 0.86, 0.66) * (0.22 * pow(muh, 6.0) + 0.30 * pow(muh, 64.0));
+  vec3 col = trop * 0.96;
   if (uForestDrive > 0.002) {
     col = mix(col, forestDriveMist(ray), uForestDrive);
   }
@@ -214,23 +215,20 @@ vec3 calmSkyRadiance(vec3 rd) {
   float presetW = clamp(uForestDrive + uCoastalTrail, 0.0, 1.0);
   if (presetW < 0.998) {
     float h = max(0.0, d.y);
-    vec3 zenith = vec3(0.045, 0.24, 0.56);
-    vec3 midSky = vec3(0.16, 0.48, 0.78);
-    float sunAz = pow(lightPath(d, uAirSunDir), 5.0);
-    vec3 horiz = mix(vec3(0.26, 0.56, 0.80), vec3(0.58, 0.78, 0.90), sunAz * 0.52);
-    vec3 trop = mix(horiz, midSky, smoothstep(0.0, 0.22, h));
-    trop = mix(trop, zenith, smoothstep(0.18, 0.82, h));
+    float sunDot = max(dot(d, uAirSunDir), 0.0);
+    // Airy photoreal coastal daylight sky (photoreal-water.js: luminous pale-cerulean horizon -> deep sky zenith)
+    vec3 zenith = vec3(0.11, 0.27, 0.62);
+    vec3 hor = vec3(0.64, 0.76, 0.88);
+    vec3 trop = mix(hor, zenith, pow(clamp(h, 0.0, 1.0), 0.44));
     float a = atan(d.x, -d.z);
     float lift = min(0.95, 2.1 * h / (1.0 + 1.4 * h));
-    vec2 cuv = vec2(fract(a * 0.15915494 + uTime * 0.0025) * 0.90 + 0.05, 0.06 + lift * 0.82);
+    vec2 cuv = vec2(fract(a * 0.15915494 + uTime * 0.0022) * 0.90 + 0.05, 0.06 + lift * 0.82);
     float cTex = texture2D(uSky, cuv).g;
-    float cloudMask = smoothstep(0.32, 0.76, cTex) * smoothstep(0.03, 0.20, h) * (1.0 - smoothstep(0.68, 0.96, h));
-    float sunDot = max(dot(d, uAirSunDir), 0.0);
-    vec3 cloudCol = mix(vec3(0.62, 0.76, 0.88), vec3(1.06, 0.99, 0.90), 0.45 + 0.55 * pow(sunDot, 2.5));
-    trop = mix(trop, cloudCol, cloudMask * 0.48);
-    trop += vec3(1.15, 0.86, 0.52) * pow(sunDot, 10.0) * 0.34;
-    trop += vec3(2.4, 2.05, 1.55) * pow(sunDot, 220.0) * 1.15;
-    trop += vec3(4.2, 3.8, 3.0) * smoothstep(0.9993, 0.99992, sunDot);
+    float cloudMask = smoothstep(0.42, 0.82, cTex) * smoothstep(0.06, 0.26, h) * (1.0 - smoothstep(0.68, 0.96, h));
+    vec3 cloudCol = mix(vec3(0.74, 0.83, 0.92), vec3(1.04, 0.98, 0.90), 0.45 + 0.55 * pow(sunDot, 2.5));
+    trop = mix(trop, cloudCol, cloudMask * 0.26);
+    trop += vec3(1.0, 0.86, 0.66) * (0.22 * pow(sunDot, 6.0) + 0.34 * pow(sunDot, 64.0) + 1.85 * pow(sunDot, 1600.0));
+    trop += vec3(1.0, 0.90, 0.74) * 16.0 * smoothstep(0.99965, 0.99994, sunDot);
     col = trop;
   }
   if (uForestDrive > 0.002) {
@@ -250,6 +248,6 @@ vec3 mist(vec3 ray) {
   return mix(calmHorizonMist(ray), stormMist(ray), uStormMix);
 }
 vec3 air(vec3 color, vec3 ray, float d) {
-  float density = mix(0.00105, 0.0026 + 0.001 * uStorm, uStormMix);
-  return mix(color, mist(ray), 1.-exp(-max(0., d - 13.) * density)) + beamMist(ray,d);
+  float density = mix(0.00175, 0.0026 + 0.001 * uStorm, uStormMix);
+  return mix(color, mist(ray), 1.-exp(-max(0., d - 14.) * density)) + beamMist(ray,d);
 }

@@ -454,6 +454,13 @@ export async function createStormPassageUnified(
     world.uRippleCenter.value.copy(sharedUniforms.uRippleCenter.value)
     world.uRippleSize.value = sharedUniforms.uRippleSize.value
     world.uWaterTex.value = sharedUniforms.uWaterTex.value
+    world.uPhotoSurf.value = sharedUniforms.uPhotoSurf?.value ?? null
+    world.uPhotoCaus.value = sharedUniforms.uPhotoCaus?.value ?? null
+    world.uPhotoPeb.value = sharedUniforms.uPhotoPeb?.value ?? null
+    if (sharedUniforms.uPhotoCausShift?.value) {
+      world.uPhotoCausShift.value.copy(sharedUniforms.uPhotoCausShift.value)
+    }
+    world.uPhotoRes.value = sharedUniforms.uPhotoRes?.value ?? 256.0
     world.uInvProjMatrix.value.copy(sharedUniforms.uInvProjMatrix.value)
     world.uCameraWorldMatrix.value.copy(sharedUniforms.uCameraWorldMatrix.value)
 
