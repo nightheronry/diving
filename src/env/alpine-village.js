@@ -2551,30 +2551,7 @@ export function compileAlpineVillage(sharedUniforms) {
   }
   addInstancedAtlas(buildIvyDrapeGeo(1.0, 1.0), ivyMat, roadIvyRecs);
 
-  // 7E. 18 Overhanging Volumetric Photogrammetry Broadleaf Woodland Trees flanking the Carriage Road bends!
-  const roadTreeRecs = [];
-  for (let i = 0; i < 18; i++) {
-    const u = 0.08 + (i / 17) * 0.78;
-    const f = carriageRoadFrame(u);
-    const side = i % 2 === 0 ? 1 : -1;
-    const lat = side * cRng.range(4.85, 8.20);
-    const tx = f.x + f.rightX * lat;
-    const tz = f.z + f.rightZ * lat;
-    const ty = okinawaHeight(tx, tz);
-    if (ty < ALPINE_LAKE_Y + 0.5 && u > 0.45) continue; // Never plant inside the Alpine Lake water!
-    const sz = cRng.range(7.8, 11.8);
-    const c = treeCells[i % 4];
-    const tint = cRng.range(0.84, 1.08);
-    roadTreeRecs.push({
-      x: tx, y: ty - 0.35, z: tz,
-      ry: cRng() * Math.PI * 2,
-      sx: sz * cRng.range(0.92, 1.12), sy: sz, sz: sz * cRng.range(0.92, 1.12),
-      u0: c[0], v0: c[1], us: c[2], vs: c[3],
-      tr: tint, tg: tint * cRng.range(0.96, 1.04), tb: tint * 0.94,
-      phase: cRng(),
-    });
-  }
-  addInstancedAtlas(buildTreeCanopyGeo(1.0, 1.0), woodlandMat, roadTreeRecs);
+  // (7E Carriage-road flanking trees are now built as full 3D Structured Ash trees in Section 5A above!)
 
   // 7F. 160 Low Drifting Ground-Mist & Sunlit Dust Wisps (荒煙) hovering along the abandoned carriage lane!
   const MIST_COUNT = 160;
