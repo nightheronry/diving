@@ -421,6 +421,7 @@ export class DiffractionGlarePass {
     });
 
     this.tick = 0;
+    this._prevClearColor = new THREE.Color();
   }
 
   get texture() {
@@ -563,13 +564,13 @@ export class DiffractionGlarePass {
     if (!this.enabled || !active || !this.gK1 || quality === 'tv' || quality === 'low') {
       return false;
     }
-    const every = quality === 'mid' ? 2 : 1;
+    const every = quality === 'max' ? 1 : quality === 'auto' ? 2 : 3;
     if (this.tick++ % every !== 0) return true;
 
     const renderer = this.renderer;
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
-    const prevClearColor = new THREE.Color();
+    const prevClearColor = this._prevClearColor;
     renderer.getClearColor(prevClearColor);
     const prevClearAlpha = renderer.getClearAlpha();
 

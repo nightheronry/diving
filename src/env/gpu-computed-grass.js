@@ -321,6 +321,10 @@ function renderComputeQuad(renderer, target, material) {
 }
 
 const _activeGrassFields = new Set();
+const _grassFrustum = new THREE.Frustum();
+const _grassProjScreen = new THREE.Matrix4();
+const _grassSphere = new THREE.Sphere();
+let _gpuGrassEnabled = true;
 
 export function registerGpuGrassField(field) {
   _activeGrassFields.add(field);
@@ -331,9 +335,27 @@ export function unregisterGpuGrassField(field) {
   _activeGrassFields.delete(field);
 }
 
-export function updateAllGpuGrassFields(renderer, elapsed, cameraPos) {
+export function setAllGpuGrassEnabled(enabled) {
+  _gpuGrassEnabled = !!enabled;
+  if (!_gpuGrassEnabled) {
+    for (const field of _activeGrassFields) {
+      field.object.visible = false;
+    }
+  }
+}
+
+export function updateAllGpuGrassFields(renderer, elapsed, cameraOrPos) {
+  if (!_gpuGrassEnabled) return;
+  let camPos = cameraOrPos;
+  let frustum = null;
+  if (cameraOrPos && cameraOrPos.isCamera) {
+    camPos = cameraOrPos.position;
+    _grassProjScreen.multiplyMatrices(cameraOrPos.projectionMatrix, cameraOrPos.matrixWorldInverse);
+    _grassFrustum.setFromProjectionMatrix(_grassProjScreen);
+    frustum = _grassFrustum;
+  }
   for (const field of _activeGrassFields) {
-    field.update(renderer, elapsed, cameraPos);
+    field.update(renderer, elapsed, camPos, frustum);
   }
 }
 
@@ -954,6 +976,7 @@ export function createWorldGpuGrassField({
 
   let qualityTier = 'auto';
   let computedOnce = false;
+  let lastComputeElapsed = -10.0;
   const _worldCenter = new THREE.Vector3();
 
   function applyQualityCount() {
@@ -975,8 +998,8 @@ export function createWorldGpuGrassField({
       qualityTier = tier;
       applyQualityCount();
     },
-    update(renderer, elapsed, cameraPos) {
-      if (activeCount === 0 || !renderer) {
+    update(renderer, elapsed, cameraPos, frustum = null) {
+      if (!_gpuGrassEnabled || activeCount === 0 || !renderer) {
         mesh.visible = false;
         return;
       }
@@ -984,6 +1007,7 @@ export function createWorldGpuGrassField({
         mesh.visible = false;
         return;
       }
+      let distToZone = 0.0;
       if (cameraPos) {
         // Skip compute & draw when deeply submerged beneath sea level (unless in elevated alpine basin)
         if (cameraPos.y < minWaterY - 3.0) {
@@ -995,17 +1019,31 @@ export function createWorldGpuGrassField({
         const dx = cameraPos.x - _worldCenter.x;
         const dy = cameraPos.y - _worldCenter.y;
         const dz = cameraPos.z - _worldCenter.z;
-        const distToZone = Math.max(0.0, Math.hypot(dx, dy, dz) - zoneRadius);
-        if (distToZone > maxActiveDistance) {
+        distToZone = Math.max(0.0, Math.hypot(dx, dy, dz) - zoneRadius);
+        const maxVisDist = Math.min(maxActiveDistance, (cullParams?.[1] ?? 135.0) + 4.0);
+        if (distToZone > maxVisDist) {
           mesh.visible = false;
           return;
+        }
+        if (frustum) {
+          _grassSphere.set(_worldCenter, zoneRadius + 2.0);
+          if (!frustum.intersectsSphere(_grassSphere)) {
+            mesh.visible = false;
+            return;
+          }
         }
       }
       mesh.visible = true;
       grassMaterial.uniforms.uWindTime.value = elapsed;
-      computeMaterial.uniforms.uWindTime.value = elapsed;
-      renderComputeQuad(renderer, mrt, computeMaterial);
-      computedOnce = true;
+      // Blade geometry & Voronoi clump attributes are static; individual blade sway animates at full 60/120fps
+      // in the vertex shader, so refreshing the slow gust-field MRT at 15Hz (near) / 8Hz (mid) is 100% lossless!
+      const computeInterval = distToZone > 55.0 ? 0.125 : 0.066;
+      if (!computedOnce || elapsed - lastComputeElapsed >= computeInterval) {
+        computeMaterial.uniforms.uWindTime.value = elapsed;
+        renderComputeQuad(renderer, mrt, computeMaterial);
+        computedOnce = true;
+        lastComputeElapsed = elapsed;
+      }
     },
     forceCompute(renderer) {
       if (!computedOnce && renderer && activeCount > 0) {

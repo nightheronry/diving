@@ -1281,6 +1281,15 @@ body.village-open .village-exit-btn:hover {
   gap: 5px;
 }
 
+.perf-seg-wrap {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.perf-seg-wrap .perf-chip {
+  flex: 1 1 30%;
+}
+
 .perf-chip {
   padding: 5px 4px;
   border-radius: 7px;

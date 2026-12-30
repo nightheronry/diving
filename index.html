@@ -45,8 +45,8 @@
           <button id="gallery-btn" class="hud-badge audio-btn gallery-btn" type="button" title="開啟 193 種水族館 CC0 3D 模型圖鑑 (Key G)">
             <span class="hud-label">MODELS</span> <span id="gallery-count">🐟 0/193</span>
           </button>
-          <button id="perf-btn" class="hud-badge audio-btn perf-btn" type="button" title="畫質與幀率設定（對標 CyberCreekDive）(Key P)">
-            <span class="hud-label">PERF</span> <span id="perf-hud-val">⚙️ 自動 · -- FPS</span>
+          <button id="perf-btn" class="hud-badge audio-btn perf-btn" type="button" title="畫質、特效與幀率設定 (Key P)">
+            <span class="hud-label">畫質</span> <span id="perf-hud-val">⚙️ 自動 · -- FPS</span>
           </button>
         </div>
         <aside id="perf-panel" class="perf-panel" aria-hidden="true">
@@ -111,6 +111,19 @@
               <button id="perf-clouds-btn" type="button" class="perf-mini-btn active">☁️ 體積雲 開</button>
               <input id="perf-clouds-cov" type="range" min="0" max="100" step="2" value="42" />
               <button id="perf-clouds-auto" class="perf-mini-btn active" type="button">自動</button>
+            </div>
+          </div>
+          <div class="perf-section">
+            <div class="perf-row-head">
+              <span>特效細項 Effect Toggles</span>
+              <span id="perf-fx-desc" class="perf-val">全開 · 無損最佳化</span>
+            </div>
+            <div class="perf-seg perf-seg-wrap">
+              <button id="perf-glare-btn" type="button" class="perf-chip active" data-fx="glare">✨ 光譜星芒</button>
+              <button id="perf-caustics-btn" type="button" class="perf-chip active" data-fx="caustics">🌊 物理焦散</button>
+              <button id="perf-beach-btn" type="button" class="perf-chip active" data-fx="beach">🏖️ 沙灘碎浪</button>
+              <button id="perf-grass-btn" type="button" class="perf-chip active" data-fx="grass">🌿 GPU 草地</button>
+              <button id="perf-shadow-btn" type="button" class="perf-chip active" data-fx="shadows">🌑 即時陰影</button>
             </div>
           </div>
           <div class="perf-stats">

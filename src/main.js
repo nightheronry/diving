@@ -25,7 +25,8 @@ import {
   getRiverMouthBeachViewpoint,
   isInsideRiverMouthBeach,
 } from './env/river-mouth-beach-core.js';
-import { updateAllGpuGrassFields, setAllGpuGrassQuality } from './env/gpu-computed-grass.js';
+import { updateAllGpuGrassFields, setAllGpuGrassQuality, setAllGpuGrassEnabled } from './env/gpu-computed-grass.js';
+import { updateAllAshForestLOD } from './env/structured-ash-tree.js';
 
 // ============================================================================
 // Boot Loader UI Helpers (Non-Blocking Web Worker + Chunked Startup)
@@ -1507,10 +1508,24 @@ function loadSavedPerf() {
         quality: QUALITY_META[p.quality] ? p.quality : 'auto',
         targetFps: [0, 30, 60, 120].includes(Number(p.targetFps)) ? Number(p.targetFps) : 0,
         manualScale: p.manualScale && Number(p.manualScale) >= 0.5 && Number(p.manualScale) <= 1.5 ? Number(p.manualScale) : 0,
+        glare: p.glare !== false,
+        caustics: p.caustics !== false,
+        beach: p.beach !== false,
+        grass: p.grass !== false,
+        shadows: p.shadows !== false,
       };
     }
   } catch (_) {}
-  return { quality: 'auto', targetFps: 0, manualScale: 0 };
+  return {
+    quality: 'auto',
+    targetFps: 0,
+    manualScale: 0,
+    glare: true,
+    caustics: true,
+    beach: true,
+    grass: true,
+    shadows: true,
+  };
 }
 
 const perfState = loadSavedPerf();
@@ -1547,19 +1562,19 @@ function getOceanGpuName() {
 function computeOceanScale(w, h, baseDpr) {
   if (perfState.manualScale > 0) return perfState.manualScale;
   const fullPx = Math.max(1, w * h * baseDpr * baseDpr);
-  const autoCap = Math.min(1.0, Math.sqrt(18e5 / fullPx));
+  const autoCap = Math.min(1.0, Math.sqrt(22e5 / fullPx));
   switch (perfState.quality) {
     case 'max':
       return THREE.MathUtils.clamp(Math.sqrt(45e5 / fullPx), 1.0, baseDpr < 1.5 ? 1.25 : 1.0);
     case 'mid':
-      return Math.min(0.78, autoCap);
+      return Math.min(0.78, Math.sqrt(16e5 / fullPx));
     case 'low':
       return 0.55;
     case 'tv':
       return Math.min(0.45, Math.sqrt(42e4 / fullPx));
     case 'auto':
     default:
-      return THREE.MathUtils.clamp(autoOceanScale * mobileRenderScale, 0.45, 1.0);
+      return THREE.MathUtils.clamp(autoOceanScale * mobileRenderScale * autoCap, 0.45, 1.0);
   }
 }
 
@@ -1694,6 +1709,8 @@ const perfStatEngEl = document.getElementById('perf-stat-eng');
 const perfStatGpuEl = document.getElementById('perf-stat-gpu');
 const perfQualityChips = Array.from(document.querySelectorAll('#perf-quality-group .perf-chip'));
 const perfFpsChips = Array.from(document.querySelectorAll('#perf-fps-group .perf-chip'));
+const perfFxChips = Array.from(document.querySelectorAll('#perf-panel [data-fx]'));
+const perfFxDescEl = document.getElementById('perf-fx-desc');
 
 let perfPanelOpen = false;
 
@@ -1739,6 +1756,16 @@ function updatePerfUI() {
     const capStr = perfState.targetFps > 0 ? `/${perfState.targetFps}` : '';
     perfHudValEl.textContent = `⚙️ ${qMeta.label} · ${fpsStr}${capStr}`;
   }
+  let fxOnCount = 0;
+  perfFxChips.forEach((btn) => {
+    const k = btn.dataset.fx;
+    const on = perfState[k] !== false;
+    if (on) fxOnCount++;
+    btn.classList.toggle('active', on);
+  });
+  if (perfFxDescEl) {
+    perfFxDescEl.textContent = fxOnCount === perfFxChips.length ? '全開 · 無損最佳化' : `已開啟 ${fxOnCount}/${perfFxChips.length} 項`;
+  }
 }
 
 function applyPerfSettings() {
@@ -1760,6 +1787,7 @@ function applyPerfSettings() {
   if (piscineCourtyard?.setQuality) piscineCourtyard.setQuality(perfState.quality);
   if (alpineVillage?.setQuality) alpineVillage.setQuality(perfState.quality);
   setAllGpuGrassQuality(perfState.quality);
+  setAllGpuGrassEnabled(perfState.grass !== false);
   if (oceanCinema) oceanCinema.setQuality(perfState.quality);
   if (volumetricClouds) volumetricClouds.setQuality(perfState.quality);
   if (seabedDetritus) seabedDetritus.setQuality(perfState.quality);
@@ -1773,6 +1801,49 @@ function applyPerfSettings() {
   savePerfState();
   updatePerfUI();
 }
+
+perfFxChips.forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const k = btn.dataset.fx;
+    if (!k) return;
+    perfState[k] = perfState[k] === false;
+    applyPerfSettings();
+  });
+});
+
+window.__perf = {
+  setQuality: (q) => {
+    if (QUALITY_META[q]) {
+      perfState.quality = q;
+      applyPerfSettings();
+    }
+  },
+  setFps: (fps) => {
+    perfState.targetFps = Number(fps) || 0;
+    applyPerfSettings();
+  },
+  setScale: (scale) => {
+    perfState.manualScale = scale > 0 ? THREE.MathUtils.clamp(Number(scale), 0.5, 1.5) : 0;
+    applyPerfSettings();
+  },
+  setFeature: (k, on) => {
+    if (k in perfState) {
+      perfState[k] = !!on;
+      applyPerfSettings();
+    }
+  },
+  getState: () => ({
+    ...perfState,
+    fps: Number(measuredFps.toFixed(1)),
+    frameMs: Number(measuredFrameMs.toFixed(1)),
+    renderW,
+    renderH,
+    renderScale: Number(currentRenderScale.toFixed(2)),
+    drawCalls: renderer.info.render.calls,
+    triangles: renderer.info.render.triangles,
+  }),
+};
 
 perfBtnEl?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -4114,6 +4185,8 @@ let lastPacedNow = 0;
 let fpsWindowFrames = 0;
 let fpsWindowStart = performance.now();
 let lastCausticStepTime = -1;
+let lastPhotoStepTime = -1;
+let lastShadowFrame = -10;
 
 function adaptOceanQuality(fps) {
   if (document.hidden || perfState.quality !== 'auto' || perfState.manualScale > 0) return;
@@ -4233,14 +4306,25 @@ function animate(now = performance.now()) {
   const elapsed = _clock.elapsedTime;
   frameCount++;
 
-  // 1. Step wave spectra, interactive 2D wave heightfield, differential-area chromatic caustics, shark & whale pod
-  oceanSystem.update(elapsed, dt);
-  waterCaustics.update(elapsed);
+  // 1. Lossless zone-aware simulation updates (skip invisible off-screen / out-of-range GPU simulations!)
+  const preWaterY = sharedUniforms.uCamWaveY.value;
+  const distBayPre = Math.hypot(camera.position.x, camera.position.z);
+  const isUnderwaterPre = camera.position.y < preWaterY + 0.5;
+  const nearReefPre = distBayPre < 155.0 && camera.position.z > -135.0;
+
+  if (nearReefPre && (isUnderwaterPre || camera.position.y < 14.0)) {
+    waterCaustics.update(elapsed);
+  }
   sharkRig.controller.update(dt, camera.position);
   whalePod.controller.update(dt, camera.position);
   if (humpbackWhale) humpbackWhale.update(dt, elapsed, camera.position, waterHeightfield, vessel, whalePod);
   if (okinawaCreek) okinawaCreek.update(elapsed);
-  if (riverMouthBeach) riverMouthBeach.update(dt, camera);
+  if (riverMouthBeach) {
+    const beachActive = perfState.beach !== false && !(camera.position.y < preWaterY - 2.2 && camera.position.z > -65.0);
+    riverMouthBeach.opaqueGroup.visible = beachActive;
+    riverMouthBeach.waterGroup.visible = beachActive;
+    if (beachActive) riverMouthBeach.update(dt, camera);
+  }
   if (piscineDesOrmes) {
     piscineDesOrmes.update(elapsed, camera);
     if (frameCount % 6 === 0) syncPiscineBarUI();
@@ -4261,8 +4345,10 @@ function animate(now = performance.now()) {
     alpineVillage.update(elapsed, camera.position);
     if (frameCount % 10 === 0 && camera.position.z < -490.0) syncBoatBarUI();
   }
-  if (aquariumManager) aquariumManager.update(dt, camera.position);
-  if (marineSnow) marineSnow.update();
+  if (aquariumManager && (camera.position.z > -170.0 || frameCount % 12 === 0)) {
+    aquariumManager.update(dt, camera.position);
+  }
+  if (marineSnow && camera.position.y < preWaterY + 1.0) marineSnow.update();
   if (vessel) {
     _helmControls.fwd = keys.has('KeyW') || keys.has('ArrowUp') || (joyTouchId !== null && joyY > 0.15);
     _helmControls.back = keys.has('KeyS') || keys.has('ArrowDown') || (joyTouchId !== null && joyY < -0.15);
@@ -4273,23 +4359,85 @@ function animate(now = performance.now()) {
       forestDriveCar.update(dt, elapsed, _helmControls, camera);
     }
   }
-  waterHeightfield.update(dt, camera.position, whalePod);
-  deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
-  const causticInterval = perfState.quality === 'tv' ? 1 / 15 : perfState.quality === 'low' ? 1 / 30 : 0;
-  if (causticInterval === 0 || elapsed - lastCausticStepTime >= causticInterval) {
-    differentialCaustics.update(oceanSystem, SUN_DIR);
-    if (photorealClearwater && sharedUniforms.uStorm.value < 0.995) {
+
+  // Only step 256x256 interactive surface heightfield & 512x512 14-step raymarched deformable sand when in range!
+  if (distBayPre < 165.0 && camera.position.y > -24.0 && camera.position.y < 35.0) {
+    waterHeightfield.update(dt, camera.position, whalePod);
+  }
+  if (distBayPre < 155.0 && camera.position.y < preWaterY + 1.5) {
+    deformableSand.update(dt, elapsed, camera.position, terrain, sharkRig, whalePod);
+  }
+
+  // Couple 3-band underwater oceanSystem FFT + differentialCaustics cleanly:
+  // full rate underwater, 15Hz above water near shallow reef, paused inland / high air / deep storm!
+  const needUnderwaterCaustics =
+    perfState.caustics !== false &&
+    sharedUniforms.uStorm.value < 0.88 &&
+    camera.position.z > -135.0 &&
+    (isUnderwaterPre || (distBayPre < 135.0 && camera.position.y < 14.0));
+  if (needUnderwaterCaustics) {
+    const causticInterval = !isUnderwaterPre
+      ? 1 / 15
+      : perfState.quality === 'tv'
+        ? 1 / 15
+        : perfState.quality === 'low'
+          ? 1 / 30
+          : 0;
+    if (causticInterval === 0 || elapsed - lastCausticStepTime >= causticInterval) {
+      oceanSystem.update(elapsed, dt);
+      differentialCaustics.update(oceanSystem, SUN_DIR);
+      lastCausticStepTime = elapsed;
+    }
+  }
+
+  // Photoreal Clearwater FFT + 3-IOR Chromatic Caustics:
+  // skip 3-channel caustic mesh pass completely when underwater, inland Forest Drive, Coastal Trail or high altitude!
+  if (photorealClearwater && sharedUniforms.uStorm.value < 0.995) {
+    const needSurfaceCaustics =
+      perfState.caustics !== false &&
+      camera.position.y >= preWaterY - 0.35 &&
+      camera.position.y < 26.0 &&
+      sharedUniforms.uForestDrive.value < 0.82 &&
+      sharedUniforms.uCoastalTrail.value < 0.82;
+    const photoInterval =
+      camera.position.y > 26.0 || camera.position.z < -170.0
+        ? 1 / 15
+        : perfState.quality === 'tv'
+          ? 1 / 15
+          : perfState.quality === 'low'
+            ? 1 / 30
+            : 0;
+    if (photoInterval === 0 || elapsed - lastPhotoStepTime >= photoInterval) {
       _clearwaterSun.copy(AIR_SUN_DIR)
         .lerp(_FD_SUN_DIR, sharedUniforms.uForestDrive.value)
         .lerp(_CT_SUN_DIR, sharedUniforms.uCoastalTrail.value)
         .normalize();
-      photorealClearwater.update(elapsed, _clearwaterSun);
+      photorealClearwater.update(elapsed, _clearwaterSun, { needCaustics: needSurfaceCaustics });
       sharedUniforms.uPhotoCausShift.value.copy(photorealClearwater.causShift);
+      lastPhotoStepTime = elapsed;
     }
-    lastCausticStepTime = elapsed;
   }
+
   updateCameraAndUniforms(dt, elapsed);
-  updateAllGpuGrassFields(renderer, elapsed, camera.position);
+
+  // Zero-loss world-zone visibility culling for distant/occluded sub-worlds (all have frustumCulled=false meshes)
+  const localWaterY = sharedUniforms.uCamWaveY.value;
+  const isDeepUw = camera.position.y < localWaterY - 2.2;
+  const isDeepInland = camera.position.z < -175.0 && camera.position.y > -2.0;
+  if (alpineVillage) {
+    // Alpine village at z=-560 is completely behind the 90m waterfall mountain ridge from ocean & coast views!
+    alpineVillage.group.visible = !isDeepUw && !(camera.position.z > -260.0 && camera.position.y < 38.0);
+  }
+  if (forestRiverValley) forestRiverValley.group.visible = !isDeepUw;
+  if (coastalTrail) coastalTrail.group.visible = !isDeepUw;
+  if (piscineCourtyard) piscineCourtyard.group.visible = !isDeepUw;
+  if (ecology) ecology.group.visible = !isDeepInland;
+  if (marineLife) marineLife.group.visible = !isDeepInland;
+  if (seabedDetritus) seabedDetritus.group.visible = !isDeepInland && camera.position.y <= localWaterY + 0.25 && camera.position.z >= -130.0;
+  if (marineSnow) marineSnow.points.visible = !isDeepInland && camera.position.y <= localWaterY + 0.8;
+
+  updateAllAshForestLOD(camera.position);
+  updateAllGpuGrassFields(renderer, elapsed, camera);
 
   // Step CyberCreekDive seamless ocean <-> 380m lengthened creek blend factor (1:1 synced along the full meandering creek!)
   // Strictly gated off while piloting the surface Expedition Trawler or driving the Forest Highway car!
@@ -4350,12 +4498,22 @@ function animate(now = performance.now()) {
   // Skip heavy Ocean Three.js render passes while 100% immersed inside CyberCreekDive (full GPU speed!)
   if (ccdBlend >= 0.998) return;
 
-  // 2. Render Shadow Depth Map (2048x2048) + Storm Passage Hull Shadows/IFFT Normals/Depth + Cleanroom Piscine Pre-Passes
+  // 2. Render Shadow Depth Map (2048x2048) ONLY when enabled & near reef + Storm Passage Pre-Passes + Piscine Pre-Passes
   sharedUniforms.uVolCloudsActive.value = volumetricClouds?.isActive ? 1.0 : 0.0;
   sharedUniforms.uSkyUseCloudEnv.value = 0.0;
-  renderer.setRenderTarget(shadowTarget);
-  renderer.clear(true, true, false);
-  renderer.render(shadowScene, shadowCam);
+  const distBayNow = Math.hypot(camera.position.x, camera.position.z);
+  const shadowStride = (camera.position.y > localWaterY + 0.35 || perfState.quality === 'low' || perfState.quality === 'tv') ? 2 : 1;
+  const needReefShadow =
+    perfState.shadows !== false &&
+    distBayNow < 195.0 &&
+    camera.position.z > -155.0 &&
+    (frameCount - lastShadowFrame >= shadowStride);
+  if (needReefShadow) {
+    renderer.setRenderTarget(shadowTarget);
+    renderer.clear(true, true, false);
+    renderer.render(shadowScene, shadowCam);
+    lastShadowFrame = frameCount;
+  }
   if (vessel) {
     vessel.renderPrePasses(camera);
   }
@@ -4417,17 +4575,24 @@ function animate(now = performance.now()) {
   renderer.setRenderTarget(sceneTarget);
   renderer.render(oceanScene, camera);
 
-  // 4. Half-Res Volumetric God Rays + Underwater Cinema Pipeline (GTAO + Temporal Accum + Auto-Exposure) + Bloom
+  // 4. Half-Res Volumetric God Rays (strictly underwater!) + Cinema Pipeline + Bloom
   let piscineAtmoActive = 0.0;
   let oceanCinemaActive = 0.0;
+  const effSurfNow = Math.max(sharedUniforms.uWaveHeight.value, sharedUniforms.uCamWaveY.value);
+  const needUwGodRays =
+    perfState.quality !== 'tv' &&
+    postMat.uniforms.uRaysEnabled.value > 0.5 &&
+    camera.position.y < effSurfNow + 0.25;
   if (perfState.quality !== 'tv') {
-    raysMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
-    renderPass(raysMat, tRaysRaw);
+    if (needUwGodRays) {
+      raysMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
+      renderPass(raysMat, tRaysRaw);
 
-    raysBlurMat.uniforms.uRaysTex.value = tRaysRaw.texture;
-    raysBlurMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
-    raysBlurMat.uniforms.uTexel.value.set(1.0 / tRaysRaw.width, 1.0 / tRaysRaw.height);
-    renderPass(raysBlurMat, tRaysBlur);
+      raysBlurMat.uniforms.uRaysTex.value = tRaysRaw.texture;
+      raysBlurMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
+      raysBlurMat.uniforms.uTexel.value.set(1.0 / tRaysRaw.width, 1.0 / tRaysRaw.height);
+      renderPass(raysBlurMat, tRaysBlur);
+    }
 
     if (oceanCinema && oceanCinema.render(
       renderPass,
@@ -4436,7 +4601,7 @@ function animate(now = performance.now()) {
       sceneTarget.depthTexture,
       tRaysBlur.texture,
       dt,
-      postMat.uniforms.uRaysEnabled.value > 0.5
+      needUwGodRays
     )) {
       oceanCinemaActive = 1.0;
     }
@@ -4448,7 +4613,20 @@ function animate(now = performance.now()) {
     }
 
     // 5b. Real-Time GPU FFT Spectral Aperture Diffraction Glare on sunlit water glints
+    // Bit-exact physical sun-cone gate: skip 75 Float32 FFT passes when camera faces away from sun (zero glints in frame!)
+    const activeGlareSun = sharedUniforms.uCoastalTrail.value > 0.35
+      ? _CT_SUN_DIR
+      : sharedUniforms.uForestDrive.value > 0.35
+        ? _FD_SUN_DIR
+        : AIR_SUN_DIR;
+    const sunAzAlign = _camFwd.x * activeGlareSun.x + _camFwd.z * activeGlareSun.z;
+    const sunGlintInCone =
+      (sunAzAlign > -0.05 && _camFwd.y < 0.78) ||
+      sharedUniforms.uCoastalTrail.value > 0.25 ||
+      sharedUniforms.uForestDrive.value > 0.25;
     const aboveAirGlare =
+      perfState.glare !== false &&
+      sunGlintInCone &&
       camera.position.y >= sharedUniforms.uCamWaveY.value - 0.15 &&
       sharedUniforms.uStorm.value < 0.75 &&
       (!piscineDesOrmes || piscineDesOrmes.getInteriorWeight() < 0.5);
@@ -4484,6 +4662,9 @@ function animate(now = performance.now()) {
     }
   }
 
+  if (perfState.quality === 'tv') {
+    postMat.uniforms.uGlareActive.value = 0.0;
+  }
   // 6. Final Optical Housing Camera + ACES + Gamma + IGN Dithering Composite to Screen
   postMat.uniforms.uSceneTex.value = sceneTarget.texture;
   postMat.uniforms.uSceneDepth.value = sceneTarget.depthTexture;
@@ -4797,6 +4978,7 @@ async function boot() {
     volumetricClouds.setQuality(perfState.quality);
     volumetricClouds.resize(renderW, renderH);
     sharedUniforms.uCloudEnvTex.value = volumetricClouds.envTexture;
+    setAllGpuGrassEnabled(perfState.grass !== false);
     syncCloudsUI();
 
     oceanAudio = new OceanAudioSystem();

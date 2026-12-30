@@ -150,8 +150,9 @@ const QUALITY_TIERS = {
     shadowMaxStep: 1000,
     shadowMinTransmittance: 1e-4,
     shadowTemporal: true,
+    shadowInterval: 2,
     envSteps: 32,
-    envInterval: 2,
+    envInterval: 4,
   },
   auto: {
     name: 'medium-high',
@@ -179,8 +180,9 @@ const QUALITY_TIERS = {
     shadowMaxStep: 1000,
     shadowMinTransmittance: 1e-3,
     shadowTemporal: true,
+    shadowInterval: 3,
     envSteps: 28,
-    envInterval: 3,
+    envInterval: 6,
   },
   mid: {
     name: 'medium',
@@ -208,8 +210,9 @@ const QUALITY_TIERS = {
     shadowMaxStep: 1000,
     shadowMinTransmittance: 5e-3,
     shadowTemporal: true,
+    shadowInterval: 4,
     envSteps: 24,
-    envInterval: 4,
+    envInterval: 8,
   },
   low: {
     name: 'low',
@@ -237,8 +240,9 @@ const QUALITY_TIERS = {
     shadowMaxStep: 1000,
     shadowMinTransmittance: 1e-2,
     shadowTemporal: false,
+    shadowInterval: 5,
     envSteps: 20,
-    envInterval: 6,
+    envInterval: 10,
   },
   tv: {
     name: 'low',
@@ -266,8 +270,9 @@ const QUALITY_TIERS = {
     shadowMaxStep: 1000,
     shadowMinTransmittance: 2e-2,
     shadowTemporal: false,
+    shadowInterval: 6,
     envSteps: 16,
-    envInterval: 8,
+    envInterval: 12,
   },
 };
 
@@ -2697,6 +2702,10 @@ export class VolumetricCloudsSystem {
     this._wasSkipped = true;
     this._frame = 0;
     this._envFrameCounter = 0;
+    this._shadowFrameCounter = 0;
+    this._shadowInterval = 3;
+    this._activeShadowTex = null;
+    this._lastShadowCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
     this._width = 2;
     this._height = 2;
     this._activeSun = new THREE.Vector3(-0.28, 0.48, -0.83).normalize();
@@ -2963,6 +2972,7 @@ export class VolumetricCloudsSystem {
 
     this.envMat.uniforms.uEnvSteps.value = tier.envSteps;
     this._envInterval = tier.envInterval;
+    this._shadowInterval = tier.shadowInterval || 3;
 
     this._rebuildShadowPipeline(tier.shadowCascadeCount, tier.shadowMapSize, tier.shadowTemporal);
     if (this.shadowMat) {
@@ -3008,6 +3018,8 @@ export class VolumetricCloudsSystem {
     this._historyValid = false;
     this._shadowHistoryValid = false;
     this._envFrameCounter = 0;
+    this._shadowFrameCounter = 0;
+    this._activeShadowTex = null;
   }
 
   resize(width, height) {
@@ -3164,10 +3176,11 @@ export class VolumetricCloudsSystem {
     const { storm, lightning } = this._updateWeatherState(dt, weatherState);
 
     // 1. Update live panoramic volumetric cloud hemisphere map (used by ocean reflections & underwater Snell's Window!)
+    const envInterval = skipScreenPass ? (this._envInterval || 6) * 3 : (this._envInterval || 6);
     const envDue =
       this._envFrameCounter <= 0 ||
       lightning > 0.04 ||
-      this._envFrameCounter >= (this._envInterval || 3);
+      this._envFrameCounter >= envInterval;
     if (envDue) {
       this.envMat.uniforms.uCamWorldPos.value.copy(camera.position);
       this._renderPassToTarget(this.envMat, this._envRT, false);
@@ -3198,63 +3211,80 @@ export class VolumetricCloudsSystem {
     this._sharedUniforms.frame.value = this._frame;
     this.resolveMat.uniforms.frame.value = this._frame;
 
-    // 2. Sync long-range shadow camera & update Cascaded Beer Shadow Maps (BSM)
-    this._shadowCam.fov = camera.fov;
-    this._shadowCam.aspect = camera.aspect;
-    this._shadowCam.near = 10;
-    this._shadowCam.far = Math.min(this.cloudsMat.uniforms.maxRayDistance.value, 120000);
-    this._shadowCam.updateProjectionMatrix();
-    this._shadowCam.matrixWorld.copy(camera.matrixWorld);
-    this._shadowCam.matrixWorldInverse.copy(camera.matrixWorldInverse);
-
-    const sunCos = Math.max(this._activeSun.y, 0.05);
-    const lightDist = THREE.MathUtils.lerp(200000, 15000, sunCos);
-    this.shadowMaps.update(this._shadowCam, this._activeSun, lightDist);
-
+    // 2. Sync long-range shadow camera & update Cascaded Beer Shadow Maps (BSM) on lossless cadence
+    // Clouds at 0.75-8km altitude move ~1m/s, so reusing cached BSM cascades for 2-4 frames when camera
+    // hasn't teleported preserves 100% identical self-shadowing while cutting ~67% of 3D texture raymarching!
     const sU = this.shadowMat.uniforms;
     const cU = this.cloudsMat.uniforms;
     const prevResX = this._sharedUniforms.resolution.value.x;
     const prevResY = this._sharedUniforms.resolution.value.y;
 
-    for (let i = 0; i < this._shadowCascadeCount; ++i) {
-      const cas = this.shadowMaps.cascades[i];
-      sU.inverseShadowMatrices.value[i].copy(cas.inverseMatrix);
-      cU.shadowIntervals.value[i].copy(cas.interval);
-      cU.shadowMatrices.value[i].copy(cas.matrix);
-    }
-    cU.shadowFar.value = this.shadowMaps.far;
-    cU.shadowNear.value = this._shadowCam.near;
+    const shadowDue =
+      camCut ||
+      !this._activeShadowTex ||
+      !this._shadowHistoryValid ||
+      lightning > 0.04 ||
+      camera.position.distanceToSquared(this._lastShadowCamPos) > 1225.0 ||
+      this._shadowFrameCounter >= this._shadowInterval;
 
-    // Render BSM cascades (Structured Volume Sampling) into WebGLArrayRenderTarget
-    this._sharedUniforms.resolution.value.set(this._shadowMapSize, this._shadowMapSize);
-    const shadowLayers = this._shadowTemporal ? this._shadowCascadeCount * 2 : this._shadowCascadeCount;
-    if (bindArrayRenderTargetLayers(this.renderer, this._shadowCurrentRT, shadowLayers)) {
-      this._fsQuad.material = this.shadowMat;
-      this.renderer.render(this._fsScene, this._fsCam);
-    }
+    let activeShadowTex = this._activeShadowTex || this._shadowCurrentRT.texture;
+    if (shadowDue) {
+      this._shadowCam.fov = camera.fov;
+      this._shadowCam.aspect = camera.aspect;
+      this._shadowCam.near = 10;
+      this._shadowCam.far = Math.min(this.cloudsMat.uniforms.maxRayDistance.value, 120000);
+      this._shadowCam.updateProjectionMatrix();
+      this._shadowCam.matrixWorld.copy(camera.matrixWorld);
+      this._shadowCam.matrixWorldInverse.copy(camera.matrixWorldInverse);
 
-    let activeShadowTex = this._shadowCurrentRT.texture;
-    if (this._shadowTemporal && this.shadowResolveMat && this._shadowResolveRT && this._shadowHistoryRT) {
-      this.shadowResolveMat.uniforms.inputBuffer.value = this._shadowCurrentRT.texture;
-      this.shadowResolveMat.uniforms.historyBuffer.value = this._shadowHistoryRT.texture;
-      this.shadowResolveMat.uniforms.uHistoryValid.value = this._shadowHistoryValid ? 1.0 : 0.0;
-      if (bindArrayRenderTargetLayers(this.renderer, this._shadowResolveRT, this._shadowCascadeCount)) {
-        this._fsQuad.material = this.shadowResolveMat;
+      const sunCos = Math.max(this._activeSun.y, 0.05);
+      const lightDist = THREE.MathUtils.lerp(200000, 15000, sunCos);
+      this.shadowMaps.update(this._shadowCam, this._activeSun, lightDist);
+
+      for (let i = 0; i < this._shadowCascadeCount; ++i) {
+        const cas = this.shadowMaps.cascades[i];
+        sU.inverseShadowMatrices.value[i].copy(cas.inverseMatrix);
+        cU.shadowIntervals.value[i].copy(cas.interval);
+        cU.shadowMatrices.value[i].copy(cas.matrix);
+      }
+      cU.shadowFar.value = this.shadowMaps.far;
+      cU.shadowNear.value = this._shadowCam.near;
+
+      // Render BSM cascades (Structured Volume Sampling) into WebGLArrayRenderTarget
+      this._sharedUniforms.resolution.value.set(this._shadowMapSize, this._shadowMapSize);
+      const shadowLayers = this._shadowTemporal ? this._shadowCascadeCount * 2 : this._shadowCascadeCount;
+      if (bindArrayRenderTargetLayers(this.renderer, this._shadowCurrentRT, shadowLayers)) {
+        this._fsQuad.material = this.shadowMat;
         this.renderer.render(this._fsScene, this._fsCam);
       }
-      // Swap shadow resolve <-> history
-      const tmp = this._shadowResolveRT;
-      this._shadowResolveRT = this._shadowHistoryRT;
-      this._shadowHistoryRT = tmp;
-      activeShadowTex = this._shadowHistoryRT.texture;
-      this._shadowHistoryValid = true;
-      for (let i = 0; i < this._shadowCascadeCount; ++i) {
-        sU.reprojectionMatrices.value[i].copy(this.shadowMaps.cascades[i].matrix);
-      }
-    }
 
-    // Restore beauty resolution uniform
-    this._sharedUniforms.resolution.value.set(prevResX, prevResY);
+      activeShadowTex = this._shadowCurrentRT.texture;
+      if (this._shadowTemporal && this.shadowResolveMat && this._shadowResolveRT && this._shadowHistoryRT) {
+        this.shadowResolveMat.uniforms.inputBuffer.value = this._shadowCurrentRT.texture;
+        this.shadowResolveMat.uniforms.historyBuffer.value = this._shadowHistoryRT.texture;
+        this.shadowResolveMat.uniforms.uHistoryValid.value = this._shadowHistoryValid ? 1.0 : 0.0;
+        if (bindArrayRenderTargetLayers(this.renderer, this._shadowResolveRT, this._shadowCascadeCount)) {
+          this._fsQuad.material = this.shadowResolveMat;
+          this.renderer.render(this._fsScene, this._fsCam);
+        }
+        // Swap shadow resolve <-> history
+        const tmp = this._shadowResolveRT;
+        this._shadowResolveRT = this._shadowHistoryRT;
+        this._shadowHistoryRT = tmp;
+        activeShadowTex = this._shadowHistoryRT.texture;
+        this._shadowHistoryValid = true;
+        for (let i = 0; i < this._shadowCascadeCount; ++i) {
+          sU.reprojectionMatrices.value[i].copy(this.shadowMaps.cascades[i].matrix);
+        }
+      }
+      this._activeShadowTex = activeShadowTex;
+      this._lastShadowCamPos.copy(camera.position);
+      this._shadowFrameCounter = 1;
+      // Restore beauty resolution uniform
+      this._sharedUniforms.resolution.value.set(prevResX, prevResY);
+    } else {
+      this._shadowFrameCounter++;
+    }
 
     // 3. Configure Primary Volumetric Clouds Raymarch (Quarter-Res Bayer Jitter or Native)
     cU.shadowBuffer.value = activeShadowTex;

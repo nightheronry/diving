@@ -1033,6 +1033,46 @@ export function createStructuredAshMaterials(sharedUniforms, {
  *     seed = 0.5,             // 0..1 phase & seed selector
  *   }
  */
+const _ashLodBatches = [];
+const _ashWorldCenter = new THREE.Vector3();
+
+export function updateAllAshForestLOD(cameraPos) {
+  if (!cameraPos || _ashLodBatches.length === 0) return;
+  for (let i = 0; i < _ashLodBatches.length; i++) {
+    const b = _ashLodBatches[i];
+    if (!b.branchInst.parent || !b.branchInst.parent.visible) continue;
+    b.branchInst.updateWorldMatrix(true, false);
+    _ashWorldCenter.copy(b.center).applyMatrix4(b.branchInst.matrixWorld);
+    const dist = Math.max(0.0, cameraPos.distanceTo(_ashWorldCenter) - b.radius);
+    let targetLod = 0;
+    if (b.farBranch && dist > b.farDist) targetLod = 2;
+    else if (b.midBranch && dist > b.midDist) targetLod = 1;
+    if (targetLod !== b.curLod) {
+      b.curLod = targetLod;
+      if (targetLod === 2) {
+        b.branchInst.geometry = b.farBranch;
+        b.leafInst.geometry = b.farLeaf;
+      } else if (targetLod === 1) {
+        b.branchInst.geometry = b.midBranch;
+        b.leafInst.geometry = b.midLeaf;
+      } else {
+        b.branchInst.geometry = b.heroBranch;
+        b.leafInst.geometry = b.heroLeaf;
+      }
+    }
+  }
+}
+
+function makeScaledAshLodGeo(srcGeo, scaleRatio, tintAttr, boundingSphere) {
+  const g = srcGeo.clone();
+  if (Math.abs(scaleRatio - 1.0) > 1e-4) {
+    g.scale(scaleRatio, scaleRatio, scaleRatio);
+  }
+  g.setAttribute('aAshTint', tintAttr);
+  g.boundingSphere = boundingSphere.clone();
+  return g;
+}
+
 export function addInstancedAshForest({
   group,
   disposables,
@@ -1047,21 +1087,33 @@ export function addInstancedAshForest({
     return { batches: [], setQuality() {} };
   }
 
-  // Partition records deterministically across `variantCount` seed variants so adjacent trees
-  // have genuine organic branching variations while preserving the exact Structured Ash species table
-  const buckets = Array.from({ length: variantCount }, () => []);
+  // Auto-split large spatial corridors (>150m span) into 2 spatial zones for tighter frustum culling & distance LOD!
+  let zMinAll = Infinity, zMaxAll = -Infinity;
+  for (let i = 0; i < records.length; i++) {
+    const z = records[i].z;
+    if (z < zMinAll) zMinAll = z;
+    if (z > zMaxAll) zMaxAll = z;
+  }
+  const splitSpatial = records.length > 48 && (zMaxAll - zMinAll) > 150.0;
+  const zMid = 0.5 * (zMinAll + zMaxAll);
+  const zoneCount = splitSpatial ? 2 : 1;
+
+  // Partition records deterministically across spatial zones x `variantCount` seed variants
+  const buckets = Array.from({ length: variantCount * zoneCount }, () => []);
   for (let i = 0; i < records.length; i++) {
     const r = records[i];
+    const zIdx = splitSpatial && r.z < zMid ? 1 : 0;
     const vIdx = Math.abs(Math.floor((r.seed ?? (i * 0.37)) * 9973) + i) % variantCount;
-    buckets[vIdx].push(r);
+    buckets[zIdx * variantCount + vIdx].push(r);
   }
 
   const batches = [];
   const dummy = new THREE.Object3D();
 
-  for (let v = 0; v < variantCount; v++) {
-    const list = buckets[v];
+  for (let bIdx = 0; bIdx < buckets.length; bIdx++) {
+    const list = buckets[bIdx];
     if (!list.length) continue;
+    const v = bIdx % variantCount;
 
     const compiled = getCompiledAshVariant(preset, v);
     const unitH = compiled.maxHeight || ASH_UNIT_HEIGHT;
@@ -1127,6 +1179,60 @@ export function addInstancedAshForest({
     leafInst.boundingSphere = leafGeo.boundingSphere.clone();
     branchInst.frustumCulled = true;
     leafInst.frustumCulled = true;
+
+    // Build lossless height-matched mid/far LOD geometries for heavy hero/mid Ash tree batches!
+    let midBranch = null;
+    let midLeaf = null;
+    let farBranch = null;
+    let farLeaf = null;
+    if (preset === ashMedium || preset === ashCompactOrchard) {
+      const compMid = getCompiledAshVariant(ashMidForest, v % 3);
+      const midScale = unitH / (compMid.maxHeight || ASH_UNIT_HEIGHT);
+      midBranch = makeScaledAshLodGeo(compMid.branchGeometry, midScale, tintAttrB, branchGeo.boundingSphere);
+      midLeaf = makeScaledAshLodGeo(compMid.leafGeometry, midScale, tintAttrL, leafGeo.boundingSphere);
+
+      const compFar = getCompiledAshVariant(ashFarCanopy, v % 2);
+      const farScale = unitH / (compFar.maxHeight || ASH_UNIT_HEIGHT);
+      farBranch = makeScaledAshLodGeo(compFar.branchGeometry, farScale, tintAttrB, branchGeo.boundingSphere);
+      farLeaf = makeScaledAshLodGeo(compFar.leafGeometry, farScale, tintAttrL, leafGeo.boundingSphere);
+      if (disposables) disposables.push(midBranch, midLeaf, farBranch, farLeaf);
+      _ashLodBatches.push({
+        branchInst,
+        leafInst,
+        center: center.clone(),
+        radius,
+        heroBranch: branchGeo,
+        heroLeaf: leafGeo,
+        midBranch,
+        midLeaf,
+        farBranch,
+        farLeaf,
+        midDist: 95.0,
+        farDist: 195.0,
+        curLod: 0,
+      });
+    } else if (preset === ashMidForest) {
+      const compFar = getCompiledAshVariant(ashFarCanopy, v % 2);
+      const farScale = unitH / (compFar.maxHeight || ASH_UNIT_HEIGHT);
+      farBranch = makeScaledAshLodGeo(compFar.branchGeometry, farScale, tintAttrB, branchGeo.boundingSphere);
+      farLeaf = makeScaledAshLodGeo(compFar.leafGeometry, farScale, tintAttrL, leafGeo.boundingSphere);
+      if (disposables) disposables.push(farBranch, farLeaf);
+      _ashLodBatches.push({
+        branchInst,
+        leafInst,
+        center: center.clone(),
+        radius,
+        heroBranch: branchGeo,
+        heroLeaf: leafGeo,
+        midBranch: null,
+        midLeaf: null,
+        farBranch,
+        farLeaf,
+        midDist: 9999.0,
+        farDist: 175.0,
+        curLod: 0,
+      });
+    }
 
     group.add(branchInst, leafInst);
     if (disposables) {

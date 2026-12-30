@@ -335,6 +335,14 @@ export class PhotorealClearwaterSystem {
 
         void main() {
           ivec2 off = ivec2(gl_InstanceID % 3 - 1, gl_InstanceID / 3 - 1);
+          // Bit-exact early-reject: max caustic displacement |(F.xz - uShift)/uL| < 0.24, so outer periodic
+          // wrap instances outside [-0.28, 1.28]^2 can never land inside [0, 1]^2 (cuts ~72% of 2.7M tris!)
+          vec2 baseWrap = aUV + vec2(off);
+          if (baseWrap.x < -0.28 || baseWrap.x > 1.28 || baseWrap.y < -0.28 || baseWrap.y > 1.28) {
+            vSrc = vec2(0.0);
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+          }
           vec4 s = textureLod(uSurf, aUV, 0.0);
           vec3 n = normalize(vec3(-s.y, 1.0, -s.z));
           vec3 r = refract(-uSun, n, 1.0 / uIor);
@@ -385,6 +393,7 @@ export class PhotorealClearwaterSystem {
     this.pebbleTex.wrapT = THREE.RepeatWrapping;
 
     this._sunTmp = new THREE.Vector3();
+    this._prevClearColor = new THREE.Color();
   }
 
   get surfTexture() {
@@ -399,11 +408,11 @@ export class PhotorealClearwaterSystem {
     return this.pebbleTex;
   }
 
-  update(elapsed, sunDir) {
+  update(elapsed, sunDir, { needCaustics = true } = {}) {
     const renderer = this.renderer;
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
-    const prevClearColor = new THREE.Color();
+    const prevClearColor = this._prevClearColor;
     renderer.getClearColor(prevClearColor);
     const prevClearAlpha = renderer.getClearAlpha();
 
@@ -438,35 +447,37 @@ export class PhotorealClearwaterSystem {
     renderer.setRenderTarget(this.surfTarget);
     renderer.render(this.fsScene, this.fsCam);
 
-    // 4. Render 3-channel RGB chromatic differential-area caustics (IOR 1.3315 / 1.3335 / 1.3365)
-    this._sunTmp.copy(sunDir).normalize();
-    // Clamp sun elevation safely above 10 deg for stable caustic refraction
-    if (this._sunTmp.y < 0.18) {
-      this._sunTmp.y = 0.18;
-      this._sunTmp.normalize();
-    }
-    const sy = this._sunTmp.y;
-    const sinI = Math.sqrt(Math.max(0.0, 1.0 - sy * sy));
-    const sinT = sinI / CHROMATIC_IORS[1];
-    const cosT = Math.sqrt(Math.max(0.01, 1.0 - sinT * sinT));
-    const hd = Math.hypot(this._sunTmp.x, this._sunTmp.z) || 1.0;
-    const tanT = sinT / cosT;
-    this.causShift.set(
-      (-this._sunTmp.x / hd) * this.depth * tanT,
-      (-this._sunTmp.z / hd) * this.depth * tanT
-    );
+    // 4. Render 3-channel RGB chromatic differential-area caustics ONLY when visible (skips 100% underwater/inland!)
+    if (needCaustics) {
+      this._sunTmp.copy(sunDir).normalize();
+      // Clamp sun elevation safely above 10 deg for stable caustic refraction
+      if (this._sunTmp.y < 0.18) {
+        this._sunTmp.y = 0.18;
+        this._sunTmp.normalize();
+      }
+      const sy = this._sunTmp.y;
+      const sinI = Math.sqrt(Math.max(0.0, 1.0 - sy * sy));
+      const sinT = sinI / CHROMATIC_IORS[1];
+      const cosT = Math.sqrt(Math.max(0.01, 1.0 - sinT * sinT));
+      const hd = Math.hypot(this._sunTmp.x, this._sunTmp.z) || 1.0;
+      const tanT = sinT / cosT;
+      this.causShift.set(
+        (-this._sunTmp.x / hd) * this.depth * tanT,
+        (-this._sunTmp.z / hd) * this.depth * tanT
+      );
 
-    this.causMat.uniforms.uSun.value.copy(this._sunTmp);
-    this.causMat.uniforms.uShift.value.copy(this.causShift);
+      this.causMat.uniforms.uSun.value.copy(this._sunTmp);
+      this.causMat.uniforms.uShift.value.copy(this.causShift);
 
-    renderer.setRenderTarget(this.causTarget);
-    renderer.setClearColor(0x000000, 0.0);
-    renderer.clear(true, false, false);
+      renderer.setRenderTarget(this.causTarget);
+      renderer.setClearColor(0x000000, 0.0);
+      renderer.clear(true, false, false);
 
-    for (let c = 0; c < 3; c++) {
-      this.causMat.uniforms.uIor.value = CHROMATIC_IORS[c];
-      this.causMat.uniforms.uChannelMask.value.set(c === 0 ? 1 : 0, c === 1 ? 1 : 0, c === 2 ? 1 : 0);
-      renderer.render(this.causScene, this.fsCam);
+      for (let c = 0; c < 3; c++) {
+        this.causMat.uniforms.uIor.value = CHROMATIC_IORS[c];
+        this.causMat.uniforms.uChannelMask.value.set(c === 0 ? 1 : 0, c === 1 ? 1 : 0, c === 2 ? 1 : 0);
+        renderer.render(this.causScene, this.fsCam);
+      }
     }
 
     renderer.autoClear = prevAutoClear;

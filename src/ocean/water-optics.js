@@ -461,6 +461,18 @@ export class DifferentialCausticsPass {
         out vec2 vNew;
 
         void main() {
+          // Bit-exact early-reject for outer 3x3 wrap instances that cannot land inside [-1, 1]^2
+          int iid = gl_InstanceID;
+          float ix = float((iid % 3) - 1) * 2.0;
+          float iy = float((iid / 3) - 1) * 2.0;
+          vec2 baseNdc = position.xy + vec2(ix, iy);
+          if (abs(baseNdc.x) > 1.55 || abs(baseNdc.y) > 1.55) {
+            vOld = vec2(0.0);
+            vNew = vec2(0.0);
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+          }
+
           vec2 uv01 = position.xy * 0.5 + 0.5;
           vec2 worldXZ = uv01 * uTile;
 
@@ -482,10 +494,6 @@ export class DifferentialCausticsPass {
           vOld = oldPos;
           vNew = newPos;
 
-          // 3x3 wrap instances so rays refracting across tile boundaries wrap seamlessly
-          int iid = gl_InstanceID;
-          float ix = float((iid % 3) - 1) * 2.0;
-          float iy = float((iid / 3) - 1) * 2.0;
           vec2 ndc = (centered / uTile) * 2.0 - 1.0 + vec2(ix, iy);
           gl_Position = vec4(ndc, 0.0, 1.0);
         }
