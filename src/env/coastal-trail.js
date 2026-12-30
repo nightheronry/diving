@@ -1102,8 +1102,9 @@ export function compileCoastalTrail(sharedUniforms) {
   const disposables = [];
   const instancedSets = [];
 
-  function addInstanced(geo, mat, items) {
+  function addInstanced(baseGeo, mat, items) {
     if (!items.length) return;
+    const geo = baseGeo.clone();
     const mesh = new THREE.InstancedMesh(geo, mat, items.length);
     const dummy = new THREE.Object3D();
     const tints = new Float32Array(items.length * 4);

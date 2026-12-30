@@ -1047,6 +1047,8 @@ function createBeachWaterMaterial(sharedUniforms, beachUniforms) {
       out vec4 vMatState;  // (wet, film, qx, qz)
       out float vDomain;
       out vec4 vClipPos;
+      out vec3 vModelAxisX;
+      out vec3 vModelAxisZ;
 
       vec3 evalRipple(vec2 p, float depth, float camDist) {
         float fade = ss(0.025, 0.28, depth) * (1.0 - ss(45.0, 140.0, camDist)) * uBeachStrength;
@@ -1090,6 +1092,8 @@ function createBeachWaterMaterial(sharedUniforms, beachUniforms) {
         vMatState = matF;
         vDomain = dom;
         vClipPos = projectionMatrix * viewMatrix * wp;
+        vModelAxisX = normalize(mat3(modelMatrix)[0]);
+        vModelAxisZ = normalize(mat3(modelMatrix)[2]);
         gl_Position = vClipPos;
       }
     `,
@@ -1105,6 +1109,8 @@ function createBeachWaterMaterial(sharedUniforms, beachUniforms) {
       in vec4 vMatState;
       in float vDomain;
       in vec4 vClipPos;
+      in vec3 vModelAxisX;
+      in vec3 vModelAxisZ;
       layout(location = 0) out vec4 fragColor;
 
       vec3 reconstructWorldPos(vec2 uv, float depth01) {
@@ -1133,7 +1139,7 @@ function createBeachWaterMaterial(sharedUniforms, beachUniforms) {
           (-vLocalSlope.y + micro.y) * normalFade
         ));
         // Rotate fluid-connected normal from beach local frame into world space
-        vec3 N = normalize(mat3(modelMatrix) * localN);
+        vec3 N = normalize(vModelAxisX * localN.x + vec3(0.0, localN.y, 0.0) + vModelAxisZ * localN.z);
         vec3 V = normalize(uCamPos - vWPos);
         float ndv = clamp(dot(N, V), 0.015, 1.0);
         float fresnel = 0.021 + 0.979 * pow(1.0 - ndv, 5.0);

@@ -10,8 +10,8 @@ varying vec4 vRogue;
 varying vec4 vClipPos;
 uniform sampler2D uWhale, uJellies, uRuins;
 uniform vec4 uEncounter;
-// Unified Diving World Refraction, Interactive Ripples & Photoreal Clearwater Optics Uniforms
-uniform sampler2D uRefractTex, uRefractDepth, uRippleTex, uWaterTex;
+// Unified Diving World Refraction, Interactive Ripples & Photoreal Clearwater Optics Uniforms (<=16 fragment samplers!)
+uniform sampler2D uRefractTex, uRefractDepth, uRippleTex;
 uniform sampler2D uPhotoSurf, uPhotoCaus, uPhotoPeb;
 uniform vec2 uRippleCenter, uPhotoCausShift;
 uniform float uRippleSize, uPhotoRes;
@@ -430,9 +430,16 @@ void main() {
       float photoVar = max(pAMip.w - dot(pAMip.yz, pAMip.yz), 0.0)
                      + 0.01 * max(pBMip.w - dot(pBMip.yz, pBMip.yz), 0.0);
 
-      // Blend photoreal gravity-capillary facets with gentle open-sea breathing swells & boat/diver ripples
+      // Blend photoreal C2 cubic B-spline gravity-capillary facets (0..40m) with smooth 3D ocean swells (mid/far field)
+      // Note: photoSlope = (+dh/dx, +dh/dz) whereas n0/n1/n2/ripSlope = (-dh/dx, -dh/dz), so subtract n0/n1/n2 to align signs!
       float calmCapW = mix(1.0, mix(0.62, 0.32, uForestDrive), riverMask);
-      vec2 calmSlope = photoSlope * (1.22 * calmCapW) + (n0 * 0.16 + n1 * 0.12) * riverCalm + ripSlope * 0.88 + churn * (n1 * 0.35 + n2 * 0.55);
+      float farSwell = smoothstep(26.0, 96.0, dist);
+      vec2 macroSwell = (
+        n0 * mix(0.15, 0.46, farSwell) +
+        n1 * mix(0.11, 0.36, farSwell) +
+        n2 * (0.15 * smoothstep(58.0, 145.0, dist))
+      ) * riverCalm;
+      vec2 calmSlope = photoSlope * (1.20 * calmCapW) - macroSwell - ripSlope * 0.88 - churn * (n1 * 0.35 + n2 * 0.55);
       vec3 calmN = normalize(vec3(-calmSlope.x, 1.0, -calmSlope.y));
       float cNoV = dot(calmN, eye);
       if (cNoV < 0.02) {
@@ -441,7 +448,9 @@ void main() {
       }
 
       float F = dielectricFresnel(cNoV, 1.0, IOR_W).x;
-      vec3 reflDir = reflect(-eye, calmN);
+      // Gently pre-filter mirror normal with distance so far reflections stay silky liquid glass without speckle!
+      vec3 reflN = normalize(mix(calmN, vec3(0.0, 1.0, 0.0), smoothstep(16.0, 90.0, dist) * 0.36 * (1.0 - riverMask)));
+      vec3 reflDir = reflect(-eye, reflN);
       reflDir.y = max(abs(reflDir.y), 0.012);
       vec3 normRefl = normalize(reflDir);
       vec3 calmMirror = applyVolCloudEnv(calmSkyRadiance(normRefl), normRefl) * mix(0.84, 1.0, clamp(uForestDrive + uCoastalTrail, 0.0, 1.0));
@@ -504,10 +513,11 @@ void main() {
       vec3 photoSigT = photoSigA + photoSigS;
       vec3 sigT = mix(photoSigT, mix(vec3(0.62, 0.26, 0.34), vec3(0.95, 0.52, 0.44), uForestDrive), riverMask);
 
-      // True 1:1 physical optical depth in shallow coastal water (<2.0m), compressed over deeper reef/shelf
-      // so foreground pebbles, coral heads, whales & electric chromatic caustics stay razor-sharp & rich deep-emerald!
-      float optPath = waterPath < 1.85 ? waterPath : (1.85 + (waterPath - 1.85) * 0.12);
-      float optDepth = depthHere < 1.55 ? depthHere : (1.55 + (depthHere - 1.55) * 0.11);
+      // True 1:1 physical optical depth in shallow coastal water (<2.0m), crystal-clear over mid-reef (<11m)
+      // for submerged pebbles, coral crowns & electric chromatic caustics, and natural abyssal extinction past 11m!
+      float deepExtra = max(0.0, depthHere - 11.0) * 0.38;
+      float optPath = (waterPath < 1.85 ? waterPath : (1.85 + (waterPath - 1.85) * 0.145)) + deepExtra;
+      float optDepth = (depthHere < 1.55 ? depthHere : (1.55 + (depthHere - 1.55) * 0.125)) + deepExtra * 0.55;
       float lapLens = clamp(1.0 / (1.0 + 0.12 * optDepth * ripLap), 0.45, 3.0);
 
       vec3 underSurface = sceneUnder;
@@ -542,8 +552,8 @@ void main() {
           // Exact photoreal-water.js pebble bed irradiance with razor-sharp relief-shifted 3-IOR chromatic caustics!
           vec2 cuvP = (bedXZ - uPhotoCausShift + sunT.xz / sunTy * (hgt - 0.35) * 0.05) / PHOTO_L;
           vec3 causP = texture2D(uPhotoCaus, cuvP, 0.65).rgb * lapLens;
-          float aoP = mix(0.50, 1.0, smoothstep(0.08, 0.42, hgt));
-          vec3 EsunP = sunRad * Ts * exp(-photoSigT * (optDepth * 0.68) / sunTy) * causP * sunTy * mix(0.75, 1.0, aoP);
+          float aoP = mix(0.56, 1.0, smoothstep(0.08, 0.42, hgt));
+          vec3 EsunP = sunRad * 1.16 * Ts * exp(-photoSigT * (optDepth * 0.64) / sunTy) * causP * sunTy * mix(0.78, 1.0, aoP);
           vec3 skyIrrP = vec3(0.62, 0.70, 0.78) * PI_C * 0.20;
           vec3 EskyP = skyIrrP * exp(-(photoSigA + 0.4 * photoSigS) * optDepth * 1.25) * aoP;
           vec3 Lpeb = (alb / PI_C) * (EsunP + EskyP);
@@ -574,9 +584,9 @@ void main() {
       const float hgG = 0.80;
       float ph = (1.0 - hgG * hgG) / (4.0 * PI_C * pow(max(1.0 + hgG * hgG - 2.0 * hgG * cosS, 0.04), 1.5));
       vec3 skyIrr = vec3(0.56, 0.66, 0.76) * PI_C * 0.18;
-      vec3 Lmid = sunRad * Ts * exp(-photoSigT * optDepth * 0.55 / sunTy) * (ph + 0.020)
-                + skyIrr * exp(-photoSigA * optDepth * 0.65) / (4.0 * PI_C);
-      vec3 photoInscatter = (photoSigS / photoSigT) * Lmid * (1.0 - Tv) * 1.48;
+      vec3 Lmid = sunRad * Ts * exp(-photoSigT * optDepth * 0.52 / sunTy) * (ph + 0.022)
+                + skyIrr * exp(-photoSigA * optDepth * 0.62) / (4.0 * PI_C);
+      vec3 photoInscatter = (photoSigS / photoSigT) * Lmid * (1.0 - Tv) * 1.62;
 
       vec3 coastSeaDeep = mix(vec3(0.016, 0.036, 0.082), vec3(0.042, 0.064, 0.118), smoothstep(0.0, 0.65, cNoV));
       vec3 riverJade = mix(vec3(0.008, 0.068, 0.058), vec3(0.018, 0.138, 0.105), smoothstep(0.0, 0.65, cNoV));
@@ -629,9 +639,13 @@ void main() {
         sunGlint += (vec3(2.2, 1.45, 0.65) * cPath + vec3(4.8, 3.6, 1.75) * cCore) * uCoastalTrail;
       }
 
-      float baseF = mix(F, clamp(F * 1.28 + 0.12, 0.0, 0.94), uCoastalTrail);
-      float riverFres = mix(baseF, clamp(F * mix(1.18, 1.55, uForestDrive) + mix(0.08, 0.22, uForestDrive), 0.0, 0.96), riverMask);
-      vec3 cWater = mix(underCalm, calmMirror, riverFres) * (1.0 - 0.55 * shipShadow) + sunGlint;
+      // Preserve 100% pure glass dielectric Fresnel in close crystal shallows, while lifting mid/far steep-angle sheen!
+      float farSheen = smoothstep(14.0, 58.0, dist) * 0.036;
+      float effF = clamp(F + (1.0 - F) * (farSheen + 0.22 * photoVar * smoothstep(12.0, 48.0, dist)), 0.0, 0.98);
+      float baseF = mix(effF, clamp(effF * 1.32 + 0.15, 0.0, 0.95), uCoastalTrail);
+      float riverFres = mix(baseF, clamp(effF * mix(1.18, 1.55, uForestDrive) + mix(0.08, 0.22, uForestDrive), 0.0, 0.96), riverMask);
+      float swellShade = 0.94 + 0.10 * sat(dot(calmN, activeSun));
+      vec3 cWater = mix(underCalm * swellShade, calmMirror, riverFres) * (1.0 - 0.55 * shipShadow) + sunGlint;
 
       // Warm lantern & mountain tunnel portal reflections on calm valley creek water
       if (riverMask > 0.05) {
@@ -681,9 +695,9 @@ void main() {
   if (uwCam > 0.001) {
     vec3 incident = -eye;
     float fl = 1.0 - smoothstep(48.0, 220.0, dist);
-    // Multi-octave animated Snell surface ripples so underwater ceiling always dances with diamond sunlight!
-    vec2 wRipA = texture2D(uWaterTex, vWorld.xz / 13.0 + vec2(uTime * 0.012, -uTime * 0.009)).ba;
-    vec2 wRipB = texture2D(uWaterTex, vWorld.zx / 4.7 + vec2(-uTime * 0.018, uTime * 0.014) + 0.2).ba;
+    // Multi-octave animated Snell surface ripples from live gravity-capillary FFT + JONSWAP ripples (zero extra texture unit!)
+    vec2 wRipA = texture2D(uPhotoSurf, vWorld.xz / 4.6).yz * 1.35;
+    vec2 wRipB = (texture2D(uN2, vWorld.zx / 5.97 + vec2(-uTime * 0.018, uTime * 0.014) + 0.2).rg - 0.5) * 1.45;
     vec2 uwS = (wRipA * 0.62 + wRipB * 0.44 + slope * mix(0.65, 0.85, uStormMix)) * fl;
     vec3 nUw = normalize(vec3(-uwS.x * 0.78, -1.0, -uwS.y * 0.78));
 

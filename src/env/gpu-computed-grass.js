@@ -961,7 +961,7 @@ export function createWorldGpuGrassField({
       qualityTier === 'tv' ? 0.24 :
       qualityTier === 'low' ? 0.46 :
       qualityTier === 'mid' ? 0.74 : 1.0;
-    instGeo.instanceCount = activeCount > 0 ? Math.max(64, Math.min(activeCount, Math.floor(activeCount * mult))) : 0;
+    instGeo.instanceCount = activeCount > 0 ? Math.min(activeCount, Math.max(1, Math.floor(activeCount * mult))) : 0;
   }
 
   const field = {

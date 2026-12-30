@@ -3412,8 +3412,9 @@ export function compileForestRiverValley(sharedUniforms) {
   disposables.push(ashMats.barkMat, ashMats.leafMat);
   const ashScalers = [];
 
-  function addInstancedSet(geo, mat, placements) {
+  function addInstancedSet(baseGeo, mat, placements) {
     if (!placements.length) return;
+    const geo = baseGeo.clone();
     const mesh = new THREE.InstancedMesh(geo, mat, placements.length);
     const dummy = new THREE.Object3D();
     const tints = new Float32Array(placements.length * 4);

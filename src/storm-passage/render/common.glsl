@@ -19,7 +19,10 @@ vec4 sampleVolCloudEnv(vec3 rd) {
 vec3 applyVolCloudEnv(vec3 skyCol, vec3 rd) {
   if (uVolCloudsActive < 0.5) return skyCol;
   vec4 vc = sampleVolCloudEnv(rd);
-  return skyCol * (1.0 - vc.a) + vc.rgb;
+  // Soft-shoulder compress pre-exposed HDR cloud hemisphere radiance into physical sky albedo range
+  // so reflected clouds glide across calm water naturally without washing out emerald-turquoise water!
+  vec3 softCloud = (vc.rgb * 0.46) / (vec3(1.0) + vc.rgb * 0.48);
+  return skyCol * (1.0 - vc.a * 0.68) + softCloud * 0.78;
 }
 const vec3 whiteFlash = vec3(.69, .82, 1.);
 const vec3 incandescent = vec3(1., .316, .041);
