@@ -10,6 +10,7 @@ import {
 } from './env/medium.js';
 import { PhotorealClearwaterSystem } from './ocean/photoreal-clearwater.js';
 import { DiffractionGlarePass } from './ocean/diffraction-glare.js';
+import { VolumetricCloudsSystem } from './env/volumetric-clouds.js';
 import {
   buildTerrainAsync,
   createSolidMaterial,
@@ -20,6 +21,11 @@ import { createMarineSnowSystem } from './env/marine-snow.js';
 import { spawnSeabedDetritusAsync } from './env/seabed-detritus.js';
 import { createStormPassageUnified } from './storm-passage/unified-bridge.ts';
 import { createHumpbackWhaleRig } from './env/humpback-whale.js';
+import {
+  getRiverMouthBeachViewpoint,
+  isInsideRiverMouthBeach,
+} from './env/river-mouth-beach-core.js';
+import { updateAllGpuGrassFields, setAllGpuGrassQuality } from './env/gpu-computed-grass.js';
 
 // ============================================================================
 // Boot Loader UI Helpers (Non-Blocking Web Worker + Chunked Startup)
@@ -111,12 +117,26 @@ let waterHeightfield = null;
 let differentialCaustics = null;
 let photorealClearwater = null;
 let diffractionGlare = null;
+let volumetricClouds = null;
 const _clearwaterSun = new THREE.Vector3();
+const _STORM_LIGHT_DIR = new THREE.Vector3(-0.18, 0.21, -1.0).normalize();
+const _cloudWeatherState = {
+  storm: 0,
+  forestDrive: 0,
+  coastalTrail: 0,
+  lightning: 0,
+  airSunDir: AIR_SUN_DIR,
+  fdSunDir: new THREE.Vector3(-0.4702, 0.0993, -0.8769).normalize(),
+  ctSunDir: new THREE.Vector3(-0.6200, 0.1450, 0.7711).normalize(),
+  stormLightDir: _STORM_LIGHT_DIR,
+  boltDir: new THREE.Vector3(0, 0.3, -1).normalize(),
+};
 let abyssalOceanMat = null;
 let backdropMesh = null;
 let oceanMesh = null;
 let oceanAudio = null;
 let okinawaCreek = null;
+let riverMouthBeach = null;
 let forestRiverValley = null;
 let forestDriveCar = null;
 let coastalTrail = null;
@@ -333,6 +353,7 @@ function createTargets(w, h) {
   if (oceanCinema) oceanCinema.resize(halfW, halfH);
   if (vessel) vessel.resize(renderW, renderH);
   if (diffractionGlare) diffractionGlare.resize(renderW, renderH);
+  if (volumetricClouds) volumetricClouds.resize(renderW, renderH);
 
   let mw = halfW;
   let mh = halfH;
@@ -633,6 +654,11 @@ const postUniforms = {
   uPiscineTanHalfFov: { value: Math.tan(THREE.MathUtils.degToRad(31)) },
   uForestSunUV: { value: new THREE.Vector2(0.34, 0.56) },
   uForestSunVis: { value: 0.0 },
+  uForestFieldCos: { value: 1.0 },
+  uForestFieldSin: { value: 0.0 },
+  uForestFieldDir: { value: new THREE.Vector2(1.0, 0.0) },
+  uForestFlareStrength: { value: 1.0 },
+  uForestFlareMix: { value: 1.0 },
   uCoastalSunUV: { value: new THREE.Vector2(0.32, 0.72) },
   uCoastalSunVis: { value: 0.0 },
 };
@@ -673,6 +699,12 @@ const postMat = new THREE.ShaderMaterial({
     uniform float uPiscineTanHalfFov;
     uniform vec2 uForestSunUV;
     uniform float uForestSunVis;
+    uniform float uForestFieldCos;
+    uniform float uForestFieldSin;
+    uniform vec2 uForestFieldDir;
+    uniform float uForestFlareStrength;
+    uniform float uForestFlareMix;
+    uniform float uTunnelDark;
     uniform vec2 uCoastalSunUV;
     uniform float uCoastalSunVis;
 
@@ -866,46 +898,299 @@ const postMat = new THREE.ShaderMaterial({
       return mix(c, filtered, 0.71 * smoothstep(0.055, 0.24, width));
     }
 
-    // Direct port of ammosu/forest-drive-bench (lens.glsl solarStreak() + ghosts() + resolve.comp tone()!)
-    float fdLineLobe(float y, float width) {
-      float px = max(uSceneTexel.x, 0.0004);
-      float fp = sqrt(width * width + 0.49 * px * px);
-      return exp(-(y * y) / max(fp * fp, 1e-8)) * (width / max(fp, 1e-5));
+    // ============================================================================
+    // Filmic HDR Lens Flare & Sunset Print Compositor (threejs-procedural-vfx/filmic-lens-flare)
+    // Replaces hardcoded Forest Drive afterglow/streak with HDR emitter extraction,
+    // 4 radial highlight ghosts, finite field-angle-deformed pupil families, spectral
+    // pupil dispersion ring, 8-ray aperture star, localized bloom, veiling glare & film response.
+    // ============================================================================
+    float fdGaussian(float x, float falloff) {
+      return exp(-x * x * falloff);
     }
 
-    vec3 evalForestAnamorphicFlare(vec2 uv, float vis) {
-      if (vis < 0.002) return vec3(0.0);
-      float aspect = uPiscineAspect;
-      vec2 q = (uv - uForestSunUV) * vec2(1.0, 1.0 / max(aspect, 0.5));
-      vec2 src = (uForestSunUV - 0.5) * vec2(1.0, 1.0 / max(aspect, 0.5));
-      float t = abs(q.x);
-      float curve = src.y * q.x * (0.011 - 0.024 * q.x);
-      float y = q.y + curve;
-      float focus = 0.90 + 0.14 * clamp(length(src) * 2.2, 0.0, 1.0);
-      float endFade = 1.0 - smoothstep(0.18, 0.85, t);
-      float spread = 1.0 - 0.42 * smoothstep(0.05, 0.45, t);
-      float fall = exp(-t * (2.6 + t * 1.15)) * (0.34 + 0.66 * endFade);
+    float fdRayGaussian(float x, float falloff, float minWidth) {
+      float baseVar = 1.0 / max(falloff, 1e-4);
+      float effVar = baseVar + 0.55 * minWidth * minWidth;
+      return exp(-(x * x) / max(effVar, 1e-8)) * sqrt(baseVar / max(effVar, 1e-8));
+    }
 
-      // Exact razor-thin horizontal sapphire-blue cylindrical anamorphic streak (lens.glsl lines 48-55!)
-      float core = fdLineLobe(y, (0.00055 + 0.00040 * spread) * focus);
-      float blue = fdLineLobe(y + 0.00014, (0.0012 + 0.0015 * spread) * focus);
-      float wing = fdLineLobe(y + 0.00042, (0.0028 + 0.0038 * spread) * focus);
-      float broad = fdLineLobe(y, 0.011 * focus);
-      float amber = fdLineLobe(y - 0.00048, 0.0010 * focus);
-      vec3 streak = vec3(0.32, 0.64, 1.25) * core * 1.45
-        + vec3(0.06, 0.28, 0.92) * blue * 1.35
-        + vec3(0.022, 0.095, 0.34) * wing
-        + vec3(0.018, 0.036, 0.11) * broad
-        + vec3(0.62, 0.30, 0.09) * amber * exp(-t * 9.0);
+    float fdEllipse(vec2 suv, vec2 center, float rx, float ry, float aspect) {
+      float dx = (suv.x - center.x) * aspect / rx;
+      float dy = (suv.y - center.y) / ry;
+      return exp(-(dx * dx + dy * dy));
+    }
 
-      // Golden solar radial halo + subtle chromatic anamorphic ghosts
-      float r = length(q);
-      vec3 halo = vec3(0.56, 0.26, 0.068) * (exp(-r * 12.0) * 0.85 + 0.55 * exp(-r * 34.0));
-      vec2 ghostPos = (uv - 0.5) * vec2(1.0, 1.0 / max(aspect, 0.5));
-      float g1 = exp(-pow(length((ghostPos + src * 0.62) / vec2(0.045, 0.058)), 2.0));
-      float g2 = exp(-pow(length((ghostPos + src * 1.15) / vec2(0.026, 0.035)), 2.0));
-      vec3 ghostCol = vec3(0.045, 0.11, 0.16) * g1 + vec3(0.11, 0.055, 0.032) * g2;
-      return (streak * fall + halo + ghostCol) * vis;
+    vec2 fdGhostPos(vec2 src, float t) {
+      return mix(src, vec2(0.5, 0.5), t);
+    }
+
+    vec2 fdOpticalAxis(vec2 src, float aspect) {
+      vec2 raw = vec2((0.5 - src.x) * aspect, 0.5 - src.y);
+      return raw / max(length(raw), 1e-5);
+    }
+
+    float fdOrientedEllipticalRing(
+      vec2 suv,
+      vec2 ringCenter,
+      vec2 radialDir,
+      float radialRadius,
+      float tangentRadius,
+      float width,
+      float aspect
+    ) {
+      vec2 tangent = vec2(-radialDir.y, radialDir.x);
+      vec2 rel = vec2((suv.x - ringCenter.x) * aspect, suv.y - ringCenter.y);
+      float qr = dot(rel, radialDir) / radialRadius;
+      float qt = dot(rel, tangent) / tangentRadius;
+      float q = length(vec2(qr, qt));
+      float e = (q - 1.0) / width;
+      return exp(-e * e);
+    }
+
+    float fdOrientedEllipse(
+      vec2 suv,
+      vec2 ellipseCenter,
+      vec2 radialDir,
+      float radialRadius,
+      float tangentRadius,
+      float aspect
+    ) {
+      vec2 tangent = vec2(-radialDir.y, radialDir.x);
+      vec2 rel = vec2((suv.x - ellipseCenter.x) * aspect, suv.y - ellipseCenter.y);
+      float qr = dot(rel, radialDir) / radialRadius;
+      float qt = dot(rel, tangent) / tangentRadius;
+      return exp(-(qr * qr + qt * qt));
+    }
+
+    float fdFieldPupilEllipse(vec2 suv, vec2 ghostCenter, vec2 radialDir, float baseRadius, float aspect) {
+      float projectedRadial = baseRadius * max(uForestFieldCos, 0.34);
+      return fdOrientedEllipse(suv, ghostCenter, radialDir, projectedRadial, baseRadius, aspect);
+    }
+
+    float fdFieldPupilRing(vec2 suv, vec2 ghostCenter, vec2 radialDir, float baseRadius, float width, float aspect) {
+      float projectedRadial = baseRadius * max(uForestFieldCos, 0.34);
+      return fdOrientedEllipticalRing(suv, ghostCenter, radialDir, projectedRadial, baseRadius, width, aspect);
+    }
+
+    float fdAxisEllipse(vec2 suv, vec2 center, vec2 axis, float longRadius, float shortRadius, float aspect) {
+      vec2 rel = vec2((suv.x - center.x) * aspect, suv.y - center.y);
+      float alongRaw = dot(rel, axis);
+      float along = alongRaw / longRadius;
+      vec2 perpVec = rel - axis * alongRaw;
+      float across = length(perpVec) / shortRadius;
+      return exp(-(along * along + across * across));
+    }
+
+    float fdHotAt(vec2 wuv) {
+      float bx = smoothstep(0.002, 0.024, wuv.x) * (1.0 - smoothstep(0.976, 0.998, wuv.x));
+      float by = smoothstep(0.002, 0.024, wuv.y) * (1.0 - smoothstep(0.976, 0.998, wuv.y));
+      float border = bx * by;
+      if (border <= 1e-4) return 0.0;
+      float skyMask = smoothstep(0.9985, 0.9998, texture(uSceneDepth, wuv).r);
+      if (skyMask <= 1e-4) return 0.0;
+      vec3 c = texture(uSceneTex, wuv).rgb;
+      if (any(isnan(c)) || any(isinf(c))) return 0.0;
+      float l = dot(max(c, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+      float gate = smoothstep(4.0, 18.0, l);
+      return gate * (clamp(l / 14.0, 0.0, 4.0) + 0.18) * skyMask * border;
+    }
+
+    vec2 fdRadialWarpUV(vec2 suv, float k) {
+      return vec2(0.5 + (suv.x - 0.5) / k, 0.5 + (suv.y - 0.5) / k);
+    }
+
+    vec3 fdRadialGhostRGB(vec2 suv, float k, float dispersion) {
+      return vec3(
+        fdHotAt(fdRadialWarpUV(suv, k - dispersion)),
+        fdHotAt(fdRadialWarpUV(suv, k)),
+        fdHotAt(fdRadialWarpUV(suv, k + dispersion))
+      );
+    }
+
+    // Multi-tap solar aperture depth transmittance so mountains, pine needles, bridge girders & cockpit roof occlude naturally
+    float evalForestSunOcclusion(vec2 sunUv, float aspect) {
+      float invAsp = 1.0 / max(aspect, 0.5);
+      float visAcc = step(0.9990, texture(uSceneDepth, clamp(sunUv, 0.002, 0.998)).r) * 2.0;
+      float wAcc = 2.0;
+      for (int i = 0; i < 6; i++) {
+        float a1 = float(i) * 1.04719755;
+        vec2 tap1 = clamp(sunUv + vec2(cos(a1) * invAsp, sin(a1)) * 0.013, 0.002, 0.998);
+        visAcc += step(0.9990, texture(uSceneDepth, tap1).r) * 1.2;
+        wAcc += 1.2;
+
+        float a2 = a1 + 0.52359878;
+        vec2 tap2 = clamp(sunUv + vec2(cos(a2) * invAsp, sin(a2)) * 0.030, 0.002, 0.998);
+        visAcc += step(0.9990, texture(uSceneDepth, tap2).r) * 0.8;
+        wAcc += 0.8;
+      }
+      return smoothstep(0.03, 0.68, visAcc / wAcc);
+    }
+
+    vec3 evalForestFilmicFlareLayer(vec2 suv, float sunVis, float aspect, out vec3 flareBloomOut) {
+      flareBloomOut = vec3(0.0);
+      float effMix = clamp(uForestFlareMix, 0.0, 1.0);
+      float effStrength = clamp(uForestFlareStrength, 0.0, 2.0);
+      if (sunVis < 0.001 || effMix < 0.001 || effStrength < 0.001) return vec3(0.0);
+
+      vec2 src = uForestSunUV;
+      vec2 center = vec2(0.5, 0.5);
+      vec2 p = vec2((suv.x - src.x) * aspect, suv.y - src.y);
+      float d = length(p);
+      vec2 radialDir = uForestFieldDir;
+      vec2 axisDir = fdOpticalAxis(src, aspect);
+
+      float core = fdGaussian(d, 820.0) * 9.4;
+      float nearGlow = fdGaussian(d, 92.0) * 2.20;
+      float midGlow = fdGaussian(d, 22.0) * 0.96;
+      float wideGlow = fdGaussian(d, 5.8) * 0.36;
+
+      float inwardVeil = fdAxisEllipse(suv, mix(src, center, 0.34), axisDir, 0.72, 0.27, aspect) * 0.52;
+      float sourceWash = fdEllipse(suv, mix(src, center, 0.19), 0.62, 0.44, aspect) * 0.32;
+      float amberFog = fdEllipse(suv, mix(src, center, 0.42) + vec2(-0.035, -0.010), 0.68, 0.31, aspect) * 0.19;
+      float redVeil = fdEllipse(suv, mix(src, center, 0.47) + vec2(-0.060, 0.010), 0.54, 0.24, aspect) * 0.115;
+
+      vec3 flare =
+          vec3(1.00, 0.90, 0.72) * core
+        + vec3(1.00, 0.42, 0.075) * nearGlow
+        + vec3(1.00, 0.24, 0.030) * midGlow
+        + vec3(1.00, 0.13, 0.015) * wideGlow
+        + vec3(1.00, 0.28, 0.045) * inwardVeil
+        + vec3(1.00, 0.22, 0.030) * sourceWash
+        + vec3(0.92, 0.20, 0.025) * amberFog
+        + vec3(0.62, 0.045, 0.025) * redVeil;
+
+      // 4 plate-derived chromatic radial ghosts from live HDR scene texture
+      flare += fdRadialGhostRGB(suv, -1.05, 0.010) * vec3(0.090, 0.078, 0.082)
+             + fdRadialGhostRGB(suv, -0.73, 0.007) * vec3(0.075, 0.068, 0.074)
+             + fdRadialGhostRGB(suv, -0.50, 0.0045) * vec3(0.055, 0.052, 0.060)
+             + fdRadialGhostRGB(suv, -0.31, 0.0030) * vec3(0.038, 0.036, 0.043);
+
+      // Finite calibrated pupil ghost families along optical axis
+      vec2 gTerminalA = fdGhostPos(src, 2.12);
+      vec2 gTerminalB = fdGhostPos(src, 2.28);
+      vec2 gCool = fdGhostPos(src, 1.84);
+      vec2 gWarm0 = fdGhostPos(src, 1.62);
+      vec2 gWarm1 = fdGhostPos(src, 1.48);
+      vec2 gBead0 = fdGhostPos(src, 1.34);
+      vec2 gBead1 = fdGhostPos(src, 1.23);
+      vec2 gBead2 = fdGhostPos(src, 1.15);
+      vec2 gBead3 = fdGhostPos(src, 1.08);
+      vec2 gBead4 = fdGhostPos(src, 1.03);
+
+      float terminalAOuter = fdFieldPupilEllipse(suv, gTerminalA, radialDir, 0.086, aspect);
+      float terminalAInner = fdFieldPupilEllipse(suv, gTerminalA, radialDir, 0.052, aspect);
+      float terminalAHalo  = fdFieldPupilEllipse(suv, gTerminalA, radialDir, 0.132, aspect);
+      float terminalBOuter = fdFieldPupilEllipse(suv, gTerminalB, radialDir, 0.102, aspect);
+      float terminalBInner = fdFieldPupilEllipse(suv, gTerminalB, radialDir, 0.064, aspect);
+      float terminalBHalo  = fdFieldPupilEllipse(suv, gTerminalB, radialDir, 0.154, aspect);
+
+      float coolCore  = fdFieldPupilEllipse(suv, gCool, radialDir, 0.047, aspect);
+      float coolShell = fdFieldPupilRing(suv, gCool, radialDir, 0.059, 0.22, aspect);
+      float coolLeak  = fdFieldPupilEllipse(suv, gCool, radialDir, 0.067, aspect);
+      float coolHalo  = fdFieldPupilEllipse(suv, gCool, radialDir, 0.104, aspect);
+
+      float warm0Outer = fdFieldPupilEllipse(suv, gWarm0, radialDir, 0.058, aspect);
+      float warm0Inner = fdFieldPupilEllipse(suv, gWarm0, radialDir, 0.037, aspect);
+      float warm0Halo  = fdFieldPupilEllipse(suv, gWarm0, radialDir, 0.094, aspect);
+      float warm1      = fdFieldPupilEllipse(suv, gWarm1, radialDir, 0.027, aspect);
+      float warm1Halo  = fdFieldPupilEllipse(suv, gWarm1, radialDir, 0.052, aspect);
+
+      float bead0 = fdFieldPupilEllipse(suv, gBead0, radialDir, 0.0078, aspect);
+      float bead1 = fdFieldPupilEllipse(suv, gBead1, radialDir, 0.0062, aspect);
+      float bead2 = fdFieldPupilEllipse(suv, gBead2, radialDir, 0.0049, aspect);
+      float bead3 = fdFieldPupilEllipse(suv, gBead3, radialDir, 0.0036, aspect);
+      float bead4 = fdFieldPupilEllipse(suv, gBead4, radialDir, 0.0026, aspect);
+
+      float residualHaze =
+          fdAxisEllipse(suv, fdGhostPos(src, 2.34), axisDir, 0.24, 0.026, aspect) * 0.62
+        + fdAxisEllipse(suv, fdGhostPos(src, 2.18), axisDir, 0.16, 0.035, aspect) * 0.38;
+
+      flare +=
+          vec3(1.00, 0.18, 0.030) * terminalAOuter * 0.27
+        + vec3(1.00, 0.46, 0.17) * terminalAInner * 0.62
+        + vec3(1.00, 0.31, 0.10) * terminalAHalo * 0.075
+        + vec3(1.00, 0.28, 0.085) * terminalBOuter * 0.074
+        + vec3(1.00, 0.54, 0.23) * terminalBInner * 0.032
+        + vec3(1.00, 0.34, 0.12) * terminalBHalo * 0.024
+
+        + vec3(0.53, 0.67, 1.00) * coolCore * 0.52
+        + vec3(0.21, 0.54, 0.92) * coolShell * 0.21
+        + vec3(1.00, 0.54, 0.22) * coolLeak * 0.066
+        + vec3(0.28, 0.48, 0.92) * coolHalo * 0.052
+
+        + vec3(1.00, 0.35, 0.14) * warm0Outer * 0.31
+        + vec3(1.00, 0.67, 0.40) * warm0Inner * 0.43
+        + vec3(1.00, 0.42, 0.16) * warm0Halo * 0.070
+        + vec3(1.00, 0.84, 0.56) * warm1 * 0.35
+        + vec3(1.00, 0.58, 0.30) * warm1Halo * 0.045
+
+        + vec3(1.00, 0.74, 0.42) * bead0 * 0.27
+        + vec3(1.00, 0.52, 0.18) * bead1 * 0.21
+        + vec3(1.00, 0.82, 0.60) * bead2 * 0.15
+        + vec3(0.98, 0.84, 0.74) * bead3 * 0.095
+        + vec3(1.00, 0.58, 0.28) * bead4 * 0.052
+
+        + vec3(1.00, 0.48, 0.16) * residualHaze * 0.036;
+
+      // Spectral pupil dispersion ring at t = 1.62
+      vec2 ringC = gWarm0;
+      float spectralSpread = uForestFieldSin * 0.0075;
+      float redRadius = 0.056 + spectralSpread;
+      float greenRadius = 0.056;
+      float blueRadius = max(0.043, 0.056 - spectralSpread);
+
+      float redRing   = fdFieldPupilRing(suv, ringC, radialDir, redRadius, 0.180, aspect);
+      float greenRing = fdFieldPupilRing(suv, ringC, radialDir, greenRadius, 0.168, aspect);
+      float blueRing  = fdFieldPupilRing(suv, ringC, radialDir, blueRadius, 0.185, aspect);
+      float ringCore  = fdFieldPupilEllipse(suv, ringC, radialDir, 0.033, aspect);
+
+      float ringOutside = max(max(-ringC.x, ringC.x - 1.0), max(-ringC.y, ringC.y - 1.0));
+      float ringFrameGate = 1.0 - smoothstep(0.02, 0.18, ringOutside);
+      float ringGate = sunVis * ringFrameGate;
+
+      flare +=
+          vec3(1.00, 0.10, 0.015) * redRing * 0.080 * ringGate
+        + vec3(0.20, 0.52, 0.075) * greenRing * 0.044 * ringGate
+        + vec3(0.15, 0.22, 0.92) * blueRing * 0.052 * ringGate
+        + vec3(0.22, 0.08, 0.30) * ringCore * 0.018 * ringGate;
+
+      // Source-centred multi-axis aperture response (H, V, +-45 deg, +-20 deg)
+      float sourceFrameMargin = min(min(src.x, src.y), min(1.0 - src.x, 1.0 - src.y));
+      float starEdgeGate = smoothstep(0.01, 0.07, sourceFrameMargin) * 0.80 + 0.20;
+      float minPx = max(uSceneTexel.y, 0.0005);
+
+      float hRay = fdRayGaussian(abs(p.y), 56000.0, minPx) * fdGaussian(abs(p.x), 11.5);
+      float vRay = fdRayGaussian(abs(p.x), 78000.0, minPx) * fdGaussian(abs(p.y), 18.0);
+
+      float d1Along = p.x * 0.70710678 + p.y * 0.70710678;
+      float d1Perp  = p.y * 0.70710678 - p.x * 0.70710678;
+      float d2Along = p.x * 0.70710678 - p.y * 0.70710678;
+      float d2Perp  = p.y * 0.70710678 + p.x * 0.70710678;
+      float d1Ray = fdRayGaussian(abs(d1Perp), 42000.0, minPx) * fdGaussian(abs(d1Along), 14.0);
+      float d2Ray = fdRayGaussian(abs(d2Perp), 42000.0, minPx) * fdGaussian(abs(d2Along), 14.0);
+
+      float s1Along = p.x * 0.93969262 + p.y * 0.34202014;
+      float s1Perp  = p.y * 0.93969262 - p.x * 0.34202014;
+      float s2Along = p.x * 0.93969262 - p.y * 0.34202014;
+      float s2Perp  = p.y * 0.93969262 + p.x * 0.34202014;
+      float s1Ray = fdRayGaussian(abs(s1Perp), 36000.0, minPx) * fdGaussian(abs(s1Along), 22.0);
+      float s2Ray = fdRayGaussian(abs(s2Perp), 36000.0, minPx) * fdGaussian(abs(s2Along), 22.0);
+
+      vec3 whiteStar = vec3(1.00, 0.97, 0.92) * (
+          hRay * 0.28 + vRay * 0.22 + d1Ray * 0.18 + d2Ray * 0.18 + s1Ray * 0.07 + s2Ray * 0.07
+      );
+      vec3 warmStar = vec3(1.00, 0.78, 0.50) * ((d1Ray + d2Ray) * 0.11 + vRay * 0.05);
+      vec3 fringeStar = vec3(1.00, 0.56, 0.82) * (hRay * 0.09) + vec3(0.52, 0.86, 0.72) * (vRay * 0.03);
+      flare += (whiteStar + warmStar + fringeStar) * (0.34 * starEdgeGate);
+
+      // Analytic Gaussian convolution of suprathreshold (>0.84) flare emitters (radius=0.030, strength=0.90, gain=0.56)
+      vec3 coreBloom = vec3(1.00, 0.82, 0.58) * (fdGaussian(d, 165.0) * 2.15 + fdGaussian(d, 38.0) * 0.82);
+      vec3 pupilBloom =
+          vec3(1.00, 0.40, 0.14) * fdFieldPupilEllipse(suv, gTerminalA, radialDir, 0.095, aspect) * 0.14
+        + vec3(1.00, 0.58, 0.30) * fdFieldPupilEllipse(suv, gWarm0, radialDir, 0.078, aspect) * 0.11;
+      flareBloomOut = (coreBloom + pupilBloom) * (0.56 * sunVis * sunVis * effStrength * effMix);
+
+      return flare * (sunVis * effStrength * effMix);
     }
 
     // Soft warm backlit coastal sunset sun-bloom (Images 2, 4, 5-8 — NO harsh horizontal car-lens streak!)
@@ -918,20 +1203,117 @@ const postMat = new THREE.ShaderMaterial({
       return (warmCore + peachVeil) * vis;
     }
 
-    // Direct port of resolve.comp tone() warm-highlight / cool-shadow film print curve!
-    vec3 forestDriveTone(vec3 c) {
-      c = max(c, vec3(0.0));
-      float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      vec3 v = pow(c * vec3(0.997, 1.012, 1.023), vec3(0.889));
-      vec3 f = v / (v + vec3(0.309));
-      f = f * 1.062 - 0.017;
-      float value = dot(f, vec3(0.2126, 0.7152, 0.0722));
-      float strength = 0.966 + 0.072 * smoothstep(0.12, 0.63, value);
-      vec3 color = mix(vec3(value), f, strength);
-      color += vec3(0.019, 0.029, 0.044) * exp(-y * 7.3);
-      float hot = smoothstep(0.508, 0.915, value);
-      color += vec3(0.002, -0.004, -0.014) * hot;
-      return clamp(max(vec3(0.012, 0.019, 0.027), color), 0.0, 1.0);
+    // Complete Filmic Lens Flare & Film Response Compositor for Forest Drive Sunset
+    vec3 evalForestFilmicSunset(vec2 sampleUv, vec2 suv, vec3 baseHdr, float baseVis) {
+      float aspect = max(uPiscineAspect, 0.5);
+      float effMix = clamp(uForestFlareMix, 0.0, 1.0);
+      vec2 fromCenter = suv - 0.5;
+      float edge = clamp(dot(fromCenter, fromCenter) * 1.55, 0.0, 1.0);
+      vec2 ca = fromCenter * edge * 0.00042;
+
+      float plateR = texture(uSceneTex, clamp(sampleUv + ca, 0.001, 0.999)).r;
+      float plateB = texture(uSceneTex, clamp(sampleUv - ca, 0.001, 0.999)).b;
+      if (isnan(plateR) || isinf(plateR)) plateR = baseHdr.r;
+      if (isnan(plateB) || isinf(plateB)) plateB = baseHdr.b;
+      vec3 plate = max(vec3(mix(baseHdr.r, plateR, 0.75), baseHdr.g, mix(baseHdr.b, plateB, 0.75)), vec3(0.0));
+      plate *= 0.79;
+
+      float rawLuma = dot(plate, vec3(0.2126, 0.7152, 0.0722));
+      plate = mix(vec3(rawLuma), plate, 0.92);
+      plate *= vec3(1.070, 0.985, 0.900);
+
+      float occVis = baseVis > 0.001 ? evalForestSunOcclusion(uForestSunUV, aspect) : 0.0;
+      float sunVis = baseVis * occVis;
+
+      vec2 src = uForestSunUV;
+      vec2 center = vec2(0.5, 0.5);
+      vec2 srcDelta = vec2((suv.x - src.x) * aspect, suv.y - src.y);
+      float srcDist = length(srcDelta);
+      float sourceWindow = fdGaussian(srcDist, 11.0) * sunVis;
+
+      // Localized HDR source bloom & warm amber halo bloom from occluded multi-mip HDR bloom pyramid
+      vec3 sourceBloom = vec3(0.0);
+      vec3 haloBloom = vec3(0.0);
+      vec3 ambientBloom = vec3(0.0);
+      if (uBloomEnabled > 0.5) {
+        vec3 bFull  = texture(uBloomTex, sampleUv).rgb;
+        vec3 bTight = spSoftTap(uBloomTight, sampleUv, 2.6);
+        vec3 bBroad = spSoftTap(uBloomBroad, sampleUv, 8.0);
+        vec3 bHalo  = spSoftTap(uBloomHalo, sampleUv, 20.0);
+
+        float hotMask = smoothstep(2.9, 10.5, rawLuma) * sourceWindow;
+        vec3 hotSeed = clamp(plate, 0.0, 28.0) * hotMask * 0.065;
+        sourceBloom = (bTight * 1.55 + bFull * 1.15 + hotSeed) * sourceWindow * effMix;
+
+        float haloMask = smoothstep(1.8, 6.1, rawLuma) * sourceWindow;
+        vec3 haloSeed = clamp(plate, 0.0, 18.0) * haloMask * vec3(1.0, 0.30, 0.055) * 0.055;
+        haloBloom = ((bBroad * 1.75 + bHalo * 2.25) * vec3(1.0, 0.30, 0.055) * sourceWindow + haloSeed) * effMix;
+
+        ambientBloom = bFull * 0.048 * (1.0 - clamp(sourceWindow * effMix, 0.0, 1.0) * 0.75);
+      }
+
+      vec3 flareBloom = vec3(0.0);
+      vec3 flare = evalForestFilmicFlareLayer(suv, sunVis, aspect, flareBloom);
+
+      vec3 comp = plate
+        + ambientBloom
+        + sourceBloom * 0.92
+        + haloBloom * vec3(1.0, 0.40, 0.13) * 1.30
+        + flare
+        + flareBloom;
+
+      // Two-stage warm optical veiling glare (reduces local contrast across backlit pines & mountain ridges)
+      if (sunVis * effMix > 0.001) {
+        vec2 axisDir = fdOpticalAxis(src, aspect);
+        float veilVis = sunVis * effMix;
+        float veilMaskA = fdAxisEllipse(suv, mix(src, center, 0.33), axisDir, 0.84, 0.33, aspect);
+        float veilMaskB = fdEllipse(suv, mix(src, center, 0.28), 0.70, 0.52, aspect);
+        float veilMask = clamp(veilMaskA * 0.88 + veilMaskB * 0.58, 0.0, 1.0) * veilVis;
+        float compLumaBeforeVeil = dot(comp, vec3(0.2126, 0.7152, 0.0722));
+        vec3 warmNeutral = mix(vec3(compLumaBeforeVeil), vec3(1.24, 0.60, 0.30), 0.28);
+        comp = mix(comp, comp * 0.60 + warmNeutral * 0.62, veilMask * 0.64);
+
+        float milkMaskA = fdEllipse(suv, mix(src, center, 0.40), 0.96, 0.60, aspect);
+        float milkMaskB = fdAxisEllipse(suv, mix(src, center, 0.46), axisDir, 1.10, 0.35, aspect);
+        float milkMask = clamp(milkMaskA * 0.46 + milkMaskB * 0.36, 0.0, 1.0) * veilVis;
+        float milkLuma = dot(comp, vec3(0.2126, 0.7152, 0.0722));
+        vec3 creamyLift = mix(vec3(milkLuma), vec3(1.34, 0.82, 0.42), 0.20);
+        comp = mix(comp, comp * 0.82 + creamyLift * 0.32, milkMask * 0.24);
+      }
+
+      // Film color response: shadow tint, warm highlight ramp, creamy shoulder, print density & desaturation
+      float filmLuma = dot(comp, vec3(0.2126, 0.7152, 0.0722));
+      float filmWarmMask = smoothstep(0.18, 1.8, filmLuma);
+      float shadowMask = 1.0 - smoothstep(0.08, 0.58, filmLuma);
+      float shoulderMask = smoothstep(0.55, 3.2, filmLuma);
+      vec3 filmTint = mix(vec3(0.972, 0.995, 1.032), vec3(1.105, 0.956, 0.836), filmWarmMask);
+      comp *= filmTint;
+      comp = mix(comp, comp * vec3(0.90, 0.94, 1.02), shadowMask * 0.18);
+      float shoulderLuma = dot(comp, vec3(0.2126, 0.7152, 0.0722));
+      vec3 creamyShoulder = mix(vec3(shoulderLuma), vec3(1.18, 0.86, 0.62), 0.18);
+      comp = mix(comp, comp * 0.90 + creamyShoulder * 0.16, shoulderMask * 0.34);
+
+      float densityMask = 1.0 - smoothstep(1.0, 4.0, filmLuma);
+      float printDensity = mix(0.72, 0.90, clamp(uTunnelDark, 0.0, 1.0));
+      comp *= mix(1.0, printDensity, densityMask);
+      float highlightDesat = smoothstep(0.75, 4.6, filmLuma) * 0.15;
+      comp = mix(comp, vec3(dot(comp, vec3(0.2126, 0.7152, 0.0722))), highlightDesat);
+
+      float vx = fromCenter.x * aspect * 0.66;
+      float vy = fromCenter.y;
+      float vd = vx * vx + vy * vy;
+      float vignette = 1.0 - smoothstep(0.22, 0.80, vd) * 0.11;
+      comp *= vignette;
+
+      vec2 grainUV = suv * vec2(1919.0, 1087.0) + vec2(uTime * 43.17, uTime * 17.71);
+      float noise = fract(sin(dot(grainUV, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      float compLuma = dot(comp, vec3(0.2126, 0.7152, 0.0722));
+      float grainMask = (1.0 - smoothstep(1.5, 5.2, compLuma)) * 0.0052;
+      comp = max(comp + noise * grainMask, vec3(0.0));
+
+      // FILMIC_LENS_FLARE_PRESET.exposure = 0.92 -> ACES filmic -> display sRGB
+      vec3 mapped = acesFilmic(comp * 0.92);
+      return pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
     }
 
     void main() {
@@ -957,8 +1339,8 @@ const postMat = new THREE.ShaderMaterial({
         hdr = mix(hdr, spSoftTap(uSceneTex, sampleUv, 3.3), min(0.86, spWet.z * 1.6));
         hdr = hdr * (1.0 - 0.14 * spWet.z) + vec3(0.078, 0.105, 0.133) * spWet.w * (1.0 + 2.1 * uLightning);
       }
-      if (uOceanCinemaActive > 0.5 && r2 > 0.12 && stormAir < 0.85) {
-        vec2 fringe = vc * (r2 * r2) * uSceneTexel.x * (1.35 + 0.55 * uwCam) * (1.0 - stormAir);
+      if (uOceanCinemaActive > 0.5 && r2 > 0.12 && stormAir < 0.85 && uForestDrive < 0.98) {
+        vec2 fringe = vc * (r2 * r2) * uSceneTexel.x * (1.35 + 0.55 * uwCam) * (1.0 - stormAir) * (1.0 - uForestDrive);
         hdr.r = mix(hdr.r, texture(uSceneTex, clamp(sampleUv + fringe, 0.002, 0.998)).r, 0.62);
         hdr.b = mix(hdr.b, texture(uSceneTex, clamp(sampleUv - fringe, 0.002, 0.998)).b, 0.66);
       }
@@ -1006,6 +1388,7 @@ const postMat = new THREE.ShaderMaterial({
       float rayVis = mix(0.14 + 0.86 * farWeight, rayRangeWeight * 0.85, sat(bhCamPost * 0.95 + smoothstep(10.0, 28.0, linZ) * 0.45));
       float calmBloomGain = mix(0.055 + 0.085 * farWeight, 0.145 + 0.085 * farWeight, uPiscineInside);
       float rayApply = uDiveTorchOn > 0.5 ? max(rayVis, 0.65) : rayVis;
+      vec3 fdPlateHdr = hdr;
       hdr += rays * uwCam * rayApply + mix(bloom * calmBloomGain, spBloom, stormAir);
 
       // Real-Time GPU FFT Spectral Aperture Diffraction Glare on dazzling sunlit water glints (photoreal-water.js!)
@@ -1013,7 +1396,9 @@ const postMat = new THREE.ShaderMaterial({
         vec3 glare = texture(uGlareTex, sampleUv).rgb;
         if (any(isnan(glare)) || any(isinf(glare))) glare = vec3(0.0);
         float glareGain = 0.52 * (1.0 - uwCam) * (1.0 - stormAir) * (1.0 - uPiscineInside) * (1.0 - uForestDrive * 0.55);
-        hdr += clamp(glare, vec3(0.0), vec3(8.5)) * glareGain;
+        vec3 safeGlare = clamp(glare, vec3(0.0), vec3(8.5)) * glareGain;
+        hdr += safeGlare;
+        fdPlateHdr += safeGlare;
       }
 
       // GPU Auto-Exposure Iris Adaptation + 10-Blade Underwater Snell / Tropical Sun Starburst!
@@ -1052,21 +1437,18 @@ const postMat = new THREE.ShaderMaterial({
         hdr += evalPiscineSunStarburst(vUv) * uPiscineInside;
       }
 
-      // Soft optical vignette (morphs smoothly into Forest Drive, Coastal Trail & Storm Passage!)
+      // Soft optical vignette (morphs smoothly into Forest Drive Filmic Lens Flare, Coastal Trail & Storm Passage!)
       float fdAir = uForestDrive * (1.0 - uwCam) * (1.0 - stormAir) * (1.0 - uPiscineInside);
       float ctAir = uCoastalTrail * (1.0 - uwCam) * (1.0 - stormAir) * (1.0 - uPiscineInside);
-      if (fdAir > 0.005) {
-        hdr += evalForestAnamorphicFlare(vUv, uForestSunVis * fdAir);
-      }
       if (ctAir > 0.005) {
         hdr += evalCoastalSunBloom(vUv, uCoastalSunVis * ctAir);
       }
       float calmVig = mix(mix(0.12, 0.17, uOceanCinemaActive), 0.26, uPiscineInside);
-      calmVig = mix(calmVig, 0.22, max(fdAir, ctAir));
+      calmVig = mix(calmVig, 0.22, ctAir);
       float vigStrength = mix(calmVig, 0.186, stormAir);
       hdr *= 1.0 - vigStrength * r2;
 
-      // Depth-adaptive exposure in Calm/Underwater -> ACES -> Storm Passage -> exact display-sRGB forestDriveTone()!
+      // Depth-adaptive exposure in Calm/Underwater -> ACES -> Storm Passage -> Forest Drive Filmic Lens Flare compositor!
       float ek = smoothstep(1.5, 26.0, max(0.0, max(uWaveHeight, uCamWaveY) - uCamPos.y));
       float baseExpo = mix(mix(1.04, 1.12, uPiscineInside), 1.10 * (0.88 + 0.12 * ek), uwCam);
       baseExpo = mix(baseExpo, 0.96, ctAir);
@@ -1081,17 +1463,18 @@ const postMat = new THREE.ShaderMaterial({
       vec3 stormHdr = hdr * uStormIris;
       vec3 mapped = mix(acesFilmic(calmHdr), stormGrade(stormHdr), stormAir);
 
-      // Output gamma 1/2.2 FIRST, THEN blend display-sRGB forestDriveTone() (NO DOUBLE GAMMA!)
+      // Output gamma 1/2.2 FIRST, THEN blend display-sRGB Forest Drive Filmic Lens Flare composite (NO DOUBLE GAMMA!)
       vec3 srgb = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
       if (fdAir > 0.002) {
-        srgb = mix(srgb, forestDriveTone(hdr * 0.72), fdAir);
+        vec3 fdFilmicSrgb = evalForestFilmicSunset(sampleUv, vUv, fdPlateHdr, uForestSunVis);
+        srgb = mix(srgb, fdFilmicSrgb, fdAir);
       }
       float dither = (ign(gl_FragCoord.xy + fract(uTime * 17.3) * 13.0) - 0.5);
       float grainAmp = mix(
         mix(1.2 / 255.0, 2.6 / 255.0 * (1.0 - 0.65 * dot(srgb, vec3(0.3, 0.6, 0.1))), uOceanCinemaActive),
         0.014,
         stormAir
-      );
+      ) * (1.0 - fdAir * 0.85);
       fragColor = vec4(clamp(srgb + dither * grainAmp, 0.0, 1.0), 1.0);
     }
   `,
@@ -1370,10 +1753,15 @@ function applyPerfSettings() {
   postMat.uniforms.uRaysEnabled.value = isTv ? 0.0 : 1.0;
 
   if (okinawaCreek?.setQuality) okinawaCreek.setQuality(perfState.quality);
+  if (riverMouthBeach?.setQuality) riverMouthBeach.setQuality(perfState.quality);
   if (forestRiverValley?.setQuality) forestRiverValley.setQuality(perfState.quality);
   if (coastalTrail?.setQuality) coastalTrail.setQuality(perfState.quality);
   if (piscineDesOrmes?.setQuality) piscineDesOrmes.setQuality(perfState.quality);
+  if (piscineCourtyard?.setQuality) piscineCourtyard.setQuality(perfState.quality);
+  if (alpineVillage?.setQuality) alpineVillage.setQuality(perfState.quality);
+  setAllGpuGrassQuality(perfState.quality);
   if (oceanCinema) oceanCinema.setQuality(perfState.quality);
+  if (volumetricClouds) volumetricClouds.setQuality(perfState.quality);
   if (seabedDetritus) seabedDetritus.setQuality(perfState.quality);
   if (marineSnow) marineSnow.setQuality(perfState.quality);
   if (cyberCreek) {
@@ -2138,6 +2526,28 @@ window.__drive = {
   getState: () => forestDriveCar ? ({ ...forestDriveCar.state }) : null,
 };
 
+window.__forestFlare = {
+  setStrength: (v) => {
+    postMat.uniforms.uForestFlareStrength.value = THREE.MathUtils.clamp(Number(v) || 0, 0, 2);
+  },
+  setEnabled: (on) => {
+    postMat.uniforms.uForestFlareMix.value = on ? 1.0 : 0.0;
+  },
+  getMetrics: () => ({
+    forestDrive: Number(sharedUniforms.uForestDrive.value.toFixed(3)),
+    tunnelDark: Number(sharedUniforms.uTunnelDark.value.toFixed(3)),
+    sourceVisibility: Number(postMat.uniforms.uForestSunVis.value.toFixed(3)),
+    fieldCos: Number(postMat.uniforms.uForestFieldCos.value.toFixed(3)),
+    fieldSin: Number(postMat.uniforms.uForestFieldSin.value.toFixed(3)),
+    sunUV: [
+      Number(postMat.uniforms.uForestSunUV.value.x.toFixed(3)),
+      Number(postMat.uniforms.uForestSunUV.value.y.toFixed(3)),
+    ],
+    strength: postMat.uniforms.uForestFlareStrength.value,
+    effectMix: postMat.uniforms.uForestFlareMix.value,
+  }),
+};
+
 function enterForestRiverCruise(z = -206.0, heading = null, opts = {}) {
   if (!vessel) return;
   if (forestDriveCar?.state.driving) exitForestDriveMode();
@@ -2395,6 +2805,44 @@ window.__coastalTrail = {
 function setViewpoint(index, instant = false) {
   if (!VIEWPOINTS.length || !terrain) return;
   coastalStrolling = false;
+  if (index === 21) {
+    if (villageOpen) closeVillage({ returnToLakeside: false });
+    if (forestDriveCar?.state.driving) exitForestDriveMode();
+    if (vessel && vessel.state.piloting) disembarkVessel({ moveCamera: false });
+    if (afterlightOpen) closeAfterlight({ returnToPromenade: false });
+    sharedUniforms.uCoastalTrail.value = 0.0;
+    sharedUniforms.uForestDrive.value = 0.0;
+    syncCoastalBarUI();
+    const vpBeach = getRiverMouthBeachViewpoint();
+    activeVp = 21;
+    vpButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === 21));
+    if (cyberCreek) cyberCreek.stopFollow();
+    const farFromBeach = Math.hypot(camera.position.x - vpBeach.pos[0], camera.position.z - vpBeach.pos[2]) > 140.0;
+    if (instant || farFromBeach) {
+      camera.position.set(vpBeach.pos[0], vpBeach.pos[1], vpBeach.pos[2]);
+      yaw = vpBeach.yaw;
+      pitch = vpBeach.pitch;
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      flyBlend = null;
+      if (oceanCinema) oceanCinema.resetHistory();
+    } else {
+      let dyaw = vpBeach.yaw - yaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      flyBlend = {
+        startPos: camera.position.clone(),
+        endPos: new THREE.Vector3(vpBeach.pos[0], vpBeach.pos[1], vpBeach.pos[2]),
+        startYaw: yaw,
+        endYaw: yaw + dyaw,
+        startPitch: pitch,
+        endPitch: vpBeach.pitch,
+        t: 0,
+      };
+    }
+    updateHudDepthAndZone();
+    syncBoatBarUI();
+    return;
+  }
   if (index === 20) {
     openVillage();
     return;
@@ -3030,6 +3478,67 @@ window.__oceanCinema = {
   }),
 };
 
+const perfCloudsBtn = document.getElementById('perf-clouds-btn');
+const perfCloudsCovRange = document.getElementById('perf-clouds-cov');
+const perfCloudsAutoBtn = document.getElementById('perf-clouds-auto');
+const perfCloudsValEl = document.getElementById('perf-clouds-val');
+
+function syncCloudsUI() {
+  const on = volumetricClouds ? volumetricClouds.enabled : true;
+  const covOvr = volumetricClouds ? volumetricClouds.coverageOverride : null;
+  perfCloudsBtn?.classList.toggle('active', on);
+  if (perfCloudsBtn) perfCloudsBtn.textContent = on ? '☁️ 體積雲 開' : '☁️ 體積雲 關';
+  perfCloudsAutoBtn?.classList.toggle('active', covOvr === null);
+  if (perfCloudsCovRange && covOvr !== null) {
+    perfCloudsCovRange.value = String(Math.round(covOvr * 100));
+  }
+  if (perfCloudsValEl) {
+    if (!on) perfCloudsValEl.textContent = '已關閉 (2D 備援)';
+    else if (covOvr !== null) perfCloudsValEl.textContent = `手動雲量 ${Math.round(covOvr * 100)}%`;
+    else perfCloudsValEl.textContent = '天氣自適應 · 4 層體積';
+  }
+}
+
+perfCloudsBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!volumetricClouds) return;
+  volumetricClouds.setEnabled(!volumetricClouds.enabled);
+  syncCloudsUI();
+});
+
+perfCloudsCovRange?.addEventListener('input', () => {
+  if (!volumetricClouds) return;
+  volumetricClouds.setCoverage(Number(perfCloudsCovRange.value) / 100);
+  syncCloudsUI();
+});
+
+perfCloudsAutoBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!volumetricClouds) return;
+  volumetricClouds.setCoverage(null);
+  syncCloudsUI();
+});
+
+window.__clouds = {
+  setEnabled: (on) => {
+    volumetricClouds?.setEnabled(on);
+    syncCloudsUI();
+  },
+  setCoverage: (v) => {
+    volumetricClouds?.setCoverage(v);
+    syncCloudsUI();
+  },
+  setQuality: (q) => volumetricClouds?.setQuality(q),
+  setTemporalUpscale: (on) => volumetricClouds?.setTemporalUpscale(on),
+  setDebugMode: (mode) => volumetricClouds?.setDebugMode(mode),
+  resetHistory: () => volumetricClouds?.resetHistory(),
+  getMetrics: () => volumetricClouds?.getMetrics() ?? null,
+  get system() {
+    return volumetricClouds;
+  },
+};
+syncCloudsUI();
+
 window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
     if (e.code === 'Escape') {
@@ -3191,6 +3700,8 @@ function updateHudDepthAndZone() {
       else if (p.z < -315) zName = `賽博趴溪 · 上游急瀨 ${upDist}m`;
       else if (p.z < -170) zName = `賽博趴溪 · 中段水草 ${upDist}m`;
       else zName = '賽博趴溪 · 海島入溪口';
+    } else if (isInsideRiverMouthBeach(p.x, p.z, 2.5) && p.y >= -1.2) {
+      zName = '🏖️ 河口沙灘 · 碎浪濕沙';
     } else if (p.z < -115 && Math.abs(p.x) < 52 && p.y >= 0) zName = '海島白砂海岸';
     else if (p.z < -100 && Math.abs(p.x) < 62) zName = p.y >= 0 ? '海島白砂海岸' : '白砂淺灣';
     else if (p.y >= 0) zName = 'Ocean Surface';
@@ -3381,21 +3892,47 @@ function updateCameraAndUniforms(dt, elapsed) {
     );
   }
 
+  _camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+  _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
+  _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+
   // Gate solar lens flares strictly OFF inside the solid 420m underground mountain tunnel!
   const skyVisMask = 1.0 - THREE.MathUtils.smoothstep(sharedUniforms.uTunnelDark.value, 0.06, 0.45);
-  if (sharedUniforms.uForestDrive.value > 0.005 && skyVisMask > 0.005) {
-    _fdSunWorld.copy(camera.position).addScaledVector(_FD_SUN_DIR, 600.0);
-    _fdSunProj.copy(_fdSunWorld).project(camera);
-    const frontFace = _fdSunProj.z < 1.0 && _fdSunProj.z > -1.0;
-    const sx = _fdSunProj.x * 0.5 + 0.5;
-    const sy = _fdSunProj.y * 0.5 + 0.5;
-    postMat.uniforms.uForestSunUV.value.set(sx, sy);
-    const edgeVis =
-      (1.0 - THREE.MathUtils.smoothstep(Math.abs(sx - 0.5), 0.48, 0.78)) *
-      (1.0 - THREE.MathUtils.smoothstep(Math.abs(sy - 0.5), 0.45, 0.72));
-    postMat.uniforms.uForestSunVis.value = frontFace ? edgeVis * skyVisMask : 0.0;
+  const fdAspect = renderW > 1 && renderH > 1 ? renderW / renderH : camera.aspect || 16 / 9;
+  const fdTanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5);
+  const fdDepth = _FD_SUN_DIR.dot(_camFwd);
+  if (sharedUniforms.uForestDrive.value > 0.005 && skyVisMask > 0.005 && fdDepth > 0.015) {
+    const sourceX = 0.5 + (_FD_SUN_DIR.dot(_camRight) / (fdDepth * fdTanHalfFov * fdAspect)) * 0.5;
+    const sourceY = 0.5 + (_FD_SUN_DIR.dot(_camUp) / (fdDepth * fdTanHalfFov)) * 0.5;
+    if (Number.isFinite(sourceX) && Number.isFinite(sourceY)) {
+      const fieldCos = THREE.MathUtils.clamp(fdDepth, 0.0, 1.0);
+      postMat.uniforms.uForestFieldCos.value = fieldCos;
+      postMat.uniforms.uForestFieldSin.value = Math.sqrt(Math.max(0.0, 1.0 - fieldCos * fieldCos));
+
+      const fieldX = (sourceX - 0.5) * fdAspect;
+      const fieldY = sourceY - 0.5;
+      const fieldLen = Math.hypot(fieldX, fieldY);
+      if (fieldLen > 1e-7) {
+        postMat.uniforms.uForestFieldDir.value.set(fieldX / fieldLen, fieldY / fieldLen);
+      }
+
+      postMat.uniforms.uForestSunUV.value.set(
+        THREE.MathUtils.clamp(sourceX, -2.0, 3.0),
+        THREE.MathUtils.clamp(sourceY, -2.0, 3.0)
+      );
+      const outside = Math.max(0.0, -sourceX, sourceX - 1.0, -sourceY, sourceY - 1.0);
+      const edgeFade = THREE.MathUtils.clamp(1.0 - outside / 0.36, 0.0, 1.0);
+      const facingFade = THREE.MathUtils.smoothstep(fdDepth, 0.015, 0.12);
+      postMat.uniforms.uForestSunVis.value = edgeFade * facingFade * skyVisMask;
+    } else {
+      postMat.uniforms.uForestSunVis.value = 0.0;
+      postMat.uniforms.uForestFieldCos.value = 1.0;
+      postMat.uniforms.uForestFieldSin.value = 0.0;
+    }
   } else {
     postMat.uniforms.uForestSunVis.value = 0.0;
+    postMat.uniforms.uForestFieldCos.value = 1.0;
+    postMat.uniforms.uForestFieldSin.value = 0.0;
   }
   if (sharedUniforms.uCoastalTrail.value > 0.005 && skyVisMask > 0.005) {
     _fdSunWorld.copy(camera.position).addScaledVector(_CT_SUN_DIR, 600.0);
@@ -3418,10 +3955,6 @@ function updateCameraAndUniforms(dt, elapsed) {
   sharedUniforms.uCamWaveY.value = okinawaCreek?.getLocalWaterSurfaceY
     ? okinawaCreek.getLocalWaterSurfaceY(camera.position.x, camera.position.z, oceanCamY)
     : oceanCamY;
-
-  _camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
-  _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
-  _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
 
   // Note: Storm Passage unified skyMesh & 1.5km polar clipmap oceanMesh track cameraPosition directly in GPU vertex shaders!
 
@@ -3707,6 +4240,7 @@ function animate(now = performance.now()) {
   whalePod.controller.update(dt, camera.position);
   if (humpbackWhale) humpbackWhale.update(dt, elapsed, camera.position, waterHeightfield, vessel, whalePod);
   if (okinawaCreek) okinawaCreek.update(elapsed);
+  if (riverMouthBeach) riverMouthBeach.update(dt, camera);
   if (piscineDesOrmes) {
     piscineDesOrmes.update(elapsed, camera);
     if (frameCount % 6 === 0) syncPiscineBarUI();
@@ -3755,6 +4289,7 @@ function animate(now = performance.now()) {
     lastCausticStepTime = elapsed;
   }
   updateCameraAndUniforms(dt, elapsed);
+  updateAllGpuGrassFields(renderer, elapsed, camera.position);
 
   // Step CyberCreekDive seamless ocean <-> 380m lengthened creek blend factor (1:1 synced along the full meandering creek!)
   // Strictly gated off while piloting the surface Expedition Trawler or driving the Forest Highway car!
@@ -3816,6 +4351,8 @@ function animate(now = performance.now()) {
   if (ccdBlend >= 0.998) return;
 
   // 2. Render Shadow Depth Map (2048x2048) + Storm Passage Hull Shadows/IFFT Normals/Depth + Cleanroom Piscine Pre-Passes
+  sharedUniforms.uVolCloudsActive.value = volumetricClouds?.isActive ? 1.0 : 0.0;
+  sharedUniforms.uSkyUseCloudEnv.value = 0.0;
   renderer.setRenderTarget(shadowTarget);
   renderer.clear(true, true, false);
   renderer.render(shadowScene, shadowCam);
@@ -3823,10 +4360,18 @@ function animate(now = performance.now()) {
     vessel.renderPrePasses(camera);
   }
   if (piscineDesOrmes) {
+    sharedUniforms.uSkyUseCloudEnv.value = 1.0;
+    if (vessel) vessel.world.uSkyUseCloudEnv.value = 1.0;
     piscineDesOrmes.renderPrePasses(renderer, scene, camera, backdropMesh);
+    sharedUniforms.uSkyUseCloudEnv.value = 0.0;
+    if (vessel) vessel.world.uSkyUseCloudEnv.value = 0.0;
   }
   if (forestDriveCar && forestDriveCar.state.driving) {
+    sharedUniforms.uSkyUseCloudEnv.value = 1.0;
+    if (vessel) vessel.world.uSkyUseCloudEnv.value = 1.0;
     forestDriveCar.renderMirrorPass(renderer, scene, oceanScene);
+    sharedUniforms.uSkyUseCloudEnv.value = 0.0;
+    if (vessel) vessel.world.uSkyUseCloudEnv.value = 0.0;
   }
 
   // 3. Render Opaque Underwater/Above-Water Scene into Refraction Target (for Snell & Water Refraction)
@@ -3834,10 +4379,42 @@ function animate(now = performance.now()) {
   renderer.clear(true, true, false);
   renderer.render(scene, camera);
 
-  // 4. Copy Refraction Target (Color + Depth) into Main Scene Target & Render Spectral Ocean Surface + Spray
+  // 4. Copy Refraction Target (Color + Depth) into Main Scene Target
   refractCopyMat.uniforms.uSrcColor.value = refractTarget.texture;
   refractCopyMat.uniforms.uSrcDepth.value = refractTarget.depthTexture;
   renderPass(refractCopyMat, sceneTarget);
+
+  // 4b. Weather-Volume 3D Volumetric Clouds (4-layer weather + 128^3 shape + 32^3 detail + BSM shadows + 4x4 Bayer temporal upscale)
+  if (volumetricClouds && volumetricClouds.isActive) {
+    _cloudWeatherState.storm = sharedUniforms.uStorm.value;
+    _cloudWeatherState.forestDrive = sharedUniforms.uForestDrive.value;
+    _cloudWeatherState.coastalTrail = sharedUniforms.uCoastalTrail.value;
+    _cloudWeatherState.lightning = sharedUniforms.uLightning.value;
+    if (vessel?.world?.uBolt?.value && vessel.world.uBolt.value.lengthSq() > 1e-4) {
+      _cloudWeatherState.boltDir.copy(vessel.world.uBolt.value).normalize();
+    }
+    const underwaterCam = camera.position.y < sharedUniforms.uCamWaveY.value - 0.14;
+    const insideTunnel = sharedUniforms.uTunnelDark.value > 0.92;
+    const piscineW = piscineDesOrmes ? piscineDesOrmes.getInteriorWeight() : 0.0;
+    const skipCloudScreen = underwaterCam || insideTunnel || piscineW > 0.92;
+
+    const cloudRendered = volumetricClouds.render(
+      camera,
+      refractTarget.depthTexture,
+      dt,
+      _cloudWeatherState,
+      { skipScreenPass: skipCloudScreen }
+    );
+    if (cloudRendered) {
+      const cloudOpacity =
+        (1.0 - THREE.MathUtils.smoothstep(sharedUniforms.uTunnelDark.value, 0.55, 0.92)) *
+        (1.0 - THREE.MathUtils.smoothstep(piscineW, 0.55, 0.92));
+      volumetricClouds.compositeOnto(sceneTarget, camera, refractTarget.depthTexture, cloudOpacity);
+    }
+  }
+
+  // 4c. Render Spectral Ocean Surface + Spray + Rain + Lightning cleanly on top of sky + clouds
+  renderer.setRenderTarget(sceneTarget);
   renderer.render(oceanScene, camera);
 
   // 4. Half-Res Volumetric God Rays + Underwater Cinema Pipeline (GTAO + Temporal Accum + Auto-Exposure) + Bloom
@@ -3958,6 +4535,7 @@ async function boot() {
       oceanMatMod,
       opticsMod,
       audioMod,
+      beachMod,
     ] = await Promise.all([
       buildTerrainAsync((pct, label) => {
         setBootProgress(6 + pct * 0.78, label);
@@ -3976,6 +4554,7 @@ async function boot() {
       import('./ocean/stylized-ocean-material.js'),
       import('./ocean/water-optics.js'),
       import('./audio/ocean-audio.js'),
+      import('./ocean/river-mouth-beach.js'),
     ]);
 
     terrain = builtTerrain;
@@ -4051,9 +4630,11 @@ async function boot() {
     scene.add(piscineDesOrmes.group);
 
     piscineCourtyard = piscineCourtyardMod.compilePiscineCourtyard(sharedUniforms);
+    piscineCourtyard.setQuality?.(perfState.quality);
     scene.add(piscineCourtyard.group);
 
     alpineVillage = alpineVillageMod.compileAlpineVillage(sharedUniforms);
+    alpineVillage.setQuality?.(perfState.quality);
     scene.add(alpineVillage.group);
     window.__piscine = {
       setGIBounce: (on) => {
@@ -4137,6 +4718,17 @@ async function boot() {
     oceanScene.add(oceanMesh);
     oceanScene.add(vessel.effectsGroup);
 
+    // West River-Mouth Sandy Beach with Finite-Volume Shallow-Water Waves (ocean-beach-waves)
+    riverMouthBeach = await beachMod.createRiverMouthBeach(renderer, sharedUniforms, { isMobile: isMobileDevice });
+    riverMouthBeach.setQuality?.(perfState.quality);
+    scene.add(riverMouthBeach.opaqueGroup);
+    oceanScene.add(riverMouthBeach.waterGroup);
+    window.__beach = {
+      flyTo: (instant = true) => setViewpoint(21, instant),
+      getMetrics: () => riverMouthBeach.getMetrics(),
+      configure: (opts) => riverMouthBeach.sim.configure(opts),
+    };
+
     const patchLengths = [180, 28, 6];
     oceanSystem = new SpectralOceanSystem(renderer, {
       resolution: isMobileDevice ? 128 : 256,
@@ -4197,6 +4789,15 @@ async function boot() {
     diffractionGlare = new DiffractionGlarePass(renderer, { isMobile: isMobileDevice });
     diffractionGlare.resize(renderW, renderH);
     postMat.uniforms.uGlareTex.value = diffractionGlare.texture;
+
+    volumetricClouds = new VolumetricCloudsSystem(renderer, {
+      assetBaseUrl: `${import.meta.env.BASE_URL}assets/weather-volume-clouds`,
+      isMobile: isMobileDevice,
+    });
+    volumetricClouds.setQuality(perfState.quality);
+    volumetricClouds.resize(renderW, renderH);
+    sharedUniforms.uCloudEnvTex.value = volumetricClouds.envTexture;
+    syncCloudsUI();
 
     oceanAudio = new OceanAudioSystem();
     updateAudioBadge();

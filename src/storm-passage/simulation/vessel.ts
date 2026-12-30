@@ -133,11 +133,12 @@ export class Vessel {
       }
     }
 
-    // Solid 3-station hull collision (bow, midship, stern) against the Timber Expedition Pier (z = -182)
-    // AND Piscine des Ormes coastal seawall so the trawler docks smoothly alongside & NEVER clips through!
+    // Solid 3-station hull collision (bow, midship, stern) against the Timber Expedition Pier (z = -182),
+    // Piscine des Ormes coastal seawall, AND West River-Mouth Sandy Beach shallow surf shelf!
     const hullBoxes = [
       EXPEDITION_PIER_BOUNDS,
       { minX: 41.5, maxX: 84.0, minZ: -142.0, maxZ: -107.0 },
+      { minX: -48.0, maxX: 3.5, minZ: -142.0, maxZ: -95.0 },
     ]
     const hullR = 2.75
     for (const box of hullBoxes) {

@@ -7,6 +7,12 @@ import {
   carriageRoadFrame,
   okinawaHeight,
 } from './okinawa-creek.js';
+import { createWorldGpuGrassField } from './gpu-computed-grass.js';
+import {
+  addInstancedAshForest,
+  ashMedium,
+  createStructuredAshMaterials,
+} from './structured-ash-tree.js';
 
 // ============================================================================
 // Saint-Ormes Deep-Mountain Lakeside Village — Next-Gen Photogrammetry PBR Exterior
@@ -1797,55 +1803,97 @@ export function compileAlpineVillage(sharedUniforms) {
 
   const bRng = createRng(91237);
 
-  // 5A. 24 Photorealistic Alpha-Cutout Broadleaf Village & Lakeside Trees (woodland.webp 2x2 real tree species!)
-  // Quadrants (with flipY=true): (0,0.5)=Gnarled Oak, (0.5,0.5)=Silver Birch, (0,0)=Lush Beech, (0.5,0)=Autumn Chestnut
-  const treeCells = [
-    [0.01, 0.51, 0.48, 0.48],
-    [0.51, 0.51, 0.48, 0.48],
-    [0.01, 0.01, 0.48, 0.48],
-    [0.51, 0.01, 0.48, 0.48],
-  ];
+  // 5A. 3D Structured Ash Growth Village, Lakeside & Overgrown Carriage-Road Alley Trees (Exact ashMedium Contract!)
+  const villageAshMats = createStructuredAshMaterials(sharedUniforms, {
+    windStrength: new THREE.Vector3(0.52, 0.06, 0.52),
+    windFrequency: 0.60,
+  });
+  disposables.push(villageAshMats.barkMat, villageAshMats.leafMat);
+
   const treePlacements = [
-    // Flanking Market Square & Cathedral Lane (matches shot1 & shot2 leafy courtyard canopies!)
-    [87.2, OZ - 7.8, 7.8, 0],
-    [88.6, OZ + 8.0, 7.2, 2],
-    [96.4, OZ - 8.2, 8.6, 1],
-    [96.6, OZ + 8.4, 8.2, 3],
+    // Flanking Market Square & Cathedral Lane
+    [87.2, OZ - 7.8, 8.8, 0],
+    [88.6, OZ + 8.0, 8.2, 2],
+    [96.4, OZ - 8.2, 9.6, 1],
+    [96.6, OZ + 8.4, 9.2, 3],
     // Lakeside Quay Corners framing the village silhouette from the water
-    [78.2, OZ - 16.5, 9.8, 0],
-    [78.4, OZ + 16.8, 9.4, 2],
-    [77.8, OZ - 30.8, 10.6, 3],
-    [78.0, OZ + 30.4, 10.2, 0],
+    [78.2, OZ - 16.5, 11.2, 0],
+    [78.4, OZ + 16.8, 10.6, 2],
+    [77.8, OZ - 30.8, 12.2, 3],
+    [78.0, OZ + 30.4, 11.8, 0],
     // Courtyard & Cathedral North/South Flanks
-    [104.2, OZ - 22.8, 10.4, 2],
-    [104.8, OZ + 19.8, 9.8, 1],
-    [90.5, OZ - 27.6, 9.6, 0],
-    [97.2, OZ + 29.8, 9.4, 3], // Shifted clear of the South Village Gate Carriage Entrance Lane!
-    // Lush Deciduous Backdrop Framing the Cathedral & Hillside Cottages (blends seamlessly into mountain pine forest!)
-    [122.4, OZ - 9.8, 12.2, 0],
-    [123.0, OZ + 10.6, 11.8, 2],
-    [126.8, OZ - 22.5, 13.0, 3],
-    [127.2, OZ + 22.0, 12.6, 0],
-    [131.5, OZ - 4.0, 13.6, 2],
-    [131.8, OZ + 6.5, 13.2, 3],
-    [114.0, OZ - 26.5, 11.6, 1],
-    [114.5, OZ + 26.8, 11.4, 0],
-    [102.0, OZ - 30.2, 11.0, 2],
-    [102.5, OZ + 30.0, 10.8, 3],
+    [104.2, OZ - 22.8, 11.8, 2],
+    [104.8, OZ + 19.8, 11.2, 1],
+    [90.5, OZ - 27.6, 10.8, 0],
+    [97.2, OZ + 29.8, 10.6, 3],
+    // Lush Deciduous Backdrop Framing the Cathedral & Hillside Cottages
+    [122.4, OZ - 9.8, 13.8, 0],
+    [123.0, OZ + 10.6, 13.4, 2],
+    [126.8, OZ - 22.5, 14.8, 3],
+    [127.2, OZ + 22.0, 14.2, 0],
+    [131.5, OZ - 4.0, 15.2, 2],
+    [131.8, OZ + 6.5, 14.8, 3],
+    [114.0, OZ - 26.5, 13.0, 1],
+    [114.5, OZ + 26.8, 12.8, 0],
+    [102.0, OZ - 30.2, 12.4, 2],
+    [102.5, OZ + 30.0, 12.2, 3],
   ];
-  const treeRecs = treePlacements.map(([tx, tz, sz, cellIdx]) => {
-    const c = treeCells[cellIdx % 4];
-    const tint = bRng.range(0.86, 1.08);
+  const villageAshRecs = treePlacements.map(([tx, tz, sz, speciesIdx]) => {
+    const shade = bRng.range(0.84, 1.12);
+    const isAutumn = speciesIdx === 3;
+    const isGolden = speciesIdx === 1;
     return {
-      x: tx, y: OY - 0.15, z: tz,
+      x: tx,
+      y: OY - 0.35,
+      z: tz,
+      height: sz,
+      widthScale: bRng.range(0.92, 1.12),
+      rx: (bRng() - 0.5) * 0.04,
       ry: bRng() * Math.PI * 2,
-      sx: sz * bRng.range(0.92, 1.10), sy: sz, sz: sz * bRng.range(0.92, 1.10),
-      u0: c[0], v0: c[1], us: c[2], vs: c[3],
-      tr: tint, tg: tint * bRng.range(0.96, 1.04), tb: tint * 0.94,
-      phase: bRng(),
+      rz: (bRng() - 0.5) * 0.04,
+      tr: (isAutumn ? 1.24 : isGolden ? 1.02 : 0.78) * shade,
+      tg: (isAutumn ? 0.92 : isGolden ? 1.08 : 1.02) * shade,
+      tb: (isAutumn ? 0.38 : isGolden ? 0.46 : 0.56) * shade,
+      seed: bRng(),
     };
   });
-  addInstancedAtlas(buildTreeCanopyGeo(1.0, 1.0), woodlandMat, treeRecs);
+
+  // Overarching Structured Ash trees framing both verges of the Abandoned Medieval Carriage Road!
+  for (let i = 0; i < 28; i++) {
+    const u = 0.06 + (i / 27) * 0.84;
+    const f = carriageRoadFrame(u);
+    const side = i % 2 === 0 ? -1 : 1;
+    const lat = side * (4.6 + bRng() * 4.4);
+    const wx = f.x + f.rightX * lat;
+    const wz = f.z + f.rightZ * lat;
+    const wy = okinawaHeight(wx, wz);
+    if (u > 0.42 && wy < ALPINE_LAKE_Y + 0.65) continue;
+    const shade = bRng.range(0.80, 1.10);
+    const isAutumn = i % 4 === 3;
+    villageAshRecs.push({
+      x: wx,
+      y: wy - 0.55,
+      z: wz,
+      height: bRng.range(10.5, 16.5),
+      widthScale: bRng.range(0.92, 1.16),
+      rx: (bRng() - 0.5) * 0.05,
+      ry: bRng() * Math.PI * 2,
+      rz: (bRng() - 0.5) * 0.05,
+      tr: (isAutumn ? 1.26 : 0.76) * shade,
+      tg: (isAutumn ? 0.92 : 1.02) * shade,
+      tb: (isAutumn ? 0.36 : 0.54) * shade,
+      seed: bRng(),
+    });
+  }
+
+  const villageAshForest = addInstancedAshForest({
+    group,
+    disposables,
+    materials: villageAshMats,
+    records: villageAshRecs,
+    preset: ashMedium,
+    variantCount: 3,
+  });
 
   // 5B. REAL Draping English Ivy Curtains & Trailing Vines (canopy.webp Top-Left dense ivy bush + Top-Right hanging vines!)
   const ivyCells = [
@@ -1887,48 +1935,77 @@ export function compileAlpineVillage(sharedUniforms) {
   }
   addInstancedAtlas(buildIvyDrapeGeo(1.0, 1.0), ivyMat, ivyRecs);
 
-  // 5C. 420 Instanced Alpha-Cutout Wildflowers, Ferns & Tall Grass Tufts (grass.webp 2x2!)
+  // 5C. Wildflower Accents + GPU-Computed Grass Buffer for Village Square, Fountain, Churchyard & Carriage Road!
   const grassCells = [
     [0.01, 0.51, 0.48, 0.48], // Feathery golden meadow plumes
     [0.51, 0.51, 0.48, 0.48], // Tall green forest grass
     [0.01, 0.01, 0.48, 0.48], // White Queen Anne's lace wildflowers
     [0.51, 0.01, 0.48, 0.48], // Golden buttercups & daisies
   ];
-  const grassRecs = [];
-  for (let i = 0; i < 420; i++) {
-    let gx, gz;
-    if (i < 110) {
+  const villageGpuGrassPlaces = [];
+  const sampleVillageNormal = (x, z) => {
+    const eps = 0.75;
+    const sx = (okinawaHeight(x + eps, z) - okinawaHeight(x - eps, z)) / (2.0 * eps);
+    const sz = (okinawaHeight(x, z + eps) - okinawaHeight(x, z - eps)) / (2.0 * eps);
+    const inv = 1.0 / Math.hypot(sx, 1.0, sz);
+    return { nx: -sx * inv, ny: inv, nz: -sz * inv };
+  };
+
+  for (let i = 0; i < 14500; i++) {
+    let gx, gz, sc;
+    if (i < 3400) {
       // Around the mossy Stone Fountain, Market Square cobblestone seams & pergola base!
       const a = bRng() * Math.PI * 2;
-      const rad = i < 45 ? (2.8 + bRng() * 1.8) : (4.2 + bRng() * 8.5);
+      const rad = i < 1200 ? (2.5 + bRng() * 1.9) : (4.0 + bRng() * 9.5);
       gx = fx + Math.cos(a) * rad;
       gz = fz + Math.sin(a) * rad * 0.85;
-    } else if (i < 240) {
-      // Along house stone plinths & cobblestone alleys
+      sc = bRng.range(0.45, 0.96);
+    } else if (i < 8200) {
+      // Along half-timbered house stone plinths & cobblestone alleys
       gx = OX - 21.5 + bRng() * 34.0;
-      gz = OZ + (bRng() < 0.5 ? -1 : 1) * (5.2 + bRng() * 18.5);
+      gz = OZ + (bRng() < 0.5 ? -1 : 1) * (4.8 + bRng() * 19.2);
+      sc = bRng.range(0.55, 1.15);
     } else {
       // North Churchyard meadow & lakeside quay fringe
-      gx = 76.2 + bRng() * 46.0;
-      gz = OZ + (bRng() - 0.5) * 48.0;
+      gx = 76.0 + bRng() * 48.0;
+      gz = OZ + (bRng() - 0.5) * 52.0;
+      sc = bRng.range(0.72, 1.38);
     }
-    if (gx < 75.8 || gx > 125.0) continue;
-    // Keep clear of Cathedral interior footprint & pier steps center
+    if (gx < 75.6 || gx > 126.0) continue;
     if (gx > 100.2 && Math.abs(gz - OZ) < 7.2) continue;
     if (gx < 81.5 && Math.abs(gz - OZ) < 2.6) continue;
-    const c = grassCells[(i + Math.floor(bRng() * 4)) % 4];
-    const hSc = 0.55 + bRng() * 0.85;
-    const t = bRng.range(0.82, 1.12);
-    grassRecs.push({
+    villageGpuGrassPlaces.push({
+      x: gx,
+      y: OY - 0.02,
+      z: gz,
+      nx: 0.0,
+      ny: 1.0,
+      nz: 0.0,
+      scale: sc,
+      tint: bRng() * 0.45,
+    });
+  }
+
+  // Keep a delicate scattering of Queen Anne's lace & buttercup wildflowers rising above the GPU grass!
+  const wildflowerRecs = [];
+  for (let i = 0; i < 110; i++) {
+    const gx = 76.4 + bRng() * 45.0;
+    const gz = OZ + (bRng() - 0.5) * 46.0;
+    if (gx > 100.2 && Math.abs(gz - OZ) < 7.2) continue;
+    if (gx < 81.5 && Math.abs(gz - OZ) < 2.6) continue;
+    const c = grassCells[2 + (i % 2)];
+    const hSc = 0.50 + bRng() * 0.62;
+    const t = bRng.range(0.86, 1.10);
+    wildflowerRecs.push({
       x: gx, y: OY - 0.04, z: gz,
       ry: bRng() * Math.PI * 2,
-      sx: hSc * bRng.range(0.9, 1.35), sy: hSc, sz: hSc * bRng.range(0.9, 1.35),
+      sx: hSc * 1.1, sy: hSc, sz: hSc * 1.1,
       u0: c[0], v0: c[1], us: c[2], vs: c[3],
-      tr: t, tg: t * bRng.range(0.96, 1.05), tb: t * 0.94,
+      tr: t, tg: t, tb: t * 0.96,
       phase: bRng(),
     });
   }
-  addInstancedAtlas(buildStarCardGeo(1.0, 1.0, 2), grassMat, grassRecs);
+  addInstancedAtlas(buildStarCardGeo(1.0, 1.0, 2), grassMat, wildflowerRecs);
 
   // ==========================================================================
   // 6. ABANDONED COLD CHIMNEYS (Zero fireplace hearth smoke in forgotten ruin!)
@@ -2225,44 +2302,74 @@ export function compileAlpineVillage(sharedUniforms) {
   group.add(carriageRoadMesh);
   disposables.push(carriageRoadGeo, carriageRoadMat);
 
-  // 7B. 荒煙蔓草 — 1,160 Instanced Photogrammetry Overgrown Weeds, Tall Grass, Golden Plumes & Wildflowers!
-  //     Organically clumped wild patches down the central median (breaking up any ruler-straight row!) + dense encroaching banks!
-  const roadWeedRecs = [];
-  for (let i = 0; i < 1160; i++) {
-    const isCenterMedian = i < 240;
-    const u = isCenterMedian ? cRng.range(0.03, 0.93) : cRng.range(0.015, 0.96);
-    // Natural wild patchiness along central median so bare worn clay/cobbles alternate organically with overgrown weed clumps!
-    if (isCenterMedian && Math.sin(u * 29.0 + 0.8) + Math.cos(u * 61.0) * 0.55 < -0.15) continue;
+  // 7B. 荒煙蔓草 — 50,176-Blade GPU-Computed Grass Carpet across the Abandoned Medieval Carriage Road & Village!
+  //     Organically clumped wild blades down the central median crown (leaving twin muddy wheel ruts crisp!)
+  //     + dense encroaching verges swallowing the ruined dry-stone walls & lakeside meadow!
+  const villageGrassGrid = 224;
+  const maxVillageGrass = villageGrassGrid * villageGrassGrid; // 50,176 GPU-computed blades!
+  for (let i = 0; i < 62000 && villageGpuGrassPlaces.length < maxVillageGrass; i++) {
+    const isCenterMedian = i < 19500;
+    const u = isCenterMedian ? cRng.range(0.025, 0.945) : cRng.range(0.015, 0.965);
+    // Natural organic clumping along central median so bare worn clay & sunken cobbles alternate with tall grass
+    if (isCenterMedian && Math.sin(u * 29.0 + 0.8) + Math.cos(u * 61.0) * 0.55 < -0.18) continue;
     const f = carriageRoadFrame(u);
-    let lat, hSc;
+    let lat, hSc, tintV;
     if (isCenterMedian) {
-      // Irregularly scattered clumps along the central ridge (occasionally creeping slightly onto a rut edge!)
-      lat = (cRng() - 0.5) * 0.86 + Math.sin(u * 43.0) * 0.18;
-      hSc = cRng.range(0.38, 0.96);
+      lat = (cRng() - 0.5) * 0.78 + Math.sin(u * 43.0) * 0.14;
+      hSc = cRng.range(0.50, 1.05);
+      tintV = 0.25 + cRng() * 0.40;
     } else {
-      // Dense tall weeds, golden meadow plumes & wildflowers swallowing both outer verges & ruined walls!
       const side = cRng() < 0.5 ? -1 : 1;
-      lat = side * (1.68 + Math.pow(cRng(), 0.82) * 3.10);
-      hSc = cRng.range(0.85, 1.88);
+      lat = side * (1.64 + Math.pow(cRng(), 0.86) * 4.20);
+      hSc = cRng.range(0.85, 1.65);
+      tintV = 0.15 + cRng() * 0.50;
     }
     const wx = f.x + f.rightX * lat;
     const wz = f.z + f.rightZ * lat;
-    const groundY = Math.abs(lat) < 2.15 ? (f.y + 0.04) : Math.max(f.y - 0.25, okinawaHeight(wx, wz));
-    if (u > 0.45 && groundY < ALPINE_LAKE_Y + 0.35) continue; // Keep weeds strictly onshore!
-    const rCell = cRng();
-    const cellIdx = rCell < 0.38 ? 0 : rCell < 0.74 ? 1 : rCell < 0.88 ? 2 : 3;
-    const c = grassCells[cellIdx];
-    const t = cRng.range(0.76, 1.10);
-    roadWeedRecs.push({
-      x: wx, y: groundY - 0.08, z: wz,
-      ry: cRng() * Math.PI * 2,
-      sx: hSc * cRng.range(0.95, 1.48), sy: hSc, sz: hSc * cRng.range(0.95, 1.48),
-      u0: c[0], v0: c[1], us: c[2], vs: c[3],
-      tr: t * cRng.range(0.96, 1.06), tg: t * cRng.range(0.94, 1.04), tb: t * 0.88,
-      phase: cRng(),
+    const groundY = Math.abs(lat) < 2.15 ? (f.y + 0.09) : Math.max(f.y - 0.25, okinawaHeight(wx, wz));
+    if (u > 0.45 && groundY < ALPINE_LAKE_Y + 0.35) continue;
+    const n = Math.abs(lat) < 2.15 ? { nx: 0, ny: 1, nz: 0 } : sampleVillageNormal(wx, wz);
+    if (n.ny < 0.58) continue;
+    villageGpuGrassPlaces.push({
+      x: wx,
+      y: groundY - 0.03,
+      z: wz,
+      nx: n.nx,
+      ny: n.ny,
+      nz: n.nz,
+      scale: hSc,
+      tint: tintV,
     });
   }
-  addInstancedAtlas(buildStarCardGeo(1.0, 1.0, 2), grassMat, roadWeedRecs);
+
+  const villageGpuGrass = createWorldGpuGrassField({
+    gridSize: villageGrassGrid,
+    placements: villageGpuGrassPlaces,
+    sharedUniforms,
+    bladeHeightMin: 0.32,
+    bladeHeightMax: 0.78,
+    bladeWidthMin: 0.016,
+    bladeWidthMax: 0.044,
+    bendAmountMin: 0.20,
+    bendAmountMax: 0.58,
+    clumpSize: 1.2,
+    clumpRadius: 2.25,
+    windDir: new THREE.Vector2(0.74, -0.67),
+    windScale: 0.16,
+    windSpeed: 0.56,
+    windStrength: 0.38,
+    swayStrength: 0.11,
+    baseColor: '#0b1c07',
+    tipColor: '#43882c',
+    altTipColor: '#9c8b38',
+    groundColor: '#19260f',
+    lodRange: [12, 38],
+    cullParams: [50, 145, 1.85],
+    windDistanceRange: [38, 135],
+    maxActiveDistance: 260,
+    minWaterY: -0.5,
+  });
+  group.add(villageGpuGrass.object);
 
   // 7C. Crumbling Mossy Dry-Stone Border Walls, Crooked Weathered Fence Posts, Highway Trailhead & Village South Gate!
   const roadIvyRecs = [];
@@ -2637,9 +2744,14 @@ export function compileAlpineVillage(sharedUniforms) {
       boat2.rotation.z = Math.sin(elapsed * 1.05 + 2.1) * 0.026;
       boat2.rotation.x = Math.cos(elapsed * 0.82 + 0.9) * 0.018;
     },
+    setQuality(tier = 'auto') {
+      villageAshForest.setQuality(tier);
+      villageGpuGrass.setQuality(tier);
+    },
     dispose() {
       clearTimeout(idleStreamTimer);
       streamer.dispose();
+      villageGpuGrass.dispose();
       for (const d of disposables) d.dispose?.();
     },
   };

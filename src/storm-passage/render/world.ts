@@ -77,6 +77,9 @@ export function worldUniforms(maps: Awaited<ReturnType<typeof loadMaps>>) {
     uPhotoPeb: { value: null as Texture | null },
     uPhotoCausShift: { value: new Vector2(0, 0) },
     uPhotoRes: { value: 256.0 },
+    uCloudEnvTex: { value: null as Texture | null },
+    uVolCloudsActive: { value: 0.0 },
+    uSkyUseCloudEnv: { value: 0.0 },
     uInvProjMatrix: { value: new Matrix4() },
     uCameraWorldMatrix: { value: new Matrix4() },
   }

@@ -67,12 +67,22 @@ void main() {
   float dist = length(position.xz);
   // Sheltered island creek/bay damping so huge swells never flood Piscine des Ormes or Waterfall pool
   float coastCalm = smoothstep(-122., -78., p.y);
+  // West River-Mouth Sandy Beach cove handoff (exact match to BEACH_FRAME in river-mouth-beach-core.js)
+  vec2 bRel = p - vec2(-19.5, -122.0);
+  float bU = bRel.x * 0.156434 + bRel.y * 0.987688;
+  float bV = -bRel.x * 0.987688 + bRel.y * 0.156434;
+  float bSide = smoothstep(-25.0, -18.5, bV) * (1.0 - smoothstep(24.0, 31.5, bV));
+  float bDamp = smoothstep(-15.0, -10.0, bU) * (1.0 - smoothstep(27.5, 38.5, bU)) * bSide;
+  coastCalm *= (1.0 - bDamp * 0.96);
   vec3 large = swell(p / SPAN0) * coastCalm;
   vec2 q = p + large.xz;
   vec3 chop = displace(uCh, q / SPAN1, 1) * (1.-smoothstep(68.,270.,dist)) * coastCalm;
   vec2 fine = q + chop.xz;
-  vec3 rip = displace(uRi, fine / SPAN2, 2) * (1.-smoothstep(5.,33.,dist)) * mix(0.25, 1.0, coastCalm);
+  vec3 rip = displace(uRi, fine / SPAN2, 2) * (1.-smoothstep(5.,33.,dist)) * mix(0.25, 1.0, coastCalm) * (1.0 - bDamp * 0.85);
   vec3 world = vec3(p.x,0.,p.y) + large + chop + rip;
+  // Gently recess oceanMesh inside the beach blend overlap so wave troughs never clip behind y=0
+  float bRecess = smoothstep(-15.0, -11.0, bU) * (1.0 - smoothstep(27.5, 35.5, bU)) * bSide;
+  world.y -= bRecess * 0.24 * (1.0 - smoothstep(-0.25, 0.15, -cameraPosition.y));
   vec2 local = hullSpace(world.xz);
   float speed = smoothstep(0.,9.,abs(uAxis.z));
   vec3 wake = wakeField(uWash, (world.xz - uOrigin)*uInvSize);

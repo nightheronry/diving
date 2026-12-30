@@ -461,6 +461,9 @@ export async function createStormPassageUnified(
       world.uPhotoCausShift.value.copy(sharedUniforms.uPhotoCausShift.value)
     }
     world.uPhotoRes.value = sharedUniforms.uPhotoRes?.value ?? 256.0
+    world.uCloudEnvTex.value = sharedUniforms.uCloudEnvTex?.value ?? null
+    world.uVolCloudsActive.value = sharedUniforms.uVolCloudsActive?.value ?? 0.0
+    world.uSkyUseCloudEnv.value = sharedUniforms.uSkyUseCloudEnv?.value ?? 0.0
     world.uInvProjMatrix.value.copy(sharedUniforms.uInvProjMatrix.value)
     world.uCameraWorldMatrix.value.copy(sharedUniforms.uCameraWorldMatrix.value)
 

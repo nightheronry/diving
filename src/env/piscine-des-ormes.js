@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { MEDIUM_GLSL } from './medium.js';
 import {
+  addInstancedAshForest,
+  ashMedium,
+  createStructuredAshMaterials,
+} from './structured-ash-tree.js';
+import {
   PISCINE_TRANSFORM,
   PISCINE_SUN_LOCAL,
   PISCINE_SUN_WORLD,
@@ -2806,39 +2811,30 @@ export function compilePiscineDesOrmes(sharedUniforms) {
       0.45 + vineRng() * 0.55,
     ]);
   }
-  // Sculptural Sunlit Coastal Trees just outside selected arched windows
-  // (Real curved trunks + airy backlit olive foliage casting organic dappled shadows
-  //  across the right pool tiles WITHOUT creating a boxy green mass on the exterior facade!)
-  const treePositions = [
-    [-13.4, -7.8, 7.6],
-    [-14.2, -3.6, 8.2],
-    [-13.6, 8.8, 7.4],
+  // Sculptural Structured Ash Growth Trees just outside selected arched windows
+  // (Exact ashMedium recursive trunks + ash.png alpha-cutout rounded-normal crowns casting
+  //  authentic dappled compound-leaf shadows through the arched windows onto the pool tiles!)
+  const winAshMats = createStructuredAshMaterials(sharedUniforms, {
+    windStrength: new THREE.Vector3(0.48, 0.05, 0.48),
+    windFrequency: 0.62,
+  });
+  const winAshLeafDepthMat = shadowSys.makeDepthMat(winAshMats.texState.leafMap, true);
+  winAshMats.texState.leafTargets.push(winAshLeafDepthMat);
+  winAshMats.texState.onLeafLoaded.push(() => shadowSys.invalidate());
+  const windowAshRecs = [
+    { x: -13.4, y: -0.35, z: -7.8, height: 10.2, widthScale: 1.05, ry: 0.4, tr: 0.92, tg: 1.10, tb: 0.50, seed: 0.12 },
+    { x: -14.2, y: -0.35, z: -3.6, height: 11.0, widthScale: 1.08, ry: 2.1, tr: 0.88, tg: 1.08, tb: 0.48, seed: 0.47 },
+    { x: -13.6, y: -0.35, z: 8.8, height: 9.8, widthScale: 1.04, ry: 4.3, tr: 0.94, tg: 1.12, tb: 0.52, seed: 0.83 },
   ];
-  for (const [tx, tz, th] of treePositions) {
-    const trunk = new THREE.Mesh(
-      createCurvedTubeGeo(
-        [
-          [tx, -0.4, tz],
-          [tx + 0.35, th * 0.38, tz + 0.22],
-          [tx + 0.65, th * 0.72, tz - 0.15],
-        ],
-        0.16,
-        8,
-        7
-      ),
-      matWood
-    );
-    root.add(trunk);
-    for (let k = 0; k < 5; k++) {
-      vinePts.push([
-        tx + 0.5 + (vineRng() - 0.5) * 2.4,
-        th * 0.62 + vineRng() * 2.2,
-        tz + (vineRng() - 0.5) * 3.4,
-        1.25 + vineRng() * 0.95,
-        1.05 + vineRng() * 0.85,
-      ]);
-    }
-  }
+  addInstancedAshForest({
+    group: root,
+    disposables: [],
+    materials: winAshMats,
+    records: windowAshRecs,
+    preset: ashMedium,
+    variantCount: 3,
+    leafShadowDepthMat: winAshLeafDepthMat,
+  });
   const vineInst = new THREE.InstancedMesh(ivyCardGeo, matFoliage, vinePts.length);
   vineInst.userData.shadowDepthMat = foliageDepthMat;
   for (let i = 0; i < vinePts.length; i++) {

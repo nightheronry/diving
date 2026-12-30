@@ -1,9 +1,26 @@
 uniform float uTime, uFlash, uStorm, uStormMix, uForestDrive, uCoastalTrail, uLightsOn, uCamWaveY;
+uniform float uVolCloudsActive, uSkyUseCloudEnv;
 uniform vec3 uLight, uAirSunDir, uSunDir, uBolt, uHull, uDeckL, uDeckR, uStern, uCabin;
 uniform vec3 uSearch, uForward;
 uniform vec4 uAxis;
 uniform vec2 uSize;
-uniform sampler2D uSky;
+uniform sampler2D uSky, uCloudEnvTex;
+
+// Live panoramic 3D volumetric weather-volume cloud hemisphere sampler (ocean reflections, mirrors & Snell window!)
+vec4 sampleVolCloudEnv(vec3 rd) {
+  if (uVolCloudsActive < 0.5 || rd.y <= 0.002) return vec4(0.0);
+  vec3 d = normalize(rd);
+  float az = atan(d.x, -d.z);
+  vec2 cuv = vec2(fract(az * 0.15915494309 + 0.5), sqrt(clamp(d.y, 0.0, 1.0)));
+  vec4 c = texture2D(uCloudEnvTex, cuv);
+  return vec4(max(c.rgb, vec3(0.0)), clamp(c.a, 0.0, 1.0));
+}
+
+vec3 applyVolCloudEnv(vec3 skyCol, vec3 rd) {
+  if (uVolCloudsActive < 0.5) return skyCol;
+  vec4 vc = sampleVolCloudEnv(rd);
+  return skyCol * (1.0 - vc.a) + vc.rgb;
+}
 const vec3 whiteFlash = vec3(.69, .82, 1.);
 const vec3 incandescent = vec3(1., .316, .041);
 const vec3 searchColor = vec3(1.,.576,.235);
@@ -106,20 +123,21 @@ vec3 forestDriveSky(vec3 rd) {
   float mu = max(0.0, dot(d, FD_SUN));
   float theta = length(d - FD_SUN);
 
-  // Exact sky.comp deep cobalt-indigo twilight zenith -> dusty rose-violet mid -> fiery amber sunset horizon!
-  vec3 zenith = vec3(0.026, 0.078, 0.245);
-  vec3 midSky = vec3(0.145, 0.235, 0.435);
-  vec3 warmBand = vec3(0.92, 0.46, 0.15);
-  vec3 horizGlow = vec3(1.18, 0.62, 0.21);
-  float low = 1.0 - smoothstep(0.02, 0.36, h);
-  vec3 col = mix(mix(midSky, zenith, smoothstep(0.14, 0.66, h)), warmBand, clamp(low * 0.72 + pow(mu, 5.5) * 0.38, 0.0, 1.0));
-  col = mix(col, horizGlow, (1.0 - smoothstep(0.0, 0.14, h)) * (0.50 + 0.50 * pow(mu, 2.0)));
-  // Blazing sunset solar aureole (sky.comp!)
-  col += vec3(1.15, 0.42, 0.088) * exp(-theta * 4.6) * 0.95;
-  col += vec3(2.80, 1.48, 0.44) * exp(-theta * 15.0) * 0.92;
+  // Clean HDR sunset sky plate calibrated for the Filmic Lens Flare compositor:
+  // natural twilight gradient + clouds (luma < 3.2) and a compact HDR solar emitter (luma > 24)
+  // replacing the old hardcoded painted solar afterglow blobs.
+  vec3 zenith = vec3(0.042, 0.098, 0.255);
+  vec3 midSky = vec3(0.185, 0.275, 0.455);
+  vec3 warmBand = vec3(0.76, 0.42, 0.17);
+  vec3 horizGlow = vec3(1.04, 0.58, 0.24);
+  float low = 1.0 - smoothstep(0.02, 0.34, h);
+  vec3 col = mix(mix(midSky, zenith, smoothstep(0.14, 0.68, h)), warmBand, clamp(low * 0.62 + pow(mu, 6.0) * 0.28, 0.0, 1.0));
+  col = mix(col, horizGlow, (1.0 - smoothstep(0.0, 0.13, h)) * (0.44 + 0.46 * pow(mu, 2.2)));
+  // Restrained physical forward atmospheric scatter (keeps sky below 4.0 HDR highlight extraction threshold)
+  col += vec3(0.42, 0.20, 0.065) * exp(-theta * 5.2);
 
-  // Dramatic sculpted rose-gold & silver-rim sunset cumulus clouds framing upper-left & top sky (cover.jpg!)
-  if (d.y > 0.04) {
+  // Fallback 2D sunset cumulus clouds ONLY when 3D weather-volume clouds are inactive
+  if (uVolCloudsActive < 0.5 && d.y > 0.04) {
     vec2 plane = (d.xz / (d.y + 0.14)) * 1.35 + vec2(0.010 * uTime, -0.006 * uTime);
     float cBase = fdSkyFbm(plane * vec2(0.82, 1.12) + vec2(3.4, -2.2));
     float cBillow = fdSkyFbm(plane * vec2(2.10, 2.45) + vec2(cBase * 0.92, -cBase * 0.58));
@@ -130,18 +148,19 @@ vec3 forestDriveSky(vec3 rd) {
       vec2 sunOff = FD_SUN.xz * 0.16;
       float cSun = fdSkyFbm((plane + sunOff) * vec2(0.82, 1.12) + vec2(3.4, -2.2));
       float litEdge = exp(-max(0.0, cSun - 0.34) * 4.2);
-      float phase = 0.22 + 0.78 * pow(mu, 3.5) + 1.45 * pow(mu, 12.0);
-      vec3 direct = vec3(3.35, 1.48, 0.56) * phase * litEdge;
-      vec3 scatter = vec3(0.92, 0.34, 0.20) * (0.34 + 0.66 * phase) * (0.48 + 0.52 * litEdge);
+      float phase = 0.22 + 0.78 * pow(mu, 3.5) + 1.25 * pow(mu, 12.0);
+      vec3 direct = vec3(3.05, 1.42, 0.56) * phase * litEdge;
+      vec3 scatter = vec3(0.88, 0.34, 0.20) * (0.34 + 0.66 * phase) * (0.48 + 0.52 * litEdge);
       vec3 shade = mix(vec3(0.085, 0.095, 0.185), vec3(0.24, 0.30, 0.48), smoothstep(0.12, 0.42, h));
       vec3 cloudCol = direct * 0.72 + scatter * 0.64 + shade * (1.0 - 0.55 * litEdge);
       col = mix(col, cloudCol, clamp(rho * 0.94, 0.0, 0.96));
     }
   }
 
-  // Crisp glowing low solar disc sitting cleanly in the mountain valley V-notch!
-  float sunDisc = smoothstep(0.99935, 0.99990, mu);
-  col += vec3(18.0, 11.8, 4.8) * sunDisc;
+  // Compact HDR solar limb & core emitter sitting in the mountain valley V-notch (drives 4..18 HDR emitter gate!)
+  float sunLimb = smoothstep(0.99820, 0.99970, mu);
+  float sunDisc = smoothstep(0.99935, 0.99992, mu);
+  col += vec3(7.6, 4.3, 1.5) * sunLimb + vec3(34.0, 24.5, 13.5) * sunDisc;
   return col;
 }
 
@@ -175,8 +194,8 @@ vec3 coastalTrailSky(vec3 rd) {
   col += vec3(1.28, 0.78, 0.30) * exp(-theta * 3.6) * 0.82;
   col += vec3(2.40, 1.68, 0.72) * exp(-theta * 11.5) * 0.95;
 
-  // Soft wispy peach-pink & lavender backlit coastal sunset clouds
-  if (d.y > 0.03) {
+  // Fallback 2D coastal clouds ONLY when 3D weather-volume clouds are inactive
+  if (uVolCloudsActive < 0.5 && d.y > 0.03) {
     vec2 plane = (d.xz / (d.y + 0.16)) * 1.15 + vec2(-0.008 * uTime, 0.006 * uTime);
     float c1 = fdSkyFbm(plane * vec2(0.85, 1.4) + vec2(-2.1, 4.7));
     float c2 = fdSkyFbm(plane * vec2(2.0, 2.6) + vec2(c1 * 0.7, -c1 * 0.5));
@@ -220,13 +239,15 @@ vec3 calmSkyRadiance(vec3 rd) {
     vec3 zenith = vec3(0.11, 0.27, 0.62);
     vec3 hor = vec3(0.64, 0.76, 0.88);
     vec3 trop = mix(hor, zenith, pow(clamp(h, 0.0, 1.0), 0.44));
-    float a = atan(d.x, -d.z);
-    float lift = min(0.95, 2.1 * h / (1.0 + 1.4 * h));
-    vec2 cuv = vec2(fract(a * 0.15915494 + uTime * 0.0022) * 0.90 + 0.05, 0.06 + lift * 0.82);
-    float cTex = texture2D(uSky, cuv).g;
-    float cloudMask = smoothstep(0.42, 0.82, cTex) * smoothstep(0.06, 0.26, h) * (1.0 - smoothstep(0.68, 0.96, h));
-    vec3 cloudCol = mix(vec3(0.74, 0.83, 0.92), vec3(1.04, 0.98, 0.90), 0.45 + 0.55 * pow(sunDot, 2.5));
-    trop = mix(trop, cloudCol, cloudMask * 0.26);
+    if (uVolCloudsActive < 0.5) {
+      float a = atan(d.x, -d.z);
+      float lift = min(0.95, 2.1 * h / (1.0 + 1.4 * h));
+      vec2 cuv = vec2(fract(a * 0.15915494 + uTime * 0.0022) * 0.90 + 0.05, 0.06 + lift * 0.82);
+      float cTex = texture2D(uSky, cuv).g;
+      float cloudMask = smoothstep(0.42, 0.82, cTex) * smoothstep(0.06, 0.26, h) * (1.0 - smoothstep(0.68, 0.96, h));
+      vec3 cloudCol = mix(vec3(0.74, 0.83, 0.92), vec3(1.04, 0.98, 0.90), 0.45 + 0.55 * pow(sunDot, 2.5));
+      trop = mix(trop, cloudCol, cloudMask * 0.26);
+    }
     trop += vec3(1.0, 0.86, 0.66) * (0.22 * pow(sunDot, 6.0) + 0.34 * pow(sunDot, 64.0) + 1.85 * pow(sunDot, 1600.0));
     trop += vec3(1.0, 0.90, 0.74) * 16.0 * smoothstep(0.99965, 0.99994, sunDot);
     col = trop;

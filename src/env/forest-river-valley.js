@@ -22,6 +22,15 @@ import {
   westPassRoadPos,
 } from './okinawa-creek.js';
 import { sampleTunnelBore } from './island-circuit.js';
+import { isInsideRiverMouthBeach } from './river-mouth-beach-core.js';
+import { createWorldGpuGrassField } from './gpu-computed-grass.js';
+import {
+  addInstancedAshForest,
+  ashFarCanopy,
+  ashMedium,
+  ashMidForest,
+  createStructuredAshMaterials,
+} from './structured-ash-tree.js';
 
 // ============================================================================
 // Direct 1:1 WebGL2 Port of ammosu/forest-drive-bench (gpt-6.3-astra-persistent)
@@ -3394,8 +3403,14 @@ export function compileForestRiverValley(sharedUniforms) {
 
   const sharedFloraMat = createForestMaterial(sharedUniforms, { instanced: true, windSway: 1.0 });
   const sharedRockMat = createForestMaterial(sharedUniforms, { instanced: true, windSway: 0.0 });
-  const heroFloraMat = createForestMaterial(sharedUniforms, { instanced: false, windSway: 0.85 });
-  disposables.push(sharedFloraMat, sharedRockMat, heroFloraMat);
+  disposables.push(sharedFloraMat, sharedRockMat);
+
+  const ashMats = createStructuredAshMaterials(sharedUniforms, {
+    windStrength: new THREE.Vector3(0.55, 0.06, 0.55),
+    windFrequency: 0.62,
+  });
+  disposables.push(ashMats.barkMat, ashMats.leafMat);
+  const ashScalers = [];
 
   function addInstancedSet(geo, mat, placements) {
     if (!placements.length) return;
@@ -3422,17 +3437,6 @@ export function compileForestRiverValley(sharedUniforms) {
     instancedSets.push({ mesh, maxCount: placements.length });
   }
 
-  // 2. ICONIC LONE LAKESIDE SHORE PINE (shorepine.cpp — rooted solidly on the mossy promontory at z=-295!)
-  const shorePineGeo = buildPineArchetype(3201, false, true);
-  const shorePineMesh = new THREE.Mesh(shorePineGeo, heroFloraMat);
-  const spZ = -295.0;
-  const spX = forestRoadX(spZ) - 5.35;
-  shorePineMesh.position.set(spX, Math.max(0.15, okinawaHeight(spX, spZ) - 1.35), spZ);
-  shorePineMesh.rotation.y = 0.55;
-  shorePineMesh.frustumCulled = false;
-  group.add(shorePineMesh);
-  disposables.push(shorePineGeo);
-
   const rng = createRng(921052);
   const isClearRoad = (x, z, pad = 5.4) => {
     if (z < -160 && z > -436 && Math.abs(x - forestRoadX(z)) < pad) return false;
@@ -3452,6 +3456,7 @@ export function compileForestRiverValley(sharedUniforms) {
     if (Math.abs(z - BRIDGE_Z) < 8.5 && x > -24.5 && x < 13.5) return false;
     if (Math.hypot(x - (forestRoadX(-182) + 8.6), z + 182) < 9.5) return false;
     if (isInsidePiscineFootprint(x, z, 3.5, 3.5)) return false;
+    if (isInsideRiverMouthBeach(x, z, 2.0)) return false;
     // Keep the 30m Whitewater Rapids Spillway Gorge & Elevated Alpine Headwaters Lake water 100% clear of trees!
     if (z <= -494.0 && z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.2) return false;
     if (z <= -514.0 && okinawaHeight(x, z) < ALPINE_LAKE_Y + 0.9) return false;
@@ -3468,74 +3473,132 @@ export function compileForestRiverValley(sharedUniforms) {
     return h;
   };
 
-  // 3. Tall Slender Ponderosa Pines & Douglas Firs (Dedicated per-zone quotas so BOTH East & West Creek Valley Mountains
-  // AND the 3D Mountain Tunnel Peak are densely blanketed in lush towering alpine conifers!)
-  const pinePlaces = [];
-  const firPlaces = [];
-  const pushConifer = (x, z, { onTunnelPeak = false, scMin = 0.80, scMax = 1.36 } = {}) => {
-    if (!onTunnelPeak && !isClearRoad(x, z, 5.2)) return false;
+  // 2 & 3. Structured Ash Growth Forest across Forest Drive Highway, Creek Valley, Tunnel Peaks, West Pass & Alpine Lake!
+  //   - heroAshPlaces (ashMedium exact 4-level contract): Lone Lakeside Promontory Ash + Roadside & Lower Bank Ash Trees!
+  //   - midAshPlaces  (ashMidForest 3-level Ash): East Highway Hillside, West Creek Ridge, Tunnel Caps, West Pass & Alpine Rim!
+  //   - farAshPlaces  (ashFarCanopy 2-level Ash): Distant Ridges, Alpine Highlands & NW Glacial Canyon Banks!
+  const heroAshPlaces = [];
+  const midAshPlaces = [];
+  const farAshPlaces = [];
+
+  // Iconic Lone Lakeside Shore Ash Specimen on the mossy promontory at z = -295
+  {
+    const spZ = -295.0;
+    const spX = forestRoadX(spZ) - 5.35;
+    heroAshPlaces.push({
+      x: spX,
+      y: Math.max(0.15, okinawaHeight(spX, spZ) - 0.85),
+      z: spZ,
+      height: 17.8,
+      widthScale: 1.06,
+      rx: 0.04,
+      ry: 0.55,
+      rz: -0.09,
+      tr: 0.88,
+      tg: 1.04,
+      tb: 0.62,
+      seed: 0.17,
+    });
+  }
+
+  const pushValleyAsh = (x, z, {
+    onTunnelPeak = false,
+    tier = 'mid',
+    hMin = 13.0,
+    hMax = 21.5,
+    autumnChance = 0.24,
+  } = {}) => {
+    if (!onTunnelPeak && !isClearRoad(x, z, 5.4)) return false;
     const h = valleySurfaceY(x, z);
     if (h < 1.2 || h > 72.0) return false;
     if (!onTunnelPeak && x < -20.5 && x > -64.0 && Math.abs(z - BRIDGE_Z) < 12.5 && h < 20.5) return false;
-    // Prevent pine trunks from hanging out of sheer vertical rock cuts right beside South Turn / Parking Lot cliffs!
     if (!onTunnelPeak && z > -205.0) {
       const gx = (okinawaHeight(x + 1.8, z) - okinawaHeight(x - 1.8, z)) / 3.6;
       const gz = (okinawaHeight(x, z + 1.8) - okinawaHeight(x, z - 1.8)) / 3.6;
       const ny = 1.0 / Math.hypot(gx, 1.0, gz);
       if (ny < 0.72) return false;
     }
-    const sc = rng.range(scMin, scMax);
-    const tint = rng.range(0.76, 1.12);
+    const isAutumn = rng() < autumnChance;
+    const shade = rng.range(0.76, 1.12);
+    // Natural emerald/olive summer Ash blended with sunlit golden-amber autumn Ash along Forest Drive!
+    const tr = isAutumn ? rng.range(1.18, 1.48) * shade : rng.range(0.68, 0.94) * shade;
+    const tg = isAutumn ? rng.range(0.84, 1.14) * shade : rng.range(0.88, 1.14) * shade;
+    const tb = isAutumn ? rng.range(0.24, 0.42) * shade : rng.range(0.50, 0.72) * shade;
     const rec = {
-      x, y: h - 1.15, z,
-      ry: rng() * Math.PI * 2,
+      x,
+      y: h - 0.85,
+      z,
+      height: rng.range(hMin, hMax),
+      widthScale: rng.range(0.88, 1.14),
       rx: (rng() - 0.5) * 0.05,
+      ry: rng() * Math.PI * 2,
       rz: (rng() - 0.5) * 0.05,
-      sx: sc * rng.range(0.88, 1.08), sy: sc, sz: sc * rng.range(0.88, 1.08),
-      tr: tint, tg: tint * rng.range(0.92, 1.04), tb: tint,
+      tr,
+      tg,
+      tb,
       seed: rng(),
     };
-    if (rng() < 0.56) pinePlaces.push(rec);
-    else firPlaces.push(rec);
+    if (tier === 'hero') heroAshPlaces.push(rec);
+    else if (tier === 'far') farAshPlaces.push(rec);
+    else midAshPlaces.push(rec);
     return true;
   };
 
-  // 3a. East Highway Granite Hillside (520 tall conifers — preserves cover.jpg right-side conifer forest!)
-  let cEast = 0;
-  for (let i = 0; i < 1600 && cEast < 520; i++) {
-    const z = rng.range(-156, -482);
-    const x = forestRoadX(z) + 5.4 + Math.pow(rng(), 1.35) * 86.0;
-    if (pushConifer(x, z)) cEast++;
+  // 3a. Hero Roadside Ash Alley framing Forest Drive Highway (East Verge + Lower West Creek Bank: 148 full ashMedium trees!)
+  let hEast = 0;
+  for (let i = 0; i < 820 && hEast < 88; i++) {
+    const z = rng.range(-148, -448);
+    const x = forestRoadX(z) + 5.8 + Math.pow(rng(), 1.45) * 20.0;
+    if (pushValleyAsh(x, z, { tier: 'hero', hMin: 11.5, hMax: 18.8, autumnChance: 0.46 })) hEast++;
   }
-  // 3b. Towering Lush Forested West Creek Valley Mountain Ridge (720 conifers carpeting water edge to ridge crest!)
+  let hWest = 0;
+  for (let i = 0; i < 650 && hWest < 60; i++) {
+    const z = rng.range(-190, -456);
+    const wb = riverWaterBounds(z);
+    const x = wb.minX - 3.4 - Math.pow(rng(), 1.35) * 24.0;
+    if (pushValleyAsh(x, z, { tier: 'hero', hMin: 12.0, hMax: 19.5, autumnChance: 0.36 })) hWest++;
+  }
+
+  // 3b. East Highway Granite Hillside Mid-Slope Ash Forest (240 trees)
+  let cEast = 0;
+  for (let i = 0; i < 1100 && cEast < 240; i++) {
+    const z = rng.range(-156, -482);
+    const x = forestRoadX(z) + 18.0 + Math.pow(rng(), 1.25) * 74.0;
+    if (pushValleyAsh(x, z, { tier: 'mid', hMin: 14.0, hMax: 23.0, autumnChance: 0.28 })) cEast++;
+  }
+
+  // 3c. Towering Forested West Creek Valley Mountain Ridge (290 mid + 140 upper far Ash trees!)
   let cWest = 0;
-  for (let i = 0; i < 2400 && cWest < 720; i++) {
+  for (let i = 0; i < 1500 && cWest < 290; i++) {
     const z = rng.range(-182, -496);
     const wb = riverWaterBounds(z);
-    const x = wb.minX - 2.8 - Math.pow(rng(), 1.20) * 108.0;
-    if (pushConifer(x, z, { scMin: 0.78, scMax: 1.34 })) cWest++;
+    const distOut = Math.pow(rng(), 1.22) * 108.0;
+    const x = wb.minX - 10.0 - distOut;
+    if (pushValleyAsh(x, z, { tier: distOut > 56.0 ? 'far' : 'mid', hMin: 14.0, hMax: 24.0, autumnChance: 0.22 })) cWest++;
   }
-  // 3c. 3D Mountain Tunnel Peak directly above the Steel Bridge Tunnel Portal (95 dense pines & firs!)
+
+  // 3d. 3D Mountain Tunnel Peak directly above North Steel Bridge Tunnel Portal (64 Ash trees!)
   let cTun = 0;
-  for (let i = 0; i < 360 && cTun < 95; i++) {
+  for (let i = 0; i < 280 && cTun < 64; i++) {
     const z = BRIDGE_Z + rng.range(-21.0, 21.0);
     const x = rng.range(-61.0, -25.4);
-    if (pushConifer(x, z, { onTunnelPeak: true, scMin: 0.76, scMax: 1.24 })) cTun++;
+    if (pushValleyAsh(x, z, { onTunnelPeak: true, tier: 'mid', hMin: 12.0, hMax: 19.5, autumnChance: 0.25 })) cTun++;
   }
-  // 3d. Distant western & northern alpine valley ridge silhouettes (165 conifers!)
+
+  // 3e. Distant Western & Northern Alpine Valley Ridge Silhouettes (160 far Ash trees!)
   let cFar = 0;
-  for (let i = 0; i < 600 && cFar < 165; i++) {
+  for (let i = 0; i < 540 && cFar < 160; i++) {
     const z = rng() < 0.65 ? rng.range(-195, -495) : -468.0 - Math.pow(rng(), 1.1) * 40.0;
     const x = z > -468.0 ? -125.0 - Math.pow(rng(), 1.2) * 120.0 : rng.range(-180, 120);
-    if (pushConifer(x, z, { scMin: 0.90, scMax: 1.42 })) cFar++;
+    if (pushValleyAsh(x, z, { tier: 'far', hMin: 16.0, hMax: 26.0, autumnChance: 0.18 })) cFar++;
   }
-  // 3e. Lush Dark-Green Conifer Hills framing the West Mountain Tunnel Exit & West Pass Road (240 pines & firs!)
+
+  // 3f. Lush Forested Hills framing West Mountain Tunnel Exit & West Pass Road (210 Ash trees!)
   const isClearWestPass = (x, z) => {
     for (let k = 0; k <= 12; k++) {
       const wp = westPassRoadPos(k / 12);
       if (Math.hypot(x - wp.x, z - wp.z) < 6.4) return false;
     }
-    // Keep portal front throat clear while letting conifers crown the 3D tunnel mountain peak above!
     const dx = x - WEST_TUNNEL_PORTAL.x;
     const dz = z - WEST_TUNNEL_PORTAL.z;
     const outDist = dx * WEST_TUNNEL_PORTAL.dirX + dz * WEST_TUNNEL_PORTAL.dirZ;
@@ -3544,18 +3607,15 @@ export function compileForestRiverValley(sharedUniforms) {
     return true;
   };
   let cWPass = 0;
-  for (let i = 0; i < 1500 && cWPass < 340; i++) {
+  for (let i = 0; i < 1200 && cWPass < 210; i++) {
     let x, z;
-    if (i < 580) {
-      // Left (West) dark-green forested coastal hill beside the West Pass Road
+    if (i < 460) {
       x = rng.range(-270.0, -195.0);
       z = rng.range(-182.0, -100.0);
-    } else if (i < 1120) {
-      // Right (North-East) dark-green forested volcanic hill behind the Coastal Trail
+    } else if (i < 900) {
       x = rng.range(-192.0, -100.0);
       z = rng.range(-202.0, -124.0);
     } else {
-      // Mountain peak crowning directly OVER the West Mountain Tunnel Exit roof!
       x = WEST_TUNNEL_PORTAL.x - rng.range(4.0, 30.0) + rng.range(-18.0, 18.0);
       z = WEST_TUNNEL_PORTAL.z - rng.range(4.0, 34.0) + rng.range(-14.0, 14.0);
     }
@@ -3563,29 +3623,33 @@ export function compileForestRiverValley(sharedUniforms) {
     const capH = coastalLoop.westTunnelWorldCapY(x, z);
     const h = Math.max(okinawaHeight(x, z), capH);
     if (h < 5.0 || h > 64.0) continue;
-    // Reject sheer vertical cliff faces around the West Tunnel overhang so zero tree trunks hang in mid-air!
     const hSample = (sx, sz) => Math.max(okinawaHeight(sx, sz), coastalLoop.westTunnelWorldCapY(sx, sz));
     const gxW = (hSample(x + 1.8, z) - hSample(x - 1.8, z)) / 3.6;
     const gzW = (hSample(x, z + 1.8) - hSample(x, z - 1.8)) / 3.6;
     if (Math.hypot(gxW, gzW) > 1.05) continue;
-    const sc = rng.range(0.72, 1.24);
-    const tint = rng.range(0.74, 1.08);
+    const shade = rng.range(0.74, 1.08);
     const rec = {
-      x, y: h - 1.15, z,
+      x,
+      y: h - 0.85,
+      z,
+      height: rng.range(12.5, 20.5),
+      widthScale: rng.range(0.90, 1.15),
+      rx: (rng() - 0.5) * 0.05,
       ry: rng() * Math.PI * 2,
-      rx: (rng() - 0.5) * 0.05, rz: (rng() - 0.5) * 0.05,
-      sx: sc * rng.range(0.88, 1.08), sy: sc, sz: sc * rng.range(0.88, 1.08),
-      tr: tint, tg: tint * rng.range(0.92, 1.05), tb: tint,
+      rz: (rng() - 0.5) * 0.05,
+      tr: rng.range(0.68, 0.94) * shade,
+      tg: rng.range(0.88, 1.12) * shade,
+      tb: rng.range(0.52, 0.72) * shade,
       seed: rng(),
     };
-    if (rng() < 0.54) pinePlaces.push(rec);
-    else firPlaces.push(rec);
+    if (cWPass < 24) heroAshPlaces.push(rec);
+    else midAshPlaces.push(rec);
     cWPass++;
   }
-  // 3f. Lush Alpine Pines & Douglas Firs framing the Elevated Alpine Headwaters Lake Shores, Rapids Gorge Rim,
-  //     the Towering Eastern Alpine Ridge directly behind Saint-Ormes Ruined Village, AND BOTH Banks of the NW Glacial Canyon!
+
+  // 3g. Elevated Alpine Headwaters Lake Shores, Rapids Gorge Rim & Eastern Ridge behind Saint-Ormes Village (320 Ash trees!)
   let cAlpine = 0;
-  for (let i = 0; i < 2400 && cAlpine < 430; i++) {
+  for (let i = 0; i < 2000 && cAlpine < 320; i++) {
     const z = rng.range(-738.0, -497.5);
     const x = rng.range(-190.0, 215.0);
     if (z >= -534.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) + 3.4) continue;
@@ -3595,26 +3659,32 @@ export function compileForestRiverValley(sharedUniforms) {
     const h = okinawaHeight(x, z);
     const maxAlpineTreeH = x > 120.0 ? 84.0 : 42.0;
     if (h < ALPINE_LAKE_Y + 1.15 || h > maxAlpineTreeH) continue;
-    // Keep western sunset sightline low & airy so golden sun & glacier peaks stay 100% open!
     const inSunsetGap = x < -80.0 && z < -525.0;
-    const sc = inSunsetGap ? rng.range(0.46, 0.72) : rng.range(0.68, 1.15);
-    const tint = rng.range(0.74, 1.06);
+    const shade = rng.range(0.74, 1.08);
+    const isAutumn = rng() < 0.28;
     const rec = {
-      x, y: h - 1.15, z,
+      x,
+      y: h - 0.85,
+      z,
+      height: inSunsetGap ? rng.range(8.5, 13.5) : rng.range(12.5, 21.0),
+      widthScale: rng.range(0.90, 1.14),
+      rx: (rng() - 0.5) * 0.05,
       ry: rng() * Math.PI * 2,
-      rx: (rng() - 0.5) * 0.05, rz: (rng() - 0.5) * 0.05,
-      sx: sc * rng.range(0.88, 1.08), sy: sc, sz: sc * rng.range(0.88, 1.08),
-      tr: tint, tg: tint * rng.range(0.92, 1.05), tb: tint,
+      rz: (rng() - 0.5) * 0.05,
+      tr: (isAutumn ? rng.range(1.14, 1.42) : rng.range(0.68, 0.94)) * shade,
+      tg: (isAutumn ? rng.range(0.86, 1.12) : rng.range(0.88, 1.12)) * shade,
+      tb: (isAutumn ? rng.range(0.28, 0.44) : rng.range(0.52, 0.72)) * shade,
       seed: rng(),
     };
-    if (rng() < 0.56) pinePlaces.push(rec);
-    else firPlaces.push(rec);
+    if (x > 30.0 && x < 140.0 && z > -625.0 && z < -520.0 && cAlpine < 120) midAshPlaces.push(rec);
+    else farAshPlaces.push(rec);
     cAlpine++;
   }
+
+  // 3h. NW Glacial Canyon Banks climbing into Sunset Pass (290 Ash trees!)
   let cInflow = 0;
-  for (let i = 0; i < 2000 && cInflow < 340; i++) {
+  for (let i = 0; i < 1800 && cInflow < 290; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    // Dense pines & Douglas firs carpeting BOTH interlocking canyon spurs all the way into the golden sunset pass (-1010)!
     const tZ = Math.pow(rng(), 0.90);
     const z = lerp(-604.0, -1010.0, tZ);
     const bankSpread = lerp(46.0, 82.0, tZ);
@@ -3622,93 +3692,180 @@ export function compileForestRiverValley(sharedUniforms) {
     const wy = inflowSurfaceY(z);
     const h = okinawaHeight(x, z);
     if (h < wy + 0.90 || h > 98.0) continue;
-    // Rich towering alpine conifers climbing up the overlapping canyon spurs (framing the winding sunset vanishing point!)
-    const sc = rng.range(0.56, 1.08) * lerp(0.92, 1.28, tZ);
-    const tint = rng.range(0.70, 1.02);
-    const rec = {
-      x, y: h - 1.15, z,
+    const shade = rng.range(0.70, 1.04);
+    farAshPlaces.push({
+      x,
+      y: h - 0.85,
+      z,
+      height: rng.range(11.0, 20.0) * lerp(0.92, 1.28, tZ),
+      widthScale: rng.range(0.92, 1.16),
+      rx: (rng() - 0.5) * 0.05,
       ry: rng() * Math.PI * 2,
-      rx: (rng() - 0.5) * 0.05, rz: (rng() - 0.5) * 0.05,
-      sx: sc * rng.range(0.88, 1.08), sy: sc, sz: sc * rng.range(0.88, 1.08),
-      tr: tint, tg: tint * rng.range(0.92, 1.05), tb: tint,
+      rz: (rng() - 0.5) * 0.05,
+      tr: rng.range(0.66, 0.92) * shade,
+      tg: rng.range(0.86, 1.10) * shade,
+      tb: rng.range(0.50, 0.72) * shade,
       seed: rng(),
-    };
-    if (rng() < 0.55) pinePlaces.push(rec);
-    else firPlaces.push(rec);
+    });
     cInflow++;
   }
-  addInstancedSet(buildPineArchetype(101, false), sharedFloraMat, pinePlaces);
-  addInstancedSet(buildPineArchetype(109, true), sharedFloraMat, firPlaces);
 
-  // 4. Delicate White-Barked Golden Birches on BOTH East Roadside (46) & Lower West Creek Valley Slope (42)
-  const birchPlaces = [];
-  const aspenPlaces = [];
-  const pushBroadleaf = (x, z) => {
-    if (!isClearRoad(x, z, 6.4)) return false;
-    const h = valleySurfaceY(x, z);
-    if (h < 1.5 || h > 34.0) return false;
-    const sc = rng.range(0.72, 1.08);
-    const rec = {
-      x, y: h - 0.85, z,
-      ry: rng() * Math.PI * 2,
-      rx: (rng() - 0.5) * 0.07,
-      rz: rng.range(-0.10, -0.02),
-      sx: sc * 0.82, sy: sc, sz: sc * 0.82,
-      tr: rng.range(0.88, 1.10), tg: rng.range(0.86, 1.08), tb: rng.range(0.86, 1.04),
-      seed: rng(),
-    };
-    if (rng() < 0.78) birchPlaces.push(rec);
-    else aspenPlaces.push(rec);
-    return true;
+  ashScalers.push(
+    addInstancedAshForest({
+      group,
+      disposables,
+      materials: ashMats,
+      records: heroAshPlaces,
+      preset: ashMedium,
+      variantCount: 3,
+    }),
+    addInstancedAshForest({
+      group,
+      disposables,
+      materials: ashMats,
+      records: midAshPlaces,
+      preset: ashMidForest,
+      variantCount: 3,
+    }),
+    addInstancedAshForest({
+      group,
+      disposables,
+      materials: ashMats,
+      records: farAshPlaces,
+      preset: ashFarCanopy,
+      variantCount: 2,
+    })
+  );
+
+  // 5. GPU-Computed Grass Carpet lining Forest Drive Highway Verges, South Turn, East/West Pass Roads, Creek Banks & Alpine Lake Shore!
+  const sampleValleyNormal = (x, z) => {
+    const eps = 0.85;
+    const sx = (okinawaHeight(x + eps, z) - okinawaHeight(x - eps, z)) / (2.0 * eps);
+    const sz = (okinawaHeight(x, z + eps) - okinawaHeight(x, z - eps)) / (2.0 * eps);
+    const inv = 1.0 / Math.hypot(sx, 1.0, sz);
+    return { nx: -sx * inv, ny: inv, nz: -sz * inv };
   };
-  let bEast = 0;
-  for (let i = 0; i < 650 && bEast < 46; i++) {
-    const z = rng.range(-148, -440);
-    const x = forestRoadX(z) + 6.8 + Math.pow(rng(), 1.5) * 22.0;
-    if (pushBroadleaf(x, z)) bEast++;
-  }
-  let bWest = 0;
-  for (let i = 0; i < 650 && bWest < 42; i++) {
-    const z = rng.range(-192, -442);
-    const x = riverWaterBounds(z).minX - 3.2 - Math.pow(rng(), 1.35) * 34.0;
-    if (pushBroadleaf(x, z)) bWest++;
-  }
-  addInstancedSet(buildBroadleafArchetype(202, true), sharedFloraMat, birchPlaces);
-  addInstancedSet(buildBroadleafArchetype(217, false), sharedFloraMat, aspenPlaces);
 
-  // 5. Lush Deep-Crimson Low Roadside Berry Bushes, Bracken Ferns & Golden Sedge (cover.jpg bottom-right!)
-  const scrubPlaces = [];
-  const fernPlaces = [];
-  const sedgePlaces = [];
-  for (let i = 0; i < 3200 && scrubPlaces.length + fernPlaces.length + sedgePlaces.length < 1150; i++) {
-    const z = rng.range(-142, -445);
-    const rightSide = rng() < 0.84;
-    const x = rightSide
-      ? forestRoadX(z) + 4.45 + Math.pow(rng(), 1.85) * 14.0
-      : forestRoadX(z) - 4.55 - rng() * 2.2;
-    if (!isClearRoad(x, z, 4.30)) continue;
+  const highwayGrassGrid = 256;
+  const maxHighwayGrass = highwayGrassGrid * highwayGrassGrid; // 65,536 GPU-computed 14-segment Bezier blades!
+  const highwayGrassPlaces = [];
+
+  for (let i = 0; i < 185000 && highwayGrassPlaces.length < maxHighwayGrass; i++) {
+    let x, z, tintBias = 0.25, hScale = 1.0;
+    if (i < 92000) {
+      // Dense golden-olive & emerald roadside verges along the ENTIRE Forest Drive Lakeside Highway!
+      z = rng.range(-144.0, -452.0);
+      const rightSide = rng() < 0.72;
+      x = rightSide
+        ? forestRoadX(z) + 4.15 + Math.pow(rng(), 1.65) * 16.5
+        : forestRoadX(z) - 4.20 - Math.pow(rng(), 1.35) * 5.2;
+      tintBias = rightSide ? 0.42 : 0.22;
+      hScale = rightSide ? rng.range(0.85, 1.35) : rng.range(0.72, 1.15);
+    } else if (i < 130000) {
+      // West Creek Bank grassy meadows directly across the stream from the highway
+      z = rng.range(-188.0, -468.0);
+      const wb = riverWaterBounds(z);
+      x = wb.minX - 1.6 - Math.pow(rng(), 1.25) * 26.0;
+      tintBias = 0.30;
+      hScale = rng.range(0.80, 1.32);
+    } else if (i < 158000) {
+      // East Coastal Loop Road & West Pass Road grassy shoulders
+      if (rng() < 0.5) {
+        const ep = eastCoastRoadPos(rng());
+        const side = rng() < 0.5 ? -1 : 1;
+        const off = 4.2 + Math.pow(rng(), 1.35) * 9.5;
+        x = ep.x + side * off;
+        z = ep.z + (rng() - 0.5) * 4.5;
+      } else {
+        const wp = westPassRoadPos(rng());
+        const side = rng() < 0.5 ? -1 : 1;
+        const off = 4.3 + Math.pow(rng(), 1.35) * 10.5;
+        x = wp.x + side * off;
+        z = wp.z + (rng() - 0.5) * 4.5;
+        if (!isClearWestPass(x, z)) continue;
+      }
+      tintBias = 0.28;
+      hScale = rng.range(0.72, 1.18);
+    } else {
+      // Elevated Alpine Headwaters Lake mossy shoreline grass (outside Saint-Ormes Village & Carriage Road)
+      z = rng.range(-636.0, -516.0);
+      x = rng.range(-95.0, 95.0);
+      if (isInsideAlpineVillage(x, z, 2.0, 2.0)) continue;
+      if (isOnCarriageRoad(x, z, 4.0)) continue;
+      const hChk = okinawaHeight(x, z);
+      if (hChk < ALPINE_LAKE_Y + 0.45 || hChk > ALPINE_LAKE_Y + 9.5) continue;
+      tintBias = 0.18;
+      hScale = rng.range(0.70, 1.15);
+    }
+
+    if (!isClearRoad(x, z, 4.05)) continue;
     const h = okinawaHeight(x, z);
-    if (h < 0.35 || h > 16.0) continue;
-    // Reject sheer rocky cliffs so shrubs never float/cling awkwardly on steep walls
+    if (z > -510.0 && (h < 0.35 || h > 22.0)) continue;
+    const n = sampleValleyNormal(x, z);
+    if (n.ny < 0.64) continue;
+
+    highwayGrassPlaces.push({
+      x,
+      y: h - 0.03,
+      z,
+      nx: n.nx,
+      ny: n.ny,
+      nz: n.nz,
+      scale: hScale,
+      tint: clamp(tintBias + (rng() - 0.5) * 0.36, 0.0, 1.0),
+    });
+  }
+
+  const highwayGpuGrass = createWorldGpuGrassField({
+    gridSize: highwayGrassGrid,
+    placements: highwayGrassPlaces,
+    sharedUniforms,
+    bladeHeightMin: 0.34,
+    bladeHeightMax: 0.80,
+    bladeWidthMin: 0.018,
+    bladeWidthMax: 0.048,
+    bendAmountMin: 0.20,
+    bendAmountMax: 0.58,
+    clumpSize: 1.35,
+    clumpRadius: 2.45,
+    windDir: new THREE.Vector2(0.86, -0.51),
+    windScale: 0.14,
+    windSpeed: 0.58,
+    windStrength: 0.40,
+    swayStrength: 0.12,
+    baseColor: '#0b1c06',
+    tipColor: '#3f8629',
+    altTipColor: '#9c7f28',
+    groundColor: '#1b260d',
+    lodRange: [14, 42],
+    cullParams: [55, 145, 1.9],
+    windDistanceRange: [42, 145],
+    maxActiveDistance: 280,
+    minWaterY: -0.5,
+  });
+  group.add(highwayGpuGrass.object);
+
+  // Accent low deep-crimson roadside berry shrubs peeking out of the GPU grass verge (cover.jpg bottom-right!)
+  const scrubPlaces = [];
+  for (let i = 0; i < 1200 && scrubPlaces.length < 280; i++) {
+    const z = rng.range(-146, -442);
+    const x = forestRoadX(z) + 4.85 + Math.pow(rng(), 1.85) * 12.0;
+    if (!isClearRoad(x, z, 4.50)) continue;
+    const h = okinawaHeight(x, z);
+    if (h < 0.45 || h > 15.0) continue;
     const sX = Math.abs(okinawaHeight(x + 0.8, z) - okinawaHeight(x - 0.8, z));
     const sZ = Math.abs(okinawaHeight(x, z + 0.8) - okinawaHeight(x, z - 0.8));
-    if (sX > 1.35 || sZ > 1.35) continue;
-    const sc = rng.range(0.85, 1.52);
-    const rec = {
-      x, y: h - 0.34, z,
+    if (sX > 1.25 || sZ > 1.25) continue;
+    const sc = rng.range(0.75, 1.32);
+    scrubPlaces.push({
+      x, y: h - 0.30, z,
       ry: rng() * Math.PI * 2, rx: 0, rz: 0,
-      sx: sc, sy: sc * rng.range(0.70, 1.10), sz: sc,
+      sx: sc, sy: sc * rng.range(0.68, 1.04), sz: sc,
       tr: rng.range(0.88, 1.16), tg: rng.range(0.85, 1.12), tb: rng.range(0.85, 1.12),
       seed: rng(),
-    };
-    const rPick = rng();
-    if (rightSide && rPick < 0.56) scrubPlaces.push(rec);
-    else if (rPick < 0.78) fernPlaces.push(rec);
-    else sedgePlaces.push(rec);
+    });
   }
   addInstancedSet(buildUnderstoryArchetype(303, 0), sharedFloraMat, scrubPlaces);
-  addInstancedSet(buildUnderstoryArchetype(311, 1), sharedFloraMat, fernPlaces);
-  addInstancedSet(buildUnderstoryArchetype(329, 2), sharedFloraMat, sedgePlaces);
 
   // 6. Dark Shadowed 19-Plane Cleaved Granite Cliff Outcrops strictly embedded behind roadside verge (ZERO floating boulders!)
   const boulderPlaces = [];
@@ -3931,9 +4088,12 @@ export function compileForestRiverValley(sharedUniforms) {
     for (const s of instancedSets) {
       s.mesh.count = Math.max(24, Math.floor(s.maxCount * mult));
     }
+    for (const a of ashScalers) a.setQuality(tier);
+    highwayGpuGrass.setQuality(tier);
   }
 
   function dispose() {
+    highwayGpuGrass.dispose();
     for (const d of disposables) d.dispose();
   }
 

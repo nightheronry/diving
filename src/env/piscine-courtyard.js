@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { PISCINE_TRANSFORM } from './piscine-gi.js';
+import { createWorldGpuGrassField } from './gpu-computed-grass.js';
+import {
+  addInstancedAshForest,
+  ashMedium,
+  createStructuredAshMaterials,
+} from './structured-ash-tree.js';
 
 // ============================================================================
 // Afterlight · Piscine des Ormes — Abandoned Parking Lot & Overgrown Courtyard
@@ -1422,79 +1428,122 @@ export function compilePiscineCourtyard(sharedUniforms) {
   }
 
   // ==========================================================================
-  // 10. TALL SUNLIT GOLDEN-GREEN DECIDUOUS COURTYARD TREES (Poplars / Birches)
+  // 10. STRUCTURED ASH GROWTH COURTYARD TREES & GPU-COMPUTED ASPHALT-CRACK GRASS
   //     Framing the broken windows, rusty camper van & BAINS-DOUCHES annex!
   // ==========================================================================
   const treeSpots = [
-    [-15.2, 0.08, -9.8, 1.05],
-    [-16.4, 0.08, -5.8, 0.92],
-    [-22.6, 0.08, -12.6, 1.15],
-    [-23.8, 0.08, -7.4, 1.08],
-    [-24.2, 0.08, 2.6, 0.98],
-    [-21.2, 0.08, 6.2, 0.88],
-    [-14.6, 0.08, 9.8, 0.86],
-    [-17.2, 0.08, -14.8, 1.12],
-    [-28.5, 4.90, 21.8, 0.96],
-    [-33.2, 4.90, 11.4, 1.02],
+    [-15.2, 0.04, -9.8, 1.08],
+    [-16.4, 0.04, -5.8, 0.96],
+    [-22.6, 0.04, -12.6, 1.18],
+    [-23.8, 0.04, -7.4, 1.12],
+    [-24.2, 0.04, 2.6, 1.02],
+    [-21.2, 0.04, 6.2, 0.94],
+    [-14.6, 0.04, 9.8, 0.92],
+    [-17.2, 0.04, -14.8, 1.15],
+    [-28.5, 4.86, 21.8, 1.02],
+    [-33.2, 4.86, 11.4, 1.08],
   ];
-  const crownGeo = buildCourtyardTreeGeo(505);
-  const crownInst = new THREE.InstancedMesh(crownGeo, leafMat, treeSpots.length);
-  const tints = new Float32Array(treeSpots.length * 4);
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < treeSpots.length; i++) {
-    const [tx, ty, tz, sc] = treeSpots[i];
-    // Slender pale-bark deciduous trunk
-    addCyl(0.11 * sc, 0.20 * sc, 6.8 * sc, 7, tx, ty + 3.4 * sc, tz, barkMat, {
-      rx: rng.range(-0.04, 0.04),
-      rz: rng.range(-0.04, 0.04),
-    });
-    dummy.position.set(tx, ty, tz);
-    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-    dummy.scale.set(sc, sc, sc);
-    dummy.updateMatrix();
-    crownInst.setMatrixAt(i, dummy.matrix);
-    // Warm golden-olive / sunlit lime deciduous foliage matching media_1797177824313!
-    tints[i * 4 + 0] = rng.range(0.24, 0.42);
-    tints[i * 4 + 1] = rng.range(0.38, 0.56);
-    tints[i * 4 + 2] = rng.range(0.06, 0.14);
-    tints[i * 4 + 3] = rng();
-  }
-  crownInst.instanceMatrix.needsUpdate = true;
-  crownGeo.setAttribute('aTint', new THREE.InstancedBufferAttribute(tints, 4));
-  crownInst.frustumCulled = false;
-  root.add(crownInst);
-  disposables.push(crownGeo);
+  const courtyardAshMats = createStructuredAshMaterials(sharedUniforms, {
+    windStrength: new THREE.Vector3(0.55, 0.06, 0.55),
+    windFrequency: 0.65,
+  });
+  disposables.push(courtyardAshMats.barkMat, courtyardAshMats.leafMat);
 
-  // Overgrown wild grass tufts & weeds sprouting sharply out of asphalt cracks, rubble & van wheels (ZERO blobby domes!)
-  const weedGeo = buildGrassTuftGeo(808);
-  const weedCount = 135;
-  const weedInst = new THREE.InstancedMesh(weedGeo, grassMat, weedCount);
-  const wTints = new Float32Array(weedCount * 4);
-  for (let i = 0; i < weedCount; i++) {
-    const onUpper = i >= 105;
-    const wx = onUpper ? rng.range(-33.8, -26.6) : rng.range(-25.8, -11.4);
-    const wz = onUpper ? rng.range(11.2, 22.8) : rng.range(-16.8, 18.6);
-    const wy = onUpper ? 4.88 : 0.06;
-    const sc = rng.range(0.65, 1.55);
-    dummy.position.set(wx, wy, wz);
-    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-    dummy.scale.set(sc, sc * rng.range(0.85, 1.35), sc);
-    dummy.updateMatrix();
-    weedInst.setMatrixAt(i, dummy.matrix);
-    wTints[i * 4 + 0] = rng.range(0.14, 0.28);
-    wTints[i * 4 + 1] = rng.range(0.28, 0.46);
-    wTints[i * 4 + 2] = rng.range(0.05, 0.11);
-    wTints[i * 4 + 3] = rng();
+  const courtyardAshRecs = treeSpots.map(([tx, ty, tz, sc]) => {
+    const sh = rng.range(0.88, 1.14);
+    return {
+      x: tx,
+      y: ty,
+      z: tz,
+      height: 11.8 * sc,
+      widthScale: rng.range(0.92, 1.12),
+      rx: rng.range(-0.04, 0.04),
+      ry: rng() * Math.PI * 2,
+      rz: rng.range(-0.04, 0.04),
+      // Sunlit golden-olive deciduous courtyard foliage visible through the broken arched pool windows!
+      tr: 0.94 * sh,
+      tg: 1.12 * sh,
+      tb: 0.50 * sh,
+      seed: rng(),
+    };
+  });
+  const courtyardAshForest = addInstancedAshForest({
+    group: root,
+    disposables,
+    materials: courtyardAshMats,
+    records: courtyardAshRecs,
+    preset: ashMedium,
+    variantCount: 3,
+  });
+
+  // 16,384-Blade GPU-Computed Grass sprouting densely through abandoned asphalt cracks, rubble, curbs & camper-van wheels!
+  const yardGrassGrid = 128;
+  const maxYardGrass = yardGrassGrid * yardGrassGrid; // 16,384 blades!
+  const yardGrassPlaces = [];
+  for (let i = 0; i < 38000 && yardGrassPlaces.length < maxYardGrass; i++) {
+    const onUpper = i >= 28500;
+    const wx = onUpper ? rng.range(-34.2, -26.2) : rng.range(-26.4, -11.2);
+    const wz = onUpper ? rng.range(10.8, 23.2) : rng.range(-17.4, 19.0);
+    const wy = onUpper ? 4.86 : 0.04;
+
+    // Clumpy asphalt-crack & perimeter overgrowth pattern so cracked pavement still shows between wild grass islands
+    const crackWave =
+      Math.sin(wx * 0.72 + wz * 0.48) * Math.cos(wx * 0.35 - wz * 0.64) +
+      0.45 * Math.sin(wx * 1.65 - wz * 1.32);
+    const nearEdge = onUpper
+      ? (Math.abs(wx + 30.2) > 2.6 || Math.abs(wz - 17.0) > 4.4)
+      : (wx < -22.5 || wx > -13.2 || Math.abs(wz) > 12.0 || Math.hypot(wx + 18.8, wz + 2.2) < 3.4);
+    if (!nearEdge && crackWave < 0.28) continue;
+
+    yardGrassPlaces.push({
+      x: wx,
+      y: wy,
+      z: wz,
+      nx: 0.0,
+      ny: 1.0,
+      nz: 0.0,
+      scale: nearEdge ? rng.range(0.85, 1.55) : rng.range(0.45, 0.95),
+      tint: rng() * 0.45,
+    });
   }
-  weedInst.instanceMatrix.needsUpdate = true;
-  weedGeo.setAttribute('aTint', new THREE.InstancedBufferAttribute(wTints, 4));
-  weedInst.frustumCulled = false;
-  root.add(weedInst);
-  disposables.push(weedGeo);
+
+  const courtyardGpuGrass = createWorldGpuGrassField({
+    gridSize: yardGrassGrid,
+    placements: yardGrassPlaces,
+    sharedUniforms,
+    bladeHeightMin: 0.24,
+    bladeHeightMax: 0.64,
+    bladeWidthMin: 0.015,
+    bladeWidthMax: 0.040,
+    bendAmountMin: 0.18,
+    bendAmountMax: 0.52,
+    clumpSize: 1.05,
+    clumpRadius: 1.95,
+    windDir: new THREE.Vector2(0.75, -0.66),
+    windScale: 0.18,
+    windSpeed: 0.60,
+    windStrength: 0.36,
+    swayStrength: 0.10,
+    baseColor: '#0b1c07',
+    tipColor: '#488d2c',
+    altTipColor: '#8d8b30',
+    groundColor: '#1b2411',
+    lodRange: [10, 28],
+    cullParams: [38, 105, 1.75],
+    windDistanceRange: [30, 95],
+    maxActiveDistance: 175,
+    minWaterY: -0.5,
+  });
+  root.add(courtyardGpuGrass.object);
 
   return {
     group: root,
+    setQuality(tier = 'auto') {
+      courtyardAshForest.setQuality(tier);
+      courtyardGpuGrass.setQuality(tier);
+    },
     dispose: () => {
+      courtyardGpuGrass.dispose();
       for (const d of disposables) d.dispose();
     },
   };

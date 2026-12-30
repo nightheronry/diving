@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { coastalTrailZ, coastalTrailY, okinawaHeight } from './okinawa-creek.js';
+import { createWorldGpuGrassField } from './gpu-computed-grass.js';
+import {
+  addInstancedAshForest,
+  ashCompactOrchard,
+  ashMedium,
+  createStructuredAshMaterials,
+} from './structured-ash-tree.js';
 
 // ============================================================================
 // AAA Volcanic Coastal Clifftop Trail (Jeju Olle-Inspired West Coastal Headland)
@@ -1223,34 +1230,44 @@ export function compileCoastalTrail(sharedUniforms) {
   // (Offshore volcanic sea-stacks are now sculpted solidly down to y = -26m seabed in buildCoastalLandmarks — ZERO floating blobs!)
   addInstanced(buildBasaltColumnGeo(), cliffMat, cliffCols);
 
-  // 4. Lush Glossy Tangerine / Citrus Orchard Trees & Crimson Camellia Shrubs!
-  const floraMat = createOrchardFloraMaterial(sharedUniforms, { instanced: true });
-  const heroPineMat = createOrchardFloraMaterial(sharedUniforms, { instanced: false });
+  // 4. Structured Ash Growth Orchard Trees, Cliffside Ash Grove & Glowing Tangerines / Camellia Blossoms!
   const fruitMat = createFruitBlossomMaterial(sharedUniforms, { isBlossom: false });
   const blossomMat = createFruitBlossomMaterial(sharedUniforms, { isBlossom: true });
-  disposables.push(floraMat, heroPineMat, fruitMat, blossomMat);
+  const ashMats = createStructuredAshMaterials(sharedUniforms, {
+    windStrength: new THREE.Vector3(0.58, 0.06, 0.58),
+    windFrequency: 0.72,
+  });
+  disposables.push(fruitMat, blossomMat, ashMats.barkMat, ashMats.leafMat);
 
-  const orchardTrees = [];
+  const orchardAshTrees = [];
+  const tallCoastalAshTrees = [];
   const tangerines = [];
   const camellias = [];
 
   function plantOrchardTree(x, z, scale, hasTangerines, hasCamellias) {
-    const y = Math.max(coastalTrailY(x) - 0.25, okinawaHeight(x, z)) - 0.15;
-    orchardTrees.push({
-      x, y, z,
-      rx: rng.range(-0.06, 0.06), ry: rng() * Math.PI * 2, rz: rng.range(-0.06, 0.06),
-      sx: scale, sy: scale * rng.range(0.88, 1.12), sz: scale,
-      tr: rng.range(0.85, 1.14), tg: rng.range(0.88, 1.14), tb: rng.range(0.84, 1.10),
+    const y = Math.max(coastalTrailY(x) - 0.25, okinawaHeight(x, z)) - 0.18;
+    const shade = rng.range(0.84, 1.14);
+    orchardAshTrees.push({
+      x,
+      y,
+      z,
+      height: 3.45 * scale * rng.range(0.90, 1.12),
+      widthScale: rng.range(1.06, 1.24),
+      rx: rng.range(-0.06, 0.06),
+      ry: rng() * Math.PI * 2,
+      rz: rng.range(-0.06, 0.06),
+      tr: 0.64 * shade,
+      tg: 0.98 * shade,
+      tb: 0.48 * shade,
       seed: rng(),
     });
     if (hasTangerines) {
       const nFruit = rng.int(26, 38);
       for (let f = 0; f < nFruit; f++) {
         const a = rng() * Math.PI * 2;
-        const rr = rng.range(0.32, 1.18) * scale;
-        const fy = y + rng.range(1.26, 2.74) * scale;
+        const rr = rng.range(0.35, 1.28) * scale;
+        const fy = y + rng.range(1.42, 3.05) * scale;
         const sc = rng.range(0.064, 0.088);
-        // Deep rich mandarin-orange tangerines nestled inside lush dark leaves (exact Image 1 & 3!)
         tangerines.push({
           x: x + Math.cos(a) * rr, y: fy, z: z + Math.sin(a) * rr,
           rx: 0, ry: rng() * Math.PI * 2, rz: 0,
@@ -1264,8 +1281,8 @@ export function compileCoastalTrail(sharedUniforms) {
       const nFl = rng.int(18, 28);
       for (let f = 0; f < nFl; f++) {
         const a = rng() * Math.PI * 2;
-        const rr = rng.range(0.30, 1.16) * scale;
-        const fy = y + rng.range(1.20, 2.68) * scale;
+        const rr = rng.range(0.32, 1.24) * scale;
+        const fy = y + rng.range(1.36, 2.95) * scale;
         const sc = rng.range(0.070, 0.100);
         camellias.push({
           x: x + Math.cos(a) * rr, y: fy, z: z + Math.sin(a) * rr,
@@ -1278,7 +1295,7 @@ export function compileCoastalTrail(sharedUniforms) {
     }
   }
 
-  // Segment 1 (x = -46 .. -86): Dense Tangerine Orchard & Camellia Trees lining BOTH basalt stone walls (Images 1 & 3, drivable clear!)
+  // Segment 1 (x = -46 .. -86): Dense Tangerine Orchard & Camellia Structured Ash Trees lining BOTH basalt stone walls!
   for (let x = -48; x >= -86; x -= 4.2) {
     const tz = coastalTrailZ(x);
     plantOrchardTree(x + rng.range(-0.7, 0.7), tz - rng.range(3.65, 4.75), rng.range(0.92, 1.24), true, x < -66 || rng() < 0.45);
@@ -1287,7 +1304,7 @@ export function compileCoastalTrail(sharedUniforms) {
       plantOrchardTree(x + rng.range(-0.7, 0.7), tz + rng.range(3.65, 4.75), rng.range(0.88, 1.18), x > -76, x <= -72);
     }
   }
-  // Segment 2 & 3 (x = -90 .. -162): Accent red camellia & tangerine trees beside right stone wall & bluff (Images 2, 5, 6, 7, 8!)
+  // Segment 2 & 3 (x = -90 .. -162): Accent red camellia & tangerine Structured Ash trees beside right stone wall & bluff!
   for (const [tx, offN, sc, hasT, hasC] of [
     [-91, 4.0, 1.12, true, true],
     [-108, 4.6, 0.96, false, true],
@@ -1297,81 +1314,177 @@ export function compileCoastalTrail(sharedUniforms) {
   ]) {
     plantOrchardTree(tx, coastalTrailZ(tx) - offN, sc, hasT, hasC);
   }
-  // Clifftop overhanging citrus grove accent further west along basalt cliff bend (Images 7 & 8!)
   for (const [tx, offS, sc] of [[-162, 5.2, 0.90], [-168, 5.4, 0.86], [-174, 5.0, 0.82]]) {
     plantOrchardTree(tx, coastalTrailZ(tx) + offS, sc, true, false);
   }
 
-  addInstanced(buildOrchardCanopyGeo(81, false), floraMat, orchardTrees);
+  // 5. Iconic Windswept Hero Structured Ash Tree on the Cliff Bend + Tall Coastal Ridge Ash Grove!
+  {
+    const hpX = -167.0;
+    const hpZ = coastalTrailZ(hpX) - 3.9;
+    tallCoastalAshTrees.push({
+      x: hpX,
+      y: Math.max(coastalTrailY(hpX) - 0.1, okinawaHeight(hpX, hpZ)) - 0.25,
+      z: hpZ,
+      height: 8.8,
+      widthScale: 1.12,
+      rx: -0.06,
+      ry: 0.25,
+      rz: 0.11,
+      tr: 0.78,
+      tg: 1.02,
+      tb: 0.56,
+      seed: 0.31,
+    });
+    for (let i = 0; i < 16; i++) {
+      const gx = rng.range(-54.0, -162.0);
+      const gz = coastalTrailZ(gx) - rng.range(11.5, 22.0);
+      const gh = okinawaHeight(gx, gz);
+      if (gh < 5.0) continue;
+      const sh = rng.range(0.82, 1.12);
+      tallCoastalAshTrees.push({
+        x: gx,
+        y: gh - 0.45,
+        z: gz,
+        height: rng.range(8.5, 13.8),
+        widthScale: rng.range(0.95, 1.18),
+        rx: (rng() - 0.5) * 0.05,
+        ry: rng() * Math.PI * 2,
+        rz: (rng() - 0.5) * 0.05,
+        tr: 0.74 * sh,
+        tg: 0.98 * sh,
+        tb: 0.54 * sh,
+        seed: rng(),
+      });
+    }
+  }
+
+  const orchardAshForest = addInstancedAshForest({
+    group,
+    disposables,
+    materials: ashMats,
+    records: orchardAshTrees,
+    preset: ashCompactOrchard,
+    variantCount: 3,
+  });
+  const tallCoastalAshForest = addInstancedAshForest({
+    group,
+    disposables,
+    materials: ashMats,
+    records: tallCoastalAshTrees,
+    preset: ashMedium,
+    variantCount: 3,
+  });
+
   const tangerineGeo = new THREE.IcosahedronGeometry(1.0, 1);
   addInstanced(tangerineGeo, fruitMat, tangerines);
   const camelliaGeo = new THREE.DodecahedronGeometry(1.0, 1);
   addInstanced(camelliaGeo, blossomMat, camellias);
 
-  // 5. Iconic Windswept Gnarled Coastal Black Pine right on the Cliff Bend (Images 5 & 6 hero tree!)
-  const heroPineGeo = buildOrchardCanopyGeo(131, true);
-  const heroPine = new THREE.Mesh(heroPineGeo, heroPineMat);
-  const hpX = -167.0;
-  const hpZ = coastalTrailZ(hpX) - 3.9;
-  heroPine.position.set(hpX, Math.max(coastalTrailY(hpX) - 0.1, okinawaHeight(hpX, hpZ)) - 0.1, hpZ);
-  heroPine.rotation.y = 0.25;
-  heroPine.frustumCulled = false;
-  group.add(heroPine);
-  disposables.push(heroPineGeo);
-
-  // 6. Fine Coastal Grass, Graceful Backlit Silver-Gold Miscanthus Plumes (억새) & Tiny White Wildflowers!
+  // 6. GPU-Computed Grass Carpet (65,536 Terrain-Conforming 14-Segment Bezier Blades) + Silky Silver-Gold Miscanthus Plumes & Wildflowers!
   const miscMat = createMiscanthusMaterial(sharedUniforms);
   disposables.push(miscMat);
-  const grassItems = [];
   const plumeItems = [];
   const daisyItems = [];
+  const coastalGrassGrid = 256;
+  const maxCoastalGrass = coastalGrassGrid * coastalGrassGrid; // 65,536 blades!
+  const coastalGrassPlaces = [];
 
-  for (let i = 0; i < 4800; i++) {
+  const sampleTrailNormal = (x, z) => {
+    const eps = 0.75;
+    const sx = (okinawaHeight(x + eps, z) - okinawaHeight(x - eps, z)) / (2.0 * eps);
+    const sz = (okinawaHeight(x, z + eps) - okinawaHeight(x, z - eps)) / (2.0 * eps);
+    const inv = 1.0 / Math.hypot(sx, 1.0, sz);
+    return { nx: -sx * inv, ny: inv, nz: -sz * inv };
+  };
+
+  for (let i = 0; i < 120000 && coastalGrassPlaces.length < maxCoastalGrass; i++) {
     const x = rng.range(-45.0, -178.0);
     const tz = coastalTrailZ(x);
     const inOrchard = 1.0 - smoothstep(-82.0, -90.0, x);
     const inMeadow = smoothstep(-82.0, -92.0, x) * (1.0 - smoothstep(-126.0, -138.0, x));
     const inCliff = smoothstep(-126.0, -138.0, x);
 
-    const seaSide = rng() < lerp(0.42, 0.68, inMeadow);
-    const minOff = 1.72;
-    // Keep seaward cliff edge crisp and low so ocean, basalt cliffs & white surf stay 100% open!
-    const maxOff = seaSide ? lerp(11.5, 2.45, inCliff) : 18.0;
-    const off = minOff + Math.pow(rng(), 1.30) * (maxOff - minOff);
+    const seaSide = rng() < lerp(0.42, 0.66, inMeadow);
+    const minOff = 1.68;
+    const maxOff = seaSide ? lerp(12.0, 2.55, inCliff) : 18.5;
+    const off = minOff + Math.pow(rng(), 1.24) * (maxOff - minOff);
     const z = tz + (seaSide ? off : -off);
     const h = okinawaHeight(x, z);
-    if (h < 3.5) continue;
+    if (h < 3.4) continue;
+    const n = sampleTrailNormal(x, z);
+    if (n.ny < 0.56) continue;
 
-    // Crucial height control per biome segment:
-    //  - Orchard (Images 1 & 3): short low dark-green border grass (0.68x) BELOW the basalt walls!
-    //  - Meadow (Images 2 & 4): sweeping waist-high silver-gold miscanthus plumes (1.08x) BELOW sunset horizon!
-    //  - Sea-Cliff (Images 5-8): low windswept cliff grass (0.52x) keeping sea-cliffs & sunset ocean 100% wide open!
-    const segScale = inOrchard * 0.68 + inMeadow * 1.08 + inCliff * (seaSide ? 0.50 : 0.68);
-    const sc = rng.range(0.75, 1.18) * segScale;
-    const rec = {
-      x, y: h - 0.06, z,
-      rx: 0, ry: rng() * Math.PI * 2, rz: 0,
-      sx: sc, sy: sc * rng.range(0.84, 1.16), sz: sc,
-      tr: rng.range(0.84, 1.16), tg: rng.range(0.88, 1.14), tb: rng.range(0.82, 1.08),
-      seed: rng(),
-    };
-    const plumeChance = inOrchard > 0.5 ? 0.0 : inMeadow > 0.35 ? (seaSide ? 0.52 : 0.34) : (seaSide ? 0.24 : 0.28);
-    if (rng() < plumeChance && plumeItems.length < 1850) {
-      plumeItems.push(rec);
-    } else if (grassItems.length < 3000) {
-      grassItems.push(rec);
+    // Height & color modulation per biome segment:
+    //  - Orchard: crisp low dark-emerald border grass below basalt walls
+    //  - Meadow: sweeping sunlit olive-gold waist-high blades beneath silver-gold miscanthus plumes
+    //  - Sea-Cliff: low windswept cliff grass keeping basalt cliffs & ocean horizon wide open
+    const segScale = inOrchard * 0.62 + inMeadow * 1.15 + inCliff * (seaSide ? 0.46 : 0.66);
+    const sc = rng.range(0.75, 1.24) * segScale;
+    const goldTint = clamp(inMeadow * 0.58 + inCliff * 0.34 + rng() * 0.25, 0.0, 1.0);
+
+    coastalGrassPlaces.push({
+      x,
+      y: h - 0.03,
+      z,
+      nx: n.nx,
+      ny: n.ny,
+      nz: n.nz,
+      scale: sc,
+      tint: goldTint,
+    });
+
+    // Keep delicate backlit silver-gold miscanthus plumes & tiny white wildflowers dancing over the GPU grass meadow
+    if (plumeItems.length < 1550 && inOrchard < 0.45 && rng() < (inMeadow > 0.35 ? 0.032 : 0.015)) {
+      const psc = rng.range(0.78, 1.16) * (inMeadow * 1.08 + inCliff * (seaSide ? 0.52 : 0.68));
+      plumeItems.push({
+        x, y: h - 0.06, z,
+        rx: 0, ry: rng() * Math.PI * 2, rz: 0,
+        sx: psc, sy: psc * rng.range(0.84, 1.16), sz: psc,
+        tr: rng.range(0.86, 1.14), tg: rng.range(0.88, 1.12), tb: rng.range(0.82, 1.08),
+        seed: rng(),
+      });
     }
-    if (off < 5.2 && rng() < 0.16 && daisyItems.length < 520) {
+    if (daisyItems.length < 480 && off < 5.0 && rng() < 0.012) {
       const ds = rng.range(0.036, 0.058);
       daisyItems.push({
-        x: x + rng.range(-0.28, 0.28), y: h + rng.range(0.14, 0.34), z: z + rng.range(-0.28, 0.28),
+        x: x + rng.range(-0.24, 0.24), y: h + rng.range(0.14, 0.34), z: z + rng.range(-0.24, 0.24),
         rx: rng.range(-0.4, 0.4), ry: rng() * Math.PI * 2, rz: rng.range(-0.4, 0.4),
         sx: ds, sy: ds * 0.42, sz: ds,
         tr: 1.0, tg: 0.98, tb: 0.94, seed: rng(),
       });
     }
   }
-  addInstanced(buildMiscanthusTuftGeo({ withPlume: false }), miscMat, grassItems);
+
+  const coastalGpuGrass = createWorldGpuGrassField({
+    gridSize: coastalGrassGrid,
+    placements: coastalGrassPlaces,
+    sharedUniforms,
+    bladeHeightMin: 0.34,
+    bladeHeightMax: 0.82,
+    bladeWidthMin: 0.016,
+    bladeWidthMax: 0.044,
+    bendAmountMin: 0.24,
+    bendAmountMax: 0.64,
+    clumpSize: 1.25,
+    clumpRadius: 2.35,
+    windDir: new THREE.Vector2(0.60, -0.80), // Exact inland sea-breeze direction!
+    windScale: 0.16,
+    windSpeed: 0.72,
+    windStrength: 0.48,
+    swayStrength: 0.14,
+    baseColor: '#0c1d07',
+    tipColor: '#488c2b',
+    altTipColor: '#b59b44',
+    groundColor: '#1b2b0f',
+    lodRange: [12, 36],
+    cullParams: [48, 130, 1.85],
+    windDistanceRange: [38, 125],
+    maxActiveDistance: 240,
+    minWaterY: -0.5,
+  });
+  group.add(coastalGpuGrass.object);
+
   addInstanced(buildMiscanthusTuftGeo({ withPlume: true }), miscMat, plumeItems);
   const daisyGeo = new THREE.OctahedronGeometry(1.0, 0);
   addInstanced(daisyGeo, blossomMat, daisyItems);
@@ -1414,9 +1527,13 @@ export function compileCoastalTrail(sharedUniforms) {
     for (const s of instancedSets) {
       s.mesh.count = Math.max(24, Math.floor(s.maxCount * mult));
     }
+    orchardAshForest.setQuality(tier);
+    tallCoastalAshForest.setQuality(tier);
+    coastalGpuGrass.setQuality(tier);
   }
 
   function dispose() {
+    coastalGpuGrass.dispose();
     for (const d of disposables) d.dispose();
   }
 

@@ -91,7 +91,12 @@ vec3 reflectedSky(vec3 r) {
   // The lower hemisphere reflects the surrounding water and distant foam.
   // Keep its blue bounce in grazing reflections between overlapping swells.
   vec3 bounce = vec3(.0085,.025,.039) + vec3(.024,.031,.041)*front;
-  return mix(bounce * (1.+uFlash*.8),base,h) * (.59 + pattern*.91);
+  vec3 reflOut = mix(bounce * (1.+uFlash*.8),base,h) * (.59 + pattern*.91);
+  if (uVolCloudsActive > 0.5 && r.y > 0.002) {
+    vec3 stormVault = mix(bounce * (1. + uFlash * .8), base, h);
+    reflOut = applyVolCloudEnv(stormVault, r);
+  }
+  return reflOut;
 }
 
 float lamp(vec3 delta, vec3 n, vec3 eye) {
@@ -238,6 +243,16 @@ void main() {
   normal = normalize(normal+eye*(.27*grazing*uStormMix*max(0.,.174-dot(normal,eye))));
 
   float uwCam = 1.0 - smoothstep(uCamWaveY - 0.14, uCamWaveY + 0.14, cameraPosition.y);
+
+  // Exclusive above-water handoff to the West River-Mouth Finite-Volume Sandy Beach Solver:
+  // Inside the active beach surf core (where beachWaterDomain == 1.0), discard oceanMesh so
+  // shallow-water breakers, troughs, thin swash films & boulder impacts render with zero z-fighting!
+  if (uwCam < 0.25) {
+    vec2 bRelF = vWorld.xz - vec2(-19.5, -122.0);
+    float bUF = bRelF.x * 0.156434 + bRelF.y * 0.987688;
+    float bVF = -bRelF.x * 0.987688 + bRelF.y * 0.156434;
+    if (bUF > -13.0 && bUF < 27.5 && bVF > -18.5 && bVF < 24.0) discard;
+  }
 
   // ============================================================================
   // A. ABOVE-WATER UNIFIED OCEAN (Seamless Calm Tropical Reef <-> 100% Storm Passage!)
@@ -428,7 +443,8 @@ void main() {
       float F = dielectricFresnel(cNoV, 1.0, IOR_W).x;
       vec3 reflDir = reflect(-eye, calmN);
       reflDir.y = max(abs(reflDir.y), 0.012);
-      vec3 calmMirror = calmSkyRadiance(normalize(reflDir)) * mix(0.84, 1.0, clamp(uForestDrive + uCoastalTrail, 0.0, 1.0));
+      vec3 normRefl = normalize(reflDir);
+      vec3 calmMirror = applyVolCloudEnv(calmSkyRadiance(normRefl), normRefl) * mix(0.84, 1.0, clamp(uForestDrive + uCoastalTrail, 0.0, 1.0));
 
       // Inside the Forest River & Alpine Mirror Lake:
       // Smooth organic pine/sky reflection in daytime, exact golden-hour sunset sky + blazing vertical sun column in Forest Drive!
@@ -436,9 +452,9 @@ void main() {
         float lowRefl = 1.0 - smoothstep(0.02, 0.34, reflDir.y);
         float canopyVar = texture2D(uN2, vWorld.xz * 0.012).r;
         vec3 pineShadow = mix(vec3(0.020, 0.082, 0.078), vec3(0.036, 0.125, 0.105), canopyVar);
-        vec3 alpineSky = vec3(0.24, 0.48, 0.64);
+        vec3 alpineSky = applyVolCloudEnv(vec3(0.24, 0.48, 0.64), normRefl);
         vec3 dayRiverRefl = mix(alpineSky, pineShadow, lowRefl * 0.70);
-        vec3 sunsetRefl = forestDriveSky(normalize(reflDir));
+        vec3 sunsetRefl = applyVolCloudEnv(forestDriveSky(normRefl), normRefl);
         float sunAzDiff = abs(dot(normalize(reflDir.xz + vec2(1e-5)), normalize(FD_SUN.xz)));
         float sunGlitter = pow(sat(sunAzDiff), 380.0) * smoothstep(0.0, 0.28, 1.0 - reflDir.y);
         float sunCoreCol = pow(sat(sunAzDiff), 1400.0) * (0.65 + 0.75 * texture2D(uN2, vWorld.xz * vec2(0.45, 1.1) + uTime * vec2(0.03, -0.18)).r);
@@ -678,7 +694,12 @@ void main() {
 
     vec3 refrAir = refract(incident, nUw, 1.333);
     refrAir.y = max(refrAir.y, 0.02);
-    vec3 skyThrough = mix(calmSkyRadiance(normalize(refrAir)) * 1.15, reflectedSky(normalize(refrAir)) * 1.85, uStormMix);
+    vec3 normRefrAir = normalize(refrAir);
+    vec3 skyThrough = mix(
+      applyVolCloudEnv(calmSkyRadiance(normRefrAir), normRefrAir) * 1.15,
+      reflectedSky(normRefrAir) * 1.85,
+      uStormMix
+    );
 
     // Forward-refracted above-water silhouettes (REAL Storm Passage boat hull overhead, seabirds, breaching whales!)
     vec2 snellUv = clamp(screenUv + nUw.xz * 0.044 * insideWindow, vec2(0.002), vec2(0.998));

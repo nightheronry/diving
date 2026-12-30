@@ -1,5 +1,20 @@
 import * as THREE from 'three';
 import { MEDIUM_GLSL } from './medium.js';
+import {
+  BEACH_FRAME,
+  applyBeachToOkinawaHeight,
+  beachSandCoreMask,
+  isInsideRiverMouthBeach,
+  resolveBeachRockCollision,
+} from './river-mouth-beach-core.js';
+import { createWorldGpuGrassField } from './gpu-computed-grass.js';
+import {
+  addInstancedAshForest,
+  ashFarCanopy,
+  ashMedium,
+  ashMidForest,
+  createStructuredAshMaterials,
+} from './structured-ash-tree.js';
 
 // Merge shared scene uniforms WITHOUT overwriting material-specific uniforms (uCcdNoise, uCcdSand, uYTop, etc.)!
 function attachSharedUniforms(mat, sharedUniforms) {
@@ -1246,6 +1261,10 @@ export function okinawaHeight(x, z) {
     }
   }
 
+  // Sculpt the West River-Mouth Sandy Beach Crescent Cove (ocean-beach-waves) directly beside
+  // the river mouth, smoothly grading into the coastal bluff strictly seaward of East Coastal Road!
+  y = applyBeachToOkinawaHeight(x, z, y);
+
   // Flat graded headland terrace roadbed along eastCoastRoadPos (Coastal Trail East end -46,-126 -> Red Bridge +8.5,-154)
   if (x > -56.0 && x < 18.0 && z < -115.0 && z > -166.0) {
     const eRoad = distToEastCoastRoad(x, z);
@@ -1317,7 +1336,7 @@ function buildIslandTerrainGeometry() {
       const wingAdvance = smoothstep(260.0, 720.0, Math.abs(x)) * 115.0;
       const zOcean = -70.0 + wingAdvance;
       const z = zOcean - 420.0 * inv - 640.0 * inv * inv * inv; // Dense resolution through creek, lake & full 464m glacial canyon (-70 -> -1130)!
-      const y = okinawaHeight(x, z);
+      const y = okinawaHeight(x, z) - beachSandCoreMask(x, z) * 0.28;
       const idx = iz * vertsX + ix;
       pos[idx * 3] = x;
       pos[idx * 3 + 1] = y;
@@ -1882,6 +1901,7 @@ function buildIslandFracturedRocks(sharedUniforms, ccdNoiseTex) {
     if (z <= -495.0 && z >= -532.0 && Math.abs(x - rapidsCenterX(z)) < rapidsHalfWidth(z) - 0.35) return;
     if (isInsideCoastalTrailZone(x, z, 38.0)) return;
     if (isInsidePiscineFootprint(x, z, 2.0, 2.0)) return;
+    if (isInsideRiverMouthBeach(x, z, 2.5)) return;
     if (Math.abs(z + 154.0) < 12.0 && x > -2.0 && x < 48.0) return;
     const eRd = distToEastCoastRoad(x, z);
     if (eRd && eRd.d < 10.5) return;
@@ -3521,11 +3541,17 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
         float trail = max(headTrail, tailZ * tailX * ss(0.16, 0.56, trailN) * 0.52);
 
         // B. Delicate Coastal Surf & Breaking Wave Foam hugging beaches & rocky headlands all the way to horizon!
+        // Mask cleanly inside the West River-Mouth Beach so finite-volume breaking-wave foam owns the cove 100%!
+        vec2 bRel = p - vec2(${BEACH_FRAME.ox.toFixed(3)}, ${BEACH_FRAME.oz.toFixed(3)});
+        float bU = bRel.x * ${BEACH_FRAME.cos.toFixed(6)} - bRel.y * ${BEACH_FRAME.sin.toFixed(6)};
+        float bV = bRel.x * ${BEACH_FRAME.sin.toFixed(6)} + bRel.y * ${BEACH_FRAME.cos.toFixed(6)};
+        float inBeachFoam = ss(-15.0, -10.0, bU) * (1.0 - ss(28.0, 36.0, bU))
+          * ss(-24.0, -18.0, bV) * (1.0 - ss(24.0, 31.0, bV));
         float wavePush = sin(t * 1.55 + p.x * 0.07 + churn1 * 3.0) * 0.30;
         float shoreBand = exp(-pow((vShoreH + 0.22 + wavePush) * 1.85, 2.0))
           * ss(-2.4, -0.5, vShoreH) * (1.0 - ss(0.35, 0.95, vShoreH));
         float lace = ss(0.24, 0.72, churn1 * 0.55 + churn2 * 0.65);
-        float surf = shoreBand * lace * 0.65;
+        float surf = shoreBand * lace * 0.65 * (1.0 - inBeachFoam);
 
         // Softly mask plunge foam against dry shoreline rocks/cliff wall so there is NEVER a flat polygon cutoff edge!
         float openWaterMask = 1.0 - ss(-0.35, 0.18, vShoreH);
@@ -3806,267 +3832,222 @@ function createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex) {
  * Fragment shader carves sharp multi-leaf serrated foliage clusters using high-
  * frequency Voronoi leaf cells + polar frond gaps so sky & cliff shadows peek through.
  */
-function buildFoliageClusterGeo() {
-  const positions = [];
-  const normals = [];
-  const uvs = [];
-  const indices = [];
-  let vOff = 0;
-
-  const cards = [
-    { rotY: 0.0, tilt: 0.24, w: 0.95, h: 0.85, yOff: 0.0 },
-    { rotY: Math.PI / 3, tilt: 0.28, w: 0.90, h: 0.82, yOff: 0.06 },
-    { rotY: (2 * Math.PI) / 3, tilt: 0.26, w: 0.92, h: 0.84, yOff: 0.03 },
-    { rotY: Math.PI / 6, tilt: 0.72, w: 1.02, h: 0.98, yOff: 0.22 },
-  ];
-
-  for (const c of cards) {
-    const cosY = Math.cos(c.rotY);
-    const sinY = Math.sin(c.rotY);
-    const cosT = Math.cos(c.tilt);
-    const sinT = Math.sin(c.tilt);
-    for (let iy = 0; iy <= 2; iy++) {
-      const v = iy / 2;
-      for (let ix = 0; ix <= 2; ix++) {
-        const u = ix / 2;
-        const lx = (u - 0.5) * 2.0 * c.w;
-        const ly0 = (v - 0.12) * 2.0 * c.h;
-        const archZ = -((u - 0.5) * (u - 0.5) * 0.52 + (v - 0.45) * (v - 0.45) * 0.40);
-        const ty = ly0 * cosT - archZ * sinT + c.yOff;
-        const tz = ly0 * sinT + archZ * cosT;
-        const rx = lx * cosY + tz * sinY;
-        const rz = -lx * sinY + tz * cosY;
-        positions.push(rx, ty, rz);
-        const nl = Math.hypot(rx, ty + 0.9, rz) || 1;
-        normals.push(rx / nl, (ty + 0.9) / nl, rz / nl);
-        uvs.push(u, v);
-      }
-    }
-    for (let iy = 0; iy < 2; iy++) {
-      for (let ix = 0; ix < 2; ix++) {
-        const a = vOff + iy * 3 + ix;
-        const b = a + 1;
-        const d = a + 3;
-        const e = d + 1;
-        indices.push(a, b, d, b, e, d);
-      }
-    }
-    vOff += 9;
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-function buildTropicalCanopy(sharedUniforms, ccdNoiseTex) {
-  const geo = buildFoliageClusterGeo();
+// ============================================================================
+// 5. Structured Ash Growth Island Canopy & GPU-Computed Coastal Headland Grass
+// ============================================================================
+function buildIslandAshCanopyAndGrass(sharedUniforms) {
+  const canopyGroup = new THREE.Group();
+  canopyGroup.name = 'IslandStructuredAshAndGpuGrass';
+  const disposables = [];
   const rng = createRng(552189);
-  const placements = [];
 
-  // Core lush canopy around central bay & waterfall mountains (2,400 dense clusters)
-  for (let i = 0; i < 5200 && placements.length < 2400; i++) {
-    const x = (rng() - 0.5) * 210.0;
-    const cZ = islandCoastZ(x);
-    const z = cZ - Math.pow(rng(), 0.90) * 105.0;
+  const isValidIslandSpot = (x, z, minH = 3.2, roadPad = 6.2) => {
     const h = okinawaHeight(x, z);
-    if (h < 3.6 || isInsidePiscineFootprint(x, z, 3.0, 3.0)) continue;
-    // Keep the inland Forest River, Forest Drive Highway & West Coastal Trail clean for bespoke conifers,
-    // while letting lush tropical emerald canopy blanket the ENTIRE filled olive-green coastal headland (z >= -205)!
-    if (z < -202.0 && z > -760.0 && x > -275.0 && x < forestRoadX(z) + 52.0) continue;
-    if (z < -108.0 && z >= -202.0 && Math.abs(x - creekCenterX(z)) < creekHalfWidth(z) + 2.6) continue;
-    if (z < -152.0 && Math.abs(x - forestRoadX(z)) < 7.5) continue;
-    if (isInsideCoastalTrailZone(x, z, 20.0)) continue;
+    if (h < minH || isInsidePiscineFootprint(x, z, 3.4, 3.4) || isInsideRiverMouthBeach(x, z, 2.2)) return null;
+    if (z < -202.0 && z > -760.0 && x > -275.0 && x < forestRoadX(z) + 50.0) return null;
+    if (z < -108.0 && z >= -202.0 && Math.abs(x - creekCenterX(z)) < creekHalfWidth(z) + 2.6) return null;
+    if (z < -152.0 && Math.abs(x - forestRoadX(z)) < 7.8) return null;
+    if (isInsideCoastalTrailZone(x, z, 20.0)) return null;
     const eRd = distToEastCoastRoad(x, z);
-    if (eRd && eRd.d < 6.0) continue;
+    if (eRd && eRd.d < roadPad) return null;
     const wRd = distToWestPassRoad(x, z);
-    if (wRd && wRd.d < 6.8) continue;
+    if (wRd && wRd.d < roadPad + 0.8) return null;
     const sRd = distToSouthTurnRoad(x, z);
-    if (sRd && sRd.d < 8.5) continue;
-    if (isOnCarriageRoad(x, z, 4.4)) continue;
-    {
-      const tx = x - WEST_TUNNEL_PORTAL.x, tz = z - WEST_TUNNEL_PORTAL.z;
-      const tIn = -(tx * WEST_TUNNEL_PORTAL.dirX + tz * WEST_TUNNEL_PORTAL.dirZ);
-      const tLat = Math.abs(tx * WEST_TUNNEL_PORTAL.dirZ - tz * WEST_TUNNEL_PORTAL.dirX);
-      if (tIn > -6.0 && tIn < 42.0 && tLat < 13.0) continue;
-    }
+    if (sRd && sRd.d < roadPad + 2.4) return null;
+    if (isOnCarriageRoad(x, z, 4.6)) return null;
+    const tx = x - WEST_TUNNEL_PORTAL.x;
+    const tz = z - WEST_TUNNEL_PORTAL.z;
+    const tIn = -(tx * WEST_TUNNEL_PORTAL.dirX + tz * WEST_TUNNEL_PORTAL.dirZ);
+    const tLat = Math.abs(tx * WEST_TUNNEL_PORTAL.dirZ - tz * WEST_TUNNEL_PORTAL.dirX);
+    if (tIn > -6.0 && tIn < 42.0 && tLat < 13.0) return null;
+    return h;
+  };
 
-    const sx = (okinawaHeight(x + 1.2, z) - okinawaHeight(x - 1.2, z)) / 2.4;
-    const sz = (okinawaHeight(x, z + 1.2) - okinawaHeight(x, z - 1.2)) / 2.4;
-    const ny = 1.0 / Math.hypot(sx, 1.0, sz);
-    if (ny < 0.46 && rng() < 0.78) continue;
+  const sampleNormal = (x, z) => {
+    const eps = 1.0;
+    const sx = (okinawaHeight(x + eps, z) - okinawaHeight(x - eps, z)) / (2.0 * eps);
+    const sz = (okinawaHeight(x, z + eps) - okinawaHeight(x, z - eps)) / (2.0 * eps);
+    const inv = 1.0 / Math.hypot(sx, 1.0, sz);
+    return { nx: -sx * inv, ny: inv, nz: -sz * inv };
+  };
 
-    const sc = (1.15 + rng() * 1.65) * (0.78 + 0.42 * smoothstep(3.5, 18.0, h));
-    placements.push({
+  const heroTrees = [];
+  const midTrees = [];
+  const farTrees = [];
+
+  // 5A. Core Coastal Bay, Creek-Mouth & Waterfall Headland Structured Ash Trees
+  for (let i = 0; i < 3400 && heroTrees.length + midTrees.length < 520; i++) {
+    const x = (rng() - 0.5) * 230.0;
+    const cZ = islandCoastZ(x);
+    const z = cZ - Math.pow(rng(), 0.90) * 108.0;
+    const h = isValidIslandSpot(x, z, 3.6, 6.4);
+    if (h === null) continue;
+    const n = sampleNormal(x, z);
+    if (n.ny < 0.54 && rng() < 0.85) continue;
+
+    const nearHeroZone =
+      Math.hypot(x, z + 150.0) < 78.0 ||
+      Math.hypot(x - 36.0, z + 132.0) < 55.0;
+    const tone = rng();
+    const rec = {
       x,
-      y: h + sc * 0.16 - 0.25,
+      y: h - 0.65,
       z,
-      sx: sc * (0.88 + rng() * 0.34),
-      sy: sc * (0.76 + rng() * 0.42),
-      sz: sc * (0.88 + rng() * 0.34),
+      height: (nearHeroZone ? 9.8 + rng() * 6.8 : 11.5 + rng() * 8.2) * (0.82 + 0.34 * smoothstep(3.6, 20.0, h)),
+      widthScale: 0.92 + rng() * 0.28,
+      rx: (rng() - 0.5) * 0.06,
       ry: rng() * Math.PI * 2,
-      tone: rng(),
-      phase: rng() * Math.PI * 2,
-      ao: clamp(0.38 + 0.62 * smoothstep(3.5, 19.0, h), 0.35, 1.0),
-    });
+      rz: (rng() - 0.5) * 0.06,
+      tr: lerp(0.68, 0.98, tone),
+      tg: lerp(0.88, 1.16, tone * 0.7 + rng() * 0.3),
+      tb: lerp(0.52, 0.76, tone),
+      seed: rng(),
+    };
+    if (nearHeroZone && heroTrees.length < 115) heroTrees.push(rec);
+    else midTrees.push(rec);
   }
-  // Extended sweeping coastal ridge canopy along western & eastern wings (1,800 larger silhouettes out to ±560m!)
-  for (let i = 0; i < 4000 && placements.length < 4200; i++) {
+
+  // 5B. Sweeping Coastal Mountain Wing Ash Canopy (±95m .. ±560m)
+  for (let i = 0; i < 2800 && farTrees.length < 960; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const t = Math.pow(rng(), 1.1);
-    const x = side * (95.0 + t * 465.0);
+    const t = Math.pow(rng(), 1.12);
+    const x = side * (96.0 + t * 455.0);
     const cZ = islandCoastZ(x);
     const z = cZ - 6.0 - Math.pow(rng(), 0.85) * (135.0 + t * 140.0);
-    const h = okinawaHeight(x, z);
-    if (h < 3.8 || isInsidePiscineFootprint(x, z, 3.0, 3.0) || isInsideCoastalTrailZone(x, z, 22.0)) continue;
-    if (z < -202.0 && z > -760.0 && x > -275.0 && x < forestRoadX(z) + 48.0) continue;
-    const wRd2 = distToWestPassRoad(x, z);
-    if (wRd2 && wRd2.d < 6.8) continue;
-    {
-      const tx = x - WEST_TUNNEL_PORTAL.x, tz = z - WEST_TUNNEL_PORTAL.z;
-      const tIn = -(tx * WEST_TUNNEL_PORTAL.dirX + tz * WEST_TUNNEL_PORTAL.dirZ);
-      const tLat = Math.abs(tx * WEST_TUNNEL_PORTAL.dirZ - tz * WEST_TUNNEL_PORTAL.dirX);
-      if (tIn > -6.0 && tIn < 42.0 && tLat < 13.0) continue;
-    }
+    const h = isValidIslandSpot(x, z, 3.8, 6.8);
+    if (h === null) continue;
+    const n = sampleNormal(x, z);
+    if (n.ny < 0.46 && rng() < 0.72) continue;
 
-    const sc = (1.9 + rng() * 2.4) * (1.0 + t * 1.35);
-    placements.push({
+    const tone = rng();
+    farTrees.push({
       x,
-      y: h + sc * 0.16 - 0.3,
+      y: h - 0.9,
       z,
-      sx: sc * (0.9 + rng() * 0.35),
-      sy: sc * (0.75 + rng() * 0.45),
-      sz: sc * (0.9 + rng() * 0.35),
+      height: (14.5 + rng() * 9.5) * (1.0 + t * 0.65),
+      widthScale: 1.05 + rng() * 0.35,
+      rx: (rng() - 0.5) * 0.05,
       ry: rng() * Math.PI * 2,
-      tone: rng(),
-      phase: rng() * Math.PI * 2,
-      ao: clamp(0.40 + 0.60 * smoothstep(4.0, 28.0, h), 0.36, 1.0),
+      rz: (rng() - 0.5) * 0.05,
+      tr: lerp(0.62, 0.92, tone),
+      tg: lerp(0.84, 1.10, tone),
+      tb: lerp(0.50, 0.72, tone),
+      seed: rng(),
     });
   }
 
-  const maxCount = placements.length;
-  const meta = new Float32Array(maxCount * 3);
-  const mat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    side: THREE.DoubleSide,
-    uniforms: {
-      uCcdNoise: { value: ccdNoiseTex },
-    },
-    vertexShader: /* glsl */ `
-      in vec3 aLeafMeta;
-      uniform float uTime;
-      out vec3 vWPos;
-      out vec3 vNorm;
-      out vec2 vUv;
-      out vec3 vMeta;
-      void main() {
-        vec3 p = position;
-        float sway = sin(uTime * 1.45 + aLeafMeta.y + position.x * 0.9) * 0.12 * clamp(uv.y, 0.0, 1.0);
-        p.x += sway;
-        p.z += cos(uTime * 1.15 + aLeafMeta.y * 1.3) * 0.08 * clamp(uv.y, 0.0, 1.0);
-        vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
-        vWPos = wp.xyz;
-        vNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-        vUv = uv;
-        vMeta = aLeafMeta;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      ${MEDIUM_GLSL}
-
-      uniform sampler2D uCcdNoise;
-      in vec3 vWPos;
-      in vec3 vNorm;
-      in vec2 vUv;
-      in vec3 vMeta;
-      layout(location = 0) out vec4 fragColor;
-
-      const vec3 CCD_SUN = normalize(vec3(-0.383, 0.857, 0.343));
-      const vec3 CCD_SUNC = vec3(1.52, 1.46, 1.34);
-
-      void main() {
-        // High-frequency serrated tropical foliage cluster cutout (ZERO smooth round discs!)
-        vec2 c = vUv * 2.0 - 1.0;
-        float ang = atan(c.y, c.x);
-        float rad = length(c);
-        // Radiating serrated tropical frond lobes + fine Voronoi leaf twigs
-        float frondLobes = 0.5 + 0.5 * sin(ang * (7.0 + floor(vMeta.x * 4.0)) + vMeta.y * 2.0);
-        float twigNoise = texture(uCcdNoise, vUv * 3.8 + vec2(vMeta.x * 5.1, vMeta.y)).b;
-        float fineLeaves = texture(uCcdNoise, vUv * 9.5 - vec2(vMeta.y * 1.7, vMeta.x * 3.3)).a;
-        float edgeR = 0.62 + 0.24 * frondLobes + (twigNoise - 0.5) * 0.36;
-        float silhouette = (1.0 - ss(edgeR - 0.18, edgeR + 0.06, rad));
-        // Carve crisp leaf-gap holes inside the cluster so deep shadow & sky peek through!
-        float leafDensity = silhouette * (0.35 + 0.95 * fineLeaves) * (0.48 + 0.72 * twigNoise);
-        if (leafDensity < 0.36) discard;
-
-        vec3 n = normalize(vNorm + vec3((fineLeaves - 0.5) * 0.45, (twigNoise - 0.5) * 0.35, 0.0));
-        vec3 V = normalize(uCamPos - vWPos);
-        if (dot(n, V) < 0.0) n = -n;
-
-        // Deep realistic subtropical mountain forest greens (matching CyberCreekDive's real forest canopy!)
-        vec3 deepShade = vec3(0.007, 0.026, 0.006);
-        vec3 midGreen  = vec3(0.026, 0.088, 0.014);
-        vec3 sunTip    = vec3(0.095, 0.195, 0.028);
-        float crown = clamp(vUv.y * 0.65 + fineLeaves * 0.42 + vMeta.x * 0.24 - 0.24, 0.0, 1.0);
-        vec3 alb = mix(deepShade, midGreen, ss(0.08, 0.68, crown));
-        alb = mix(alb, sunTip, ss(0.58, 1.0, crown) * (0.42 + 0.58 * vMeta.x));
-
-        float ao = vMeta.z * (0.28 + 0.72 * ss(0.0, 0.80, vUv.y)) * (0.58 + 0.42 * fineLeaves);
-        vec3 fdSunDir = normalize(vec3(-0.4702, 0.0993, -0.8769));
-        vec3 ctSunDir = normalize(vec3(-0.6200, 0.1450, 0.7711));
-        vec3 actSun = normalize(mix(mix(CCD_SUN, fdSunDir, uForestDrive), ctSunDir, uCoastalTrail));
-        vec3 actSunC = mix(mix(CCD_SUNC, vec3(2.85, 1.42, 0.56), uForestDrive), vec3(2.45, 1.52, 0.78), uCoastalTrail);
-        float front = max(dot(n, actSun) * 0.62 + 0.38, 0.0);
-        float back = max(dot(-V, actSun) * 0.5 + 0.5, 0.0);
-        vec3 skyAmb = mix(vec3(0.024, 0.062, 0.042), vec3(0.14, 0.30, 0.46), n.y * 0.5 + 0.5);
-        skyAmb = mix(skyAmb, mix(vec3(0.055, 0.048, 0.040), vec3(0.22, 0.26, 0.38), n.y * 0.5 + 0.5), max(uForestDrive, uCoastalTrail));
-
-        vec3 col = alb * (actSunC * front * mix(0.48, 1.0, ao) + skyAmb * ao * 1.05);
-        col += alb * vec3(1.35, 1.55, 0.42) * actSunC * back * back * 0.22 * ao;
-        col += actSunC * pow(max(dot(n, normalize(V + actSun)), 0.0), 32.0) * 0.028 * ao;
-
-        float dist = length(uCamPos - vWPos);
-        vec3 viewDir = normalize(vWPos - uCamPos);
-        vec3 fdMistCol = vec3(0.68, 0.42, 0.20);
-        vec3 ctMistCol = vec3(0.72, 0.54, 0.38);
-        vec3 calmHorizon = mix(mix(vec3(0.26, 0.56, 0.80), fdMistCol, uForestDrive), ctMistCol, uCoastalTrail);
-        vec3 skyHorizon = mix(calmHorizon, vec3(0.036, 0.060, 0.096) + vec3(0.054, 0.064, 0.078) * uLightning, uStorm);
-        col *= mix(1.0, 0.22 + uLightning * 0.42, uStorm);
-        float stormHaze = 1.0 - exp(-max(0.0, dist - 13.0) * (0.0046 + 0.0022 * uStorm));
-        float calmHaze = clamp((1.0 - exp(-max(0.0, dist - 14.0) * 0.0014)) * 0.74 + ss(520.0, 960.0, dist) * 0.96, 0.0, 1.0);
-        col = mix(col, skyHorizon, mix(calmHaze, stormHaze, uStorm));
-        if (uCamPos.y < effWaterSurfY() - 0.05) col = fog(col, vWPos);
-
-        fragColor = vec4(col, 1.0);
-      }
-    `,
+  const ashMats = createStructuredAshMaterials(sharedUniforms, {
+    windStrength: new THREE.Vector3(0.52, 0.06, 0.52),
+    windFrequency: 0.68,
   });
-  attachSharedUniforms(mat, sharedUniforms);
+  disposables.push(ashMats.barkMat, ashMats.leafMat);
 
-  const inst = new THREE.InstancedMesh(geo, mat, maxCount);
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < maxCount; i++) {
-    const f = placements[i];
-    dummy.position.set(f.x, f.y, f.z);
-    dummy.rotation.set(0, f.ry, 0);
-    dummy.scale.set(f.sx, f.sy, f.sz);
-    dummy.updateMatrix();
-    inst.setMatrixAt(i, dummy.matrix);
-    meta[i * 3 + 0] = f.tone;
-    meta[i * 3 + 1] = f.phase;
-    meta[i * 3 + 2] = f.ao;
+  const heroAsh = addInstancedAshForest({
+    group: canopyGroup,
+    disposables,
+    materials: ashMats,
+    records: heroTrees,
+    preset: ashMedium,
+    variantCount: 3,
+  });
+  const midAsh = addInstancedAshForest({
+    group: canopyGroup,
+    disposables,
+    materials: ashMats,
+    records: midTrees,
+    preset: ashMidForest,
+    variantCount: 3,
+  });
+  const farAsh = addInstancedAshForest({
+    group: canopyGroup,
+    disposables,
+    materials: ashMats,
+    records: farTrees,
+    preset: ashFarCanopy,
+    variantCount: 2,
+  });
+
+  // 5C. GPU-Computed Grass Field Carpeting Coastal Headlands, Creek Banks & Waterfall Overlook Meadows
+  const grassGrid = 224;
+  const maxGrass = grassGrid * grassGrid; // 50,176 GPU-computed 14-segment Bezier blades!
+  const grassPlaces = [];
+  for (let i = 0; i < 165000 && grassPlaces.length < maxGrass; i++) {
+    let x, z;
+    if (i < 55000) {
+      // Dense meadow grass right around the Creek Mouth, Waterfall Overlook & East Headland Road verges
+      x = (rng() - 0.5) * 145.0 + 12.0;
+      const cZ = islandCoastZ(x);
+      z = cZ - 2.5 - Math.pow(rng(), 0.85) * 78.0;
+    } else {
+      // Sweeping grassy slopes across central coastal ridges & outer east/west headlands
+      x = (rng() - 0.5) * 280.0;
+      const cZ = islandCoastZ(x);
+      z = cZ - 4.0 - Math.pow(rng(), 0.92) * 102.0;
+    }
+    const h = isValidIslandSpot(x, z, 2.25, 4.4);
+    if (h === null || h > 26.0) continue;
+    const n = sampleNormal(x, z);
+    if (n.ny < 0.62) continue;
+
+    // Clumpy natural density variation via spatial wave so bare volcanic rock outcrops breathe
+    const patch = 0.5 + 0.5 * Math.sin(x * 0.09 + z * 0.07) * Math.cos(x * 0.05 - z * 0.11);
+    if (patch < 0.24 && rng() < 0.65) continue;
+
+    const scale = (0.72 + rng() * 0.68) * smoothstep(2.1, 4.2, h);
+    grassPlaces.push({
+      x,
+      y: h - 0.03,
+      z,
+      nx: n.nx,
+      ny: n.ny,
+      nz: n.nz,
+      scale,
+      tint: rng() * 0.35 + smoothstep(14.0, 24.0, h) * 0.25,
+    });
   }
-  inst.instanceMatrix.needsUpdate = true;
-  geo.setAttribute('aLeafMeta', new THREE.InstancedBufferAttribute(meta, 3));
-  inst.frustumCulled = false;
 
-  return { mesh: inst, geo, mat, maxCount };
+  const gpuGrass = createWorldGpuGrassField({
+    gridSize: grassGrid,
+    placements: grassPlaces,
+    sharedUniforms,
+    bladeHeightMin: 0.30,
+    bladeHeightMax: 0.72,
+    bladeWidthMin: 0.018,
+    bladeWidthMax: 0.048,
+    bendAmountMin: 0.18,
+    bendAmountMax: 0.56,
+    clumpSize: 1.5,
+    clumpRadius: 2.7,
+    windDir: new THREE.Vector2(0.76, -0.65),
+    windScale: 0.13,
+    windSpeed: 0.66,
+    windStrength: 0.44,
+    swayStrength: 0.13,
+    baseColor: '#091b06',
+    tipColor: '#3e8d2f',
+    altTipColor: '#768f2c',
+    groundColor: '#152b0e',
+    lodRange: [15, 44],
+    cullParams: [58, 155, 1.95],
+    windDistanceRange: [45, 155],
+    maxActiveDistance: 270,
+    minWaterY: -0.5,
+  });
+  canopyGroup.add(gpuGrass.object);
+
+  return {
+    group: canopyGroup,
+    setQuality(tier = 'auto') {
+      heroAsh.setQuality(tier);
+      midAsh.setQuality(tier);
+      farAsh.setQuality(tier);
+      gpuGrass.setQuality(tier);
+    },
+    dispose() {
+      gpuGrass.dispose();
+      for (const d of disposables) d.dispose();
+    },
+  };
 }
 
 // ============================================================================
@@ -4091,14 +4072,13 @@ export function compileOkinawaCreek(sharedUniforms) {
   const waterfall = createCcdWaterfallSystem(sharedUniforms, ccdNoiseTex);
   group.add(waterfall.group);
 
-  const canopy = buildTropicalCanopy(sharedUniforms, ccdNoiseTex);
-  group.add(canopy.mesh);
+  const canopy = buildIslandAshCanopyAndGrass(sharedUniforms);
+  group.add(canopy.group);
 
   function setQuality(tier = 'auto') {
     const pMult = tier === 'tv' ? 0.20 : tier === 'low' ? 0.42 : tier === 'mid' ? 0.72 : 1.0;
-    const fMult = tier === 'tv' ? 0.35 : tier === 'low' ? 0.58 : tier === 'mid' ? 0.82 : 1.0;
     waterfall.sprayGeo.setDrawRange(0, Math.max(200, Math.floor(waterfall.maxParticles * pMult)));
-    canopy.mesh.count = Math.max(400, Math.floor(canopy.maxCount * fMult));
+    canopy.setQuality(tier);
   }
 
   function resolveCollision(pos, clearance = 1.05) {
@@ -4141,6 +4121,7 @@ export function compileOkinawaCreek(sharedUniforms) {
     if (pos.z < -484.0 && pos.z > -497.5 && Math.abs(pos.x) < 28.0 && pos.y < 23.2) {
       pos.z = -484.0;
     }
+    resolveBeachRockCollision(pos, 0.75);
   }
 
   function update(_elapsed) {
@@ -4155,8 +4136,7 @@ export function compileOkinawaCreek(sharedUniforms) {
     rocks.mat.dispose();
     rocks.archetypes.forEach((g) => g.dispose());
     waterfall.disposables.forEach((d) => d.dispose());
-    canopy.geo.dispose();
-    canopy.mat.dispose();
+    canopy.dispose();
     ccdNoiseTex.dispose();
     ccdSandTex.dispose();
   }
